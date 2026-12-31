@@ -18,7 +18,9 @@ Canonical instructions for AI coding agents and human contributors working in `p
 | `packages/auro-core/` | Pure app contract: `AppConfig`, `SnapshotEnvelope` (`encode_snapshot`/`decode_snapshot`), `ReloadTrace` JSON, restart labels | `[]` (pure) |
 | `packages/auro-hot/` | Hot-reload runtime contracts: `GenerationTable` (`stage_load` / `commit_active`), `ReloadOutcome`, `outcome_label`, ABI-probe classification | `[]` (pure) |
 | `packages/auro-cli/` | CLI entry (`auro_cli.main` -> `u8`): `new <dir>`, `dev [dir]`, `doctor`, `version`, `help` | `[.Env, .Fs, .Process, .Stdio]` |
-| `scripts/test-hot-reload.sh` | Tier-2 CI integration test (`auro new` → `auro dev` → 3-gen `.so` swap + `.rodata` + `abi_mismatch`) | — |
+| `scripts/check-policy.py` | Tier-0 CI policy, 3-way pin, AI-index integrity, and append-only `regression_tests.blood` tamper guard | — |
+| `scripts/test-hot-reload.sh` | Tier-2 CI integration test (`REG-001`: relative `auro new`/`dev` + 4-gen `.so` swap + 60B `.rodata` + `abi_mismatch`) | — |
+| `.agents/skills/auro-blood-regression-testing/` | Project-local Agent Skill encoding the `RED -> GREEN -> LOCK` regression workflow and Blood `0.0.28` test patterns | — |
 | `docs/architecture/` | Technical specs & invariants (`hot-reload.md`) — canonical English | — |
 | `docs/reference/` | Honest platform support matrix (`platform-support.md`) — canonical English | — |
 | `llms.txt` | Compact navigation index for AI agents | — |
@@ -71,19 +73,22 @@ Compiler upgrades happen only in dedicated PRs (`blood-upgrade` label):
 3. **Keep `AGENTS.md` and `llms.txt` accurate** whenever adding a package, CLI command, or architecture doc.
 4. **Never fabricate metrics or platform claims.** Update `docs/reference/platform-support.md` and benchmark tables only with observed measurements and environment context.
 
-## Verification Gates & Testing Tiers
+## Anti-Regression Rules & Verification Gates
 
-Run all gates before committing or opening a PR:
+Before fixing any bug or editing core/hot/CLI packages, read `.agents/skills/auro-blood-regression-testing/SKILL.md`.
+
+1. **Rule of Iron (`RED -> GREEN -> LOCK`):** Reproduce every bug with a failing `test "REG-NNN: ..."` in `packages/<pkg>/regression_tests.blood` (or `scripts/test-hot-reload.sh` for dynamic-linker E2E bugs) **before** editing production code.
+2. **Append-Only Regression Suites:** `packages/*/regression_tests.blood` are append-only. **NEVER** delete, rename, `@skip`, or reduce `assert` counts in them. `scripts/check-policy.py` fails CI on violations unless a human attaches the `allow-regression-edit` PR label.
+3. **`.rodata` 23-Byte SSO Rule:** Blood `0.0.28` inlines `str <= 23` bytes. Any `.rodata` survival test across dylib swaps MUST use a static literal **`>= 24` bytes** and verify it *after* promoting a subsequent generation.
+4. **Full 4-Tier Pre-Push Gate Sequence:**
 
 ```sh
+python3 scripts/check-policy.py --base origin/main
+python3 scripts/build-docs.py && rm -rf _site
 blood check
-blood test
 blood lint
-blood run auro_cli.main -- doctor
+blood test --guard
+blood test --release --guard --seeds 0:64
+blood test --asan
+./scripts/test-hot-reload.sh
 ```
-
-All four must pass with zero errors and zero lint findings (and `packages/auro-core/lib.blood`'s `BLOOD_PIN` must match `workspace.blood`).
-
-### Testing Tiers (Phase 1+)
-- **Tier 1 (every PR, headless):** pure unit tests (`provide { std.sys.MemFs, std.sys.Clock.Fixed }`) + headless UI tests (`ui.FakeShell {}`, `ui.Window.headless(.Dark)`, `ui.app.Runner.open_headless()`).
-- **Tier 2 (every PR once `auro dev` lands, headless Linux CI):** real multi-generation `--export-rt` + `--emit dylib --state-type` integration test verifying `.rodata` string survival and `AbiMismatch` fallback.

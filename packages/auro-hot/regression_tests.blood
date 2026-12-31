@@ -1,0 +1,82 @@
+namespace auro_hot
+
+// APPEND-ONLY REGRESSION SUITE (enforced by scripts/check-policy.py).
+// Never delete, rename, @skip, or weaken assertions here without the
+// `allow-regression-edit` PR label.
+
+// REG-005: stage_load must be decoupled from commit_active; zero, unstaged, or
+// probe-failing handles must never overwrite active_handle, while retained_count
+// monotonically keeps all loaded handles mapped (.rodata safety).
+test "REG-005: stage_load, StagedGen, and commit_active preserve active handle on ABI mismatch" {
+    let table = GenerationTable.new()
+    assert table.active_handle() is .None
+    assert table.retained_count() == 0
+
+    // Reject null handle without mutating generation or retained_count
+    assert table.stage_load(0u64) is .Err(.LoadFailed)
+    assert table.retained_count() == 0
+
+    // Reject unstaged handle token
+    let bogus = StagedGen { generation: 1u64, handle: 9999u64 }
+    assert table.commit_active(bogus) == .LoadFailed
+    assert table.active_handle() is .None
+
+    // Stage & commit generation 1
+    let g1 = match table.stage_load(1001u64) {
+        .Ok(s) => s
+        .Err(_) => { assert false; StagedGen { generation: 0, handle: 0 } }
+    }
+    assert g1.generation == 1u64
+    assert g1.handle == 1001u64
+    assert table.active_handle() is .None
+    assert table.commit_active(g1) == .Applied { generation: 1 }
+    assert table.active_handle() is .Some(1001)
+    assert table.active_gen == 1
+
+    // Stage generation 2, simulate ABI mismatch: retained for .rodata safety, NOT promoted
+    let g2 = match table.stage_load(2002u64) {
+        .Ok(s) => s
+        .Err(_) => { assert false; StagedGen { generation: 0, handle: 0 } }
+    }
+    assert g2.generation == 2u64
+    let probe = classify_probe(g2.generation, false)
+    assert probe == .AbiMismatch { generation: 2 }
+    assert outcome_label(probe) == "abi_mismatch"
+    assert table.active_handle() is .Some(1001)
+    assert table.active_gen == 1
+    assert table.retained_count() == 2
+}
+
+// REG-006: Stateful property test over random sequences of stage_load / probe / commit_active.
+test "REG-006: GenerationTable retains every loaded handle monotonically across random sequences" (seed: u64, mut t: std.Tape) {
+    let table = GenerationTable.new()
+    let expected_retained: u64 = 0
+    let expected_active: Option<u64> = .None
+    let steps = t.pick(24) + 1
+    for i in 0..steps {
+        let is_null = t.pick(5) == 0
+        let handle = if is_null { 0u64 } else { 1000u64 + i }
+        match table.stage_load(handle) {
+            .Err(err) => {
+                assert is_null
+                assert err == .LoadFailed
+            }
+            .Ok(staged) => {
+                assert !is_null
+                expected_retained += 1
+                assert table.retained_count() == expected_retained
+                let probe_ok = t.pick(2) == 1
+                let outcome = classify_probe(staged.generation, probe_ok)
+                if probe_ok {
+                    assert outcome == .Applied { generation: staged.generation }
+                    assert table.commit_active(staged) == .Applied { generation: staged.generation }
+                    expected_active = .Some(handle)
+                } else {
+                    assert outcome == .AbiMismatch { generation: staged.generation }
+                }
+            }
+        }
+        assert table.active_handle() == expected_active
+        assert table.retained_count() == expected_retained
+    }
+}

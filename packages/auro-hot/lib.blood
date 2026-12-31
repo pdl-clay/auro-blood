@@ -8,6 +8,14 @@ pub enum ReloadOutcome {
     LoadFailed,
 }
 
+/// Typed staging token returned by `GenerationTable.stage_load`.
+/// Prevents bare-`u64` parameter swaps and makes committing an unstaged handle impossible.
+@derive(Copy, Eq)
+pub struct StagedGen {
+    pub generation: u64
+    pub handle: u64
+}
+
 /// Tracks loaded guest library handles during a dev session.
 ///
 /// Safety invariants (docs/architecture/hot-reload.md):
@@ -33,21 +41,28 @@ pub fn GenerationTable.new() -> GenerationTable {
 }
 
 /// Stages a newly `dlopen`'d handle into `retained_handles` without promoting it to active.
-/// Call `commit_active` only after the guest's `std.hot.try_with_box_mut` probe succeeds.
-pub fn GenerationTable.stage_load(mut t: GenerationTable, handle: u64) -> Result<u64, ReloadOutcome> {
+/// Call `commit_active` with the returned `StagedGen` only after the ABI probe succeeds.
+pub fn GenerationTable.stage_load(mut t: GenerationTable, handle: u64) -> Result<StagedGen, ReloadOutcome> {
     if handle == 0 {
         return .Err(.LoadFailed)
     }
     t.next_gen += 1
     t.retained_handles.push(handle)
-    .Ok(t.next_gen)
+    .Ok(StagedGen { generation: t.next_gen, handle })
 }
 
 /// Promotes a previously staged handle to active after its ABI probe succeeds.
-pub fn GenerationTable.commit_active(mut t: GenerationTable, handle: u64, generation: u64) -> ReloadOutcome {
-    t.active_gen = generation
-    t.active_slot = .Some(handle)
-    .Applied { generation }
+/// Refuses zero, unstaged, or stale generation tokens.
+pub fn GenerationTable.commit_active(mut t: GenerationTable, staged: StagedGen) -> ReloadOutcome {
+    if staged.handle == 0 || staged.generation == 0 || staged.generation > t.next_gen {
+        return .LoadFailed
+    }
+    if !t.retained_handles.contains(staged.handle) {
+        return .LoadFailed
+    }
+    t.active_gen = staged.generation
+    t.active_slot = .Some(staged.handle)
+    .Applied { generation: staged.generation }
 }
 
 pub fn GenerationTable.active_handle(t: GenerationTable) -> Option<u64> {
@@ -74,41 +89,4 @@ pub fn outcome_label(outcome: ReloadOutcome) -> str {
         .AbiMismatch { .. } => "abi_mismatch"
         .LoadFailed => "load_failed"
     }
-}
-
-test "staged handle does not replace active handle if ABI probe fails" {
-    let table = GenerationTable.new()
-    assert table.active_handle() is .None
-    assert table.retained_count() == 0
-
-    let g1 = table.stage_load(1001u64)
-    assert g1 is .Ok(1)
-    assert table.active_handle() is .None
-    assert table.commit_active(1001u64, 1u64) == .Applied { generation: 1 }
-    assert table.active_handle() is .Some(1001)
-    assert table.active_gen == 1
-
-    // Generation 2 loads, but fails ABI probe: retained for rodata safety, NOT promoted.
-    let g2 = table.stage_load(2002u64)
-    assert g2 is .Ok(2)
-    assert classify_probe(2u64, false) == .AbiMismatch { generation: 2 }
-    assert table.active_handle() is .Some(1001)
-    assert table.active_gen == 1
-    assert table.retained_count() == 2
-}
-
-test "null handle is rejected as LoadFailed" {
-    let table = GenerationTable.new()
-    assert table.stage_load(0u64) is .Err(.LoadFailed)
-    assert table.retained_count() == 0
-}
-
-test "probe classification and outcome labels" {
-    let applied = classify_probe(3u64, true)
-    let mismatch = classify_probe(3u64, false)
-    assert applied == .Applied { generation: 3 }
-    assert mismatch == .AbiMismatch { generation: 3 }
-    assert outcome_label(applied) == "applied"
-    assert outcome_label(mismatch) == "abi_mismatch"
-    assert outcome_label(.LoadFailed) == "load_failed"
 }

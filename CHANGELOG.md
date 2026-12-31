@@ -9,6 +9,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- **Anti-Regression System & Local Testing Skill:**
+  - Append-only regression suites (`packages/auro-core/regression_tests.blood`, `packages/auro-hot/regression_tests.blood`, `packages/auro-cli/regression_tests.blood`) covering `REG-002`–`REG-009` with `std.Tape` property tests and `MemFs`/`Env.Test`/`Process.Test`/`Stdio.Capture` layers.
+  - `scripts/check-policy.py`: Tier-0 CI gate enforcing `BLOOD_PIN` sync, `context7.json` & `llms.txt` integrity, bilingual phase parity, and the append-only regression test tamper lock (`allow-regression-edit` label override).
+  - `.agents/skills/auro-blood-regression-testing/SKILL.md`: project-local Agent Skill encoding the `RED -> GREEN -> LOCK` workflow and Blood `0.0.28` testing patterns.
+  - Upgraded `.github/workflows/ci.yml` to run Tier-0 policy/docs build on PRs, dynamic `workspace.blood` toolchain pinning, `blood test --guard`, `blood test --release --guard --seeds 0:64`, `blood test --asan`, exact exit-code `2` CLI checks, and `REG-001`.
 - **Phase 1 — Hot Native (in progress):**
   - `auro_core`: added `@derive(std.Json)` versioned `SnapshotEnvelope`, `encode_snapshot`/`decode_snapshot` (detecting explicit version bumps, struct field drift without version bump, and corrupt JSON), and `ReloadTrace` JSON timing trace formatter.
   - `auro_hot`: added `outcome_label` for machine-readable reload trace output.
@@ -32,6 +37,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `.github/dependabot.yml`, `.github/CODEOWNERS`, YAML issue forms, and PR template.
 
 ### Fixed
+- Fixed `auro dev <relative-dir>` double-prefixing `-o` paths under `cwd: dir` (now uses workspace-relative `.auro-dev/host` and `.auro-dev/libview_gen1.so`).
+- Fixed `scripts/test-hot-reload.sh` (`REG-001`) to test relative `auro new demo` / `auro dev demo` paths, use a 60-byte `.rodata` string literal (`> 23B` Blood SSO threshold), and promote a valid `gen3` over `gen2` before `gen4` `abi_mismatch`.
+- Added non-clobber protection to `auro_cli.scaffold_project` (`ScaffoldError.AlreadyExists`) so `auro new` never overwrites an existing `workspace.blood`.
+- Hardened `auro_hot.GenerationTable.stage_load`/`commit_active` with typed `StagedGen` tokens and added `auro_core.decode_config` + `schema_version == 0` guard in `decode_snapshot`.
 - Replaced `LICENSE-APACHE` with verbatim canonical Apache License 2.0 text (restoring Section 9 contributor indemnification and SPDX compliance).
 - Guarded `NaN` and `Infinity` window dimensions in `auro_core.validate_config` and decoupled `GenerationTable.stage_load` from `commit_active` so ABI-incompatible dylibs never overwrite `active_handle`.
 - Updated `auro_cli.main` to exit with status `2` on unknown subcommands or extra arguments.

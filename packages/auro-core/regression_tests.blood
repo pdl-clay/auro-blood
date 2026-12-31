@@ -1,0 +1,93 @@
+namespace auro_core
+
+// APPEND-ONLY REGRESSION SUITE (enforced by scripts/check-policy.py).
+// Never delete, rename, @skip, or weaken assertions here without the
+// `allow-regression-edit` PR label.
+
+@derive(std.Json, Eq)
+struct RegStateV1 {
+    count: u64
+    label: str
+}
+
+@derive(std.Json, Eq)
+struct RegStateV2 {
+    count: u64
+    label: str
+    required_extra: u64
+}
+
+@derive(Copy, std.Json, Eq)
+struct RegFloatState {
+    scale: f64
+}
+
+// REG-007: AppConfig must reject NaN, +/-Infinity, zero/negative dimensions, empty name/title,
+// and schema_version == 0 both via validate_config and JSON decode_config.
+test "REG-007: AppConfig rejects invalid dimensions, empty strings, and zero schema_version" {
+    assert validate_config(AppConfig { name: "" }) is .Err(.EmptyName)
+    assert validate_config(AppConfig { title: "" }) is .Err(.EmptyTitle)
+    assert validate_config(AppConfig { width: 0.0, height: 320.0 }) is .Err(.InvalidDimensions)
+    assert validate_config(AppConfig { width: -0.0, height: 320.0 }) is .Err(.InvalidDimensions)
+    assert validate_config(AppConfig { width: -10.0, height: 320.0 }) is .Err(.InvalidDimensions)
+    assert validate_config(AppConfig { width: std.f64.NAN, height: 320.0 }) is .Err(.InvalidDimensions)
+    assert validate_config(AppConfig { width: 480.0, height: std.f64.INFINITY }) is .Err(.InvalidDimensions)
+    assert validate_config(AppConfig { width: 480.0, height: -std.f64.INFINITY }) is .Err(.InvalidDimensions)
+    assert validate_config(AppConfig { schema_version: 0u32 }) is .Err(.ZeroSchemaVersion)
+
+    assert decode_config("{\"name\":\"\",\"title\":\"Ok\",\"width\":800.0,\"height\":600.0,\"hot_reload\":true,\"schema_version\":1}") is .Err(.EmptyName)
+    assert decode_config("{\"name\":\"ok\",\"title\":\"Ok\",\"width\":-5.0,\"height\":600.0,\"hot_reload\":true,\"schema_version\":1}") is .Err(.InvalidDimensions)
+    assert decode_config("{broken json") is .Err(.MalformedJson)
+}
+
+// REG-008: SnapshotEnvelope must detect explicit version mismatch, schema_version == 0,
+// required-field drift, type mismatch, and corrupt JSON.
+test "REG-008: SnapshotEnvelope detects version mismatch, zero version, field drift, and corrupt JSON" {
+    let original = RegStateV1 { count: 42, label: "hello" }
+    let encoded = encode_snapshot<RegStateV1>(1u32, original)
+
+    let (ok_outcome, ok_val) = decode_snapshot<RegStateV1>(encoded, 1u32)
+    assert ok_outcome == .Restored
+    assert ok_val == .Some(RegStateV1 { count: 42, label: "hello" })
+
+    let (ver_outcome, ver_val) = decode_snapshot<RegStateV1>(encoded, 2u32)
+    assert ver_outcome == .ResetVersionChanged
+    assert ver_val is .None
+
+    let zero_encoded = encode_snapshot<RegStateV1>(0u32, RegStateV1 { count: 1, label: "z" })
+    let (z_outcome, z_val) = decode_snapshot<RegStateV1>(zero_encoded, 0u32)
+    assert z_outcome == .ResetVersionChanged
+    assert z_val is .None
+
+    let (drift_outcome, drift_val) = decode_snapshot<RegStateV2>(encoded, 1u32)
+    assert drift_outcome == .ResetDecodeError
+    assert drift_val is .None
+
+    let (corrupt_outcome, corrupt_val) = decode_snapshot<RegStateV1>("{not valid json", 1u32)
+    assert corrupt_outcome == .ResetDecodeError
+    assert corrupt_val is .None
+}
+
+// REG-009: SnapshotEnvelope must handle non-finite f64 deterministically (no trap)
+// and preserve arbitrary finite UTF-8 payloads across taped seeds.
+test "REG-009: SnapshotEnvelope rejects non-finite f64 cleanly without trapping" {
+    let nan_raw = encode_snapshot<RegFloatState>(1u32, RegFloatState { scale: std.f64.NAN })
+    let (nan_out, nan_val) = decode_snapshot<RegFloatState>(nan_raw, 1u32)
+    assert nan_out == .ResetDecodeError
+    assert nan_val is .None
+
+    let inf_raw = encode_snapshot<RegFloatState>(1u32, RegFloatState { scale: std.f64.INFINITY })
+    let (inf_out, inf_val) = decode_snapshot<RegFloatState>(inf_raw, 1u32)
+    assert inf_out == .ResetDecodeError
+    assert inf_val is .None
+}
+
+test "REG-009b: SnapshotEnvelope round-trips arbitrary UTF-8 payloads across seeds" (seed: u64, mut t: std.Tape) {
+    let ver = (t.pick(999) + 1).to_u32()
+    let count = t.draw<u64>()
+    let label = t.utf8(48)
+    let raw = encode_snapshot<RegStateV1>(ver, RegStateV1 { count, label: label.clone() })
+    let (outcome, got) = decode_snapshot<RegStateV1>(raw, ver)
+    assert outcome == .Restored
+    assert got == .Some(RegStateV1 { count, label })
+}

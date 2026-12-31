@@ -26,7 +26,9 @@
 - [packages/auro-core/lib.blood](packages/auro-core/lib.blood): `AppConfig` validation, versioned `SnapshotEnvelope` (`encode_snapshot`/`decode_snapshot`), `ReloadTrace` JSON, `restart_label`, and unit tests.
 - [packages/auro-hot/lib.blood](packages/auro-hot/lib.blood): `GenerationTable` (`stage_load` / `commit_active` + `.rodata` retention), `ReloadOutcome`, `classify_probe`, `outcome_label`, and unit tests.
 - [packages/auro-cli/main.blood](packages/auro-cli/main.blood): CLI entry (`auro_cli.main` -> `u8`) implementing `new <dir>`, `dev [dir]`, `doctor`, `version`, `help`, and `MemFs` unit tests.
-- [scripts/test-hot-reload.sh](scripts/test-hot-reload.sh): Tier-2 multi-generation `.so` hot-reload integration test wired into CI.
+- [scripts/check-policy.py](scripts/check-policy.py): Tier-0 policy, `BLOOD_PIN` sync, AI-index validator, and append-only regression lock.
+- [scripts/test-hot-reload.sh](scripts/test-hot-reload.sh): Tier-2 `REG-001` 4-generation `.so` hot-reload & 60B `.rodata` integration test wired into CI.
+- [.agents/skills/auro-blood-regression-testing/SKILL.md](.agents/skills/auro-blood-regression-testing/SKILL.md): Project-local Agent Skill for `RED -> GREEN -> LOCK` regression testing in Blood `0.0.28`.
 
 ## Governance
 

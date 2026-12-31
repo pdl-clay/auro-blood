@@ -13,65 +13,88 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check-and-test:
-    name: Blood check, test & lint (Linux)
+  policy-and-docs:
+    name: Tier 0 — Policy, Regression Lock & Docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify BLOOD_PIN, context7.json, llms.txt, bilingual sync & regression lock
+        env:
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          BASE_REF: ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
+        run: python3 scripts/check-policy.py --base "$BASE_REF"
+
+      - name: Build static docs & AI index (PR smoke gate)
+        run: python3 scripts/build-docs.py
+
+  check-test-e2e:
+    name: Tier 1–2 — Blood Check, Sanitized Tests & Hot-Reload E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Install Clang
+      - name: Install Clang and sanitizer runtime
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang
+          sudo apt-get install -y clang libclang-rt-dev
+
+      - name: Read pinned Blood version from workspace.blood
+        id: pin
+        run: |
+          ver=$(sed -n 's/.*toolchain:[[:space:]]*"\([^"]*\)".*/\1/p' workspace.blood)
+          [ -n "$ver" ] || { echo "Missing toolchain pin in workspace.blood" >&2; exit 1; }
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
 
       - name: Cache Blood toolchain and package store
-        id: cache-blood
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.blood
             ~/.cache/blood/v1/pkgs
-          key: blood-${{ runner.os }}-${{ hashFiles('workspace.blood', 'package.lock') }}
+          key: blood-${{ runner.os }}-${{ steps.pin.outputs.version }}-${{ hashFiles('workspace.blood', 'package.lock') }}
           restore-keys: |
-            blood-${{ runner.os }}-
+            blood-${{ runner.os }}-${{ steps.pin.outputs.version }}-
 
-      - name: Install pinned Blood 0.0.28
+      - name: Install pinned Blood ${{ steps.pin.outputs.version }}
         run: |
-          if [ ! -x "$HOME/.blood/toolchains/v0.0.28/bin/blood" ]; then
-            curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
+          VER="${{ steps.pin.outputs.version }}"
+          if [ ! -x "$HOME/.blood/toolchains/v${VER}/bin/blood" ]; then
+            curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "$VER"
           fi
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-          "$HOME/.blood/bin/blood" toolchain default 0.0.28
-          "$HOME/.blood/bin/blood" --version
+          "$HOME/.blood/bin/blood" toolchain default "$VER"
+          "$HOME/.blood/bin/blood" --version | grep -F "blood ${VER}"
 
-      - name: Verify BLOOD_PIN matches workspace.blood
+      - name: Check workspace & lint
         run: |
-          ws_pin=$(sed -n 's/.*toolchain:[[:space:]]*"\([^"]*\)".*/\1/p' workspace.blood)
-          code_pin=$(sed -n 's/.*BLOOD_PIN:[[:space:]]*str[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' packages/auro-core/lib.blood)
-          if [ -z "$ws_pin" ] || [ "$ws_pin" != "$code_pin" ]; then
-            echo "Toolchain pin mismatch: workspace.blood='$ws_pin' vs auro_core.BLOOD_PIN='$code_pin'" >&2
-            exit 1
-          fi
+          blood check
+          blood lint
 
-      - name: Check workspace
-        run: blood check
+      - name: Tier 1a — Guarded debug unit & regression tests
+        run: blood test --guard
 
-      - name: Run unit tests
-        run: blood test
+      - name: Tier 1b — Optimized (-O3) guarded property sweep (64 seeds)
+        run: blood test --release --guard --seeds 0:64
 
-      - name: Run linter
-        run: blood lint
+      - name: Tier 1c — AddressSanitizer pass
+        run: blood test --asan
 
-      - name: CLI smoke tests
+      - name: Tier 1d — CLI smoke & exact exit-code 2 contract
         run: |
           blood run auro_cli.main -- doctor
           blood run auro_cli.main -- version
-          if blood run auro_cli.main -- --invalid-flag >/dev/null 2>&1; then
-            echo "Expected non-zero exit code for unknown flag" >&2
-            exit 1
-          fi
+          set +e
+          blood run auro_cli.main -- --invalid-flag >/dev/null 2>&1
+          rc=$?
+          set -e
+          [ "$rc" -eq 2 ] || { echo "Expected exit code 2 on invalid flag, got $rc" >&2; exit 1; }
 
-      - name: Tier-2 multi-generation .so hot-reload integration test
+      - name: Tier 2 — REG-001 4-generation .so hot-reload & 60B .rodata E2E
         run: ./scripts/test-hot-reload.sh

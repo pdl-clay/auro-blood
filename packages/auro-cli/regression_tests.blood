@@ -1,0 +1,82 @@
+namespace auro_cli
+
+// APPEND-ONLY REGRESSION SUITE (enforced by scripts/check-policy.py).
+// Never delete, rename, @skip, or weaken assertions here without the
+// `allow-regression-edit` PR label.
+
+// REG-002: run_dev must resolve workspace-relative output paths under cwd: dir
+// without double-prefixing relative directories (e.g. `dev demo`).
+test "REG-002: run_dev accepts relative project directory without failing under MemFs + Process.Test" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        assert scaffold_project("demo") is .Ok(())
+        let code = run_dev("demo")
+        assert code == 0u8
+        assert std.sys.Fs.exists("demo/.auro-dev")?
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("\"outcome\":\"applied\"")
+    }
+}
+
+// REG-003: CLI command parsing and exit codes (including --help, -h, and exit 2 on invalid args).
+test "REG-003: parse_command covers all valid flags and rejects invalid/empty/extra arguments" {
+    let empty: [str] = []
+    assert parse_command(empty) == .Help
+    assert parse_command(["help"]) == .Help
+    assert parse_command(["--help"]) == .Help
+    assert parse_command(["-h"]) == .Help
+    assert parse_command(["version"]) == .Version
+    assert parse_command(["--version"]) == .Version
+    assert parse_command(["-V"]) == .Version
+    assert parse_command(["doctor"]) == .Doctor
+    assert parse_command(["new", "demo"]) == .New { dir: "demo" }
+    assert parse_command(["dev"]) == .Dev { dir: "." }
+    assert parse_command(["dev", "demo"]) == .Dev { dir: "demo" }
+
+    // Boundary & invalid cases must all map to Unknown
+    assert parse_command(["new"]) is .Unknown { .. }
+    assert parse_command(["new", ""]) is .Unknown { .. }
+    assert parse_command(["new", "a", "b"]) is .Unknown { .. }
+    assert parse_command(["dev", ""]) is .Unknown { .. }
+    assert parse_command(["dev", "a", "b"]) is .Unknown { .. }
+    assert parse_command(["doctor", "--bogus"]) is .Unknown { .. }
+    assert parse_command(["--invalid"]) is .Unknown { .. }
+}
+
+test "REG-003b: main returns exit code 2 on unknown argument and 0 on --help/-h" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.clear_args()
+        std.sys.Env.Test.push_arg("--bogus")
+        assert main() == 2u8
+
+        std.sys.Env.Test.clear_args()
+        std.sys.Env.Test.push_arg("--help")
+        assert main() == 0u8
+
+        std.sys.Env.Test.clear_args()
+        std.sys.Env.Test.push_arg("-h")
+        assert main() == 0u8
+    }
+}
+
+// REG-004: `auro new` must refuse to overwrite an existing workspace.blood.
+test "REG-004: scaffold_project refuses to clobber existing workspace" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/existing")?
+        std.sys.write_text("/existing/workspace.blood", "// user content\n")?
+        assert scaffold_project("/existing") is .Err(.AlreadyExists)
+        assert std.sys.Fs.read_text("/existing/workspace.blood")? == "// user content\n"
+    }
+}
+
+// REG-004b: `auro new` creates a complete pinned workspace in a fresh directory.
+test "REG-004b: scaffold_project creates complete workspace pinned to BLOOD_PIN" {
+    provide { std.sys.MemFs } {
+        assert scaffold_project("/fresh") is .Ok(())
+        assert std.sys.Fs.exists("/fresh/workspace.blood")?
+        assert std.sys.Fs.exists("/fresh/shared/lib.blood")?
+        assert std.sys.Fs.exists("/fresh/view/lib.blood")?
+        assert std.sys.Fs.exists("/fresh/host/main.blood")?
+        let ws = std.sys.Fs.read_text("/fresh/workspace.blood")?
+        assert ws.contains(auro_core.BLOOD_PIN)
+    }
+}
