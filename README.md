@@ -1,0 +1,125 @@
+# Auro-Blood
+
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square)](#license)
+[![Status](https://img.shields.io/badge/status-pre--alpha-orange?style=flat-square)](#status)
+[![Blood](https://img.shields.io/badge/blood-0.0.28-crimson?style=flat-square)](https://blood-lang.org)
+[![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows%20(exp)-lightgrey?style=flat-square)](docs/reference/platform-support.md)
+[![Made in Brazil](https://img.shields.io/badge/made%20in-Brazil%20%F0%9F%87%A7%F0%9F%87%B7-009c3b?style=flat-square)](#brazilian-open-source-project)
+
+**English** · [Português (Brasil)](README.pt-BR.md)
+
+**Tauri's app shell. Blood's native GPU UI. View-level hot reload. Zero webview.**
+
+Auro-Blood is a native desktop application framework for the [Blood](https://blood-lang.org) programming language — sister project to [Auro (Rust + GPUI)](https://github.com/pdl-clay/auro). It layers the missing application shell over Blood's first-party `pkg/ui`: live view-level hot reload (`auro dev`), zero-friction GPU toolchain setup (`auro doctor`), cross-platform bundling (`auro bundle`), single-instance & lifecycle management, state snapshots, and native desktop integration where upstream `ui.desktop` is still incomplete (starting with Linux XDG Portals).
+
+> [!NOTE]
+> ### 🇧🇷 Brazilian Open-Source Project
+> **Auro-Blood is a proudly Brazilian open-source project**, designed and maintained in Brazil by [`pdl-clay`](https://github.com/pdl-clay) and community contributors. All core documentation, roadmaps, and contributor policies are maintained in both **English** and **Brazilian Portuguese (PT-BR)**. Issues, PRs, and discussions are welcome in either language.
+
+---
+
+## Status
+
+**Early pre-alpha — designing and building in public.**
+
+Blood itself is in rapid pre-alpha (`0.0.x`), so Auro-Blood pins an explicit compiler version in `workspace.blood` (`toolchain: "0.0.28"`) and upgrades in controlled batches using `blood rewrite`.
+
+| Phase | Codename | State |
+|---|---|---|
+| 0 | Foundations | **in progress** |
+| 1 | Hot Native | planned |
+| 2 | Desktop Parity | planned |
+| 3 | Ship It | planned |
+| 4 | Extensible | planned |
+| 5 | 1.0 | planned |
+
+Full roadmap and exit criteria: [ROADMAP.md](ROADMAP.md) · [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
+
+---
+
+## Why Auro-Blood
+
+Blood's `pkg/ui` already gives us a fast GPU-accelerated renderer, widgets (`ui.kit`), springs (`motion`), and headless UI testing (`ui.FakeShell`). What it does **not** give you yet is the **application framework** required to develop and ship a real desktop product:
+
+- **No `dev` server with live UI hot reload:** Blood provides `--export-rt`, `--emit dylib`, `std.hot`, and `pkg/watch` as low-level primitives, not a turnkey edit-to-see loop.
+- **Manual Linux GPU setup:** Building a `pkg/ui` app on Linux today requires manually downloading `wgpu-native v29` and crafting a `BLOOD_CC` Clang wrapper.
+- **Incomplete desktop integration:** `ui.desktop` is currently an `Unsupported` stub on Linux (no file dialogs, notifications, or keychain).
+- **No bundler or signed updater:** Packaging `.AppImage`/`.deb`/`.rpm`, `.app`/`.dmg`, or `.msi` with proper `rpath` and signed updates is left to each app.
+
+Auro-Blood fills that exact gap without forking `pkg/ui`.
+
+### Measured baseline (Linux x86_64 · Wayland/niri · 2026-12-31)
+
+| Metric | Electron | Tauri | Auro (Rust + GPUI) | Blood `0.0.28` (`pkg/ui`) |
+|---|---|---|---|---|
+| Renderer | Chromium | System webview | GPU native (GPUI) | **GPU native (`wgpu`/Metal/D3D12)** |
+| Idle RAM (480×320 window, PSS) | 291 MB | 315 MB | 99 MB | **89.0 MB** *(32.9 MB Private_Dirty)* |
+| Uncompressed payload (Linux) | 274 MB | **6.7 MB** | 14.9 MB | **10.7 MB** *(1.4 MB bin + 9.3 MB `libwgpu_native.so`)* |
+| Warm typecheck (1-line edit) | — | — | — | **79 ms** |
+| Warm hot-reload dylib (logic) | — | — | 368 ms *(data-only)* | **196–231 ms** |
+| Warm hot-reload dylib (full UI view) | — | — | restart required | **693 ms** *(tweak)* · **1.76 s** *(new widget + layout)* |
+
+*Pre-alpha measurements on Linux x86_64 (Wayland/niri, Clang 23.1.7, `wgpu-native v29.0.1.1`). Electron/Tauri/Auro Rust numbers come from the [Auro baseline](https://github.com/pdl-clay/auro#why).*
+
+---
+
+## Architecture
+
+```text
++-------------------------------------------------------------------+
+|  auro-cli      new · dev · doctor · build · bundle                |
++-------------------------------------------------------------------+
+|  auro-core     App contract · Config · Lifecycle · State Snapshot |
++-----------------------------+-------------------------------------+
+|  auro-hot                   |  auro-desktop (Phase 2)             |
+|  --export-rt host loader    |  XDG Portals (Linux) · Tray         |
+|  --emit dylib ABI guard     |  Single-instance · Autostart        |
+|  rodata-safe generation map |  Global shortcuts · Deep links      |
++-----------------------------+-------------------------------------+
+|  Upstream Blood stdlib + pkg/ui + ui.app + ui.kit + pkg/watch     |
++-------------------------------------------------------------------+
+```
+
+### The three core decisions
+
+1. **True view-level hot reload.** Using Blood's `--export-rt`, `--emit dylib --state-type`, and `std.hot.try_with_box_mut`, `auro-hot` reloads both logic **and** `ui.View` layout code inside the same process, keeps old `.so` generations mapped during dev to avoid `.rodata` dangling pointers on `dlclose`, and falls back to a labelled snapshot restart when state schemas change.
+2. **Capabilities belong to the language.** Instead of reinventing a string-based permission layer, Auro-Blood builds directly on Blood's typed effects (`needs`/`provide`) and manifest `caps`/`grants`.
+3. **Never fork `pkg/ui`.** Auro-Blood is an *application framework*, not a GUI toolkit or a CSS engine. We track upstream `pkg/ui` through a thin adapter boundary so compiler upgrades stay manageable.
+
+---
+
+## Quick start (Phase 0 workspace)
+
+Prerequisites: [Blood `0.0.28`](https://blood-lang.org/#get-started) installed on `PATH`.
+
+```sh
+git clone https://github.com/pdl-clay/auro-blood
+cd auro-blood
+blood check
+blood test
+blood run auro_cli.main -- doctor
+```
+
+---
+
+## Documentation
+
+- [Documentation Index](docs/README.md)
+- [Roadmap (EN)](ROADMAP.md) · [Roadmap (PT-BR)](ROADMAP.pt-BR.md)
+- [Hot Reload Architecture](docs/architecture/hot-reload.md)
+- [Platform Support Matrix](docs/reference/platform-support.md)
+- [Contributing (EN)](CONTRIBUTING.md) · [Contribuindo (PT-BR)](CONTRIBUTING.pt-BR.md)
+- [Code of Conduct (EN)](CODE_OF_CONDUCT.md) · [Código de Conduta (PT-BR)](CODE_OF_CONDUCT.pt-BR.md)
+- [Security Policy](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+
+---
+
+## License
+
+Dual-licensed under either of the following, at your option:
+
+- [MIT License](LICENSE-MIT)
+- [Apache License, Version 2.0](LICENSE-APACHE)
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Auro-Blood by you shall be dual-licensed as above, without any additional terms or conditions.

@@ -1,0 +1,44 @@
+name: Bug Report / Relato de Bug
+description: Report a bug in Auro-Blood (EN or PT-BR)
+title: "[bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        You can write this report in **English** or **Português (Brasil)**.
+        Do not report security vulnerabilities here — use [SECURITY.md](../../SECURITY.md).
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened? / O que aconteceu?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce / Passos para reproduzir
+      placeholder: |
+        1. Run `blood ...`
+        2. Observe error ...
+    validations:
+      required: true
+  - type: input
+    id: blood_version
+    attributes:
+      label: Blood toolchain version (`blood --version`)
+      placeholder: "blood 0.0.28"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System / Sistema Operacional
+      options:
+        - Linux (Wayland)
+        - Linux (X11)
+        - macOS (Apple Silicon)
+        - Windows (Experimental)
+    validations:
+      required: true

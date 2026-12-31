@@ -1,0 +1,27 @@
+# Blood build artifacts & caches
+.blood/
+*.so
+*.dylib
+*.dll
+*.lib
+*.a
+*.exe
+*.wasm
+target/
+dist/
+out/
+
+# Local test / scratch
+tmp/
+*.png
+*.profraw
+*.profdata
+
+# OS & editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

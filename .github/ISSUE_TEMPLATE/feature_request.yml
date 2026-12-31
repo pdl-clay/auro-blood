@@ -1,0 +1,30 @@
+name: Feature Request / Sugestão de Funcionalidade
+description: Propose an improvement or new capability for Auro-Blood (EN or PT-BR)
+title: "[feat]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        You can write this proposal in **English** or **Português (Brasil)**.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case / Problema ou caso de uso
+      description: What are you trying to build and what is missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution / Solução proposta
+      description: How should it work from a user's perspective?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered / Alternativas consideradas
+      description: Does upstream Blood (`pkg/ui`, `ui.desktop`, `std`) already cover part of this?
+    validations:
+      required: false

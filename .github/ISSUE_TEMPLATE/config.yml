@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability / Vulnerabilidade de Segurança
+    url: https://github.com/pdl-clay/auro-blood/security/advisories/new
+    about: Report security issues privately / Reporte falhas de segurança de forma privada
+  - name: Discussions / Discussões
+    url: https://github.com/pdl-clay/auro-blood/discussions
+    about: Architecture questions and ideas (EN / PT-BR)

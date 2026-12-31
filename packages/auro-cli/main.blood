@@ -1,0 +1,61 @@
+namespace auro_cli
+
+@derive(Copy, Eq)
+pub enum Command {
+    Doctor,
+    Version,
+    Help,
+}
+
+pub fn parse_command(arg: Option<str>) -> Command {
+    match arg {
+        .Some("doctor") => .Doctor
+        .Some("version") | .Some("--version") | .Some("-V") => .Version
+        _ => .Help
+    }
+}
+
+fn format_env_status(name: str, val: Option<str>) -> str {
+    match val {
+        .Some(v) => if v.is_empty() { "  ${name}: (empty)\n" } else { "  ${name}: ${v}\n" }
+        .None => "  ${name}: (not set)\n"
+    }
+}
+
+fn run_doctor() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("Auro-Blood Doctor (v${auro_core.AURO_VERSION})\n")?
+    std.sys.Stdio.write_out("  pinned Blood toolchain: ${auro_core.BLOOD_PIN}\n")?
+    std.sys.Stdio.write_out(format_env_status("BLOOD_CC", std.sys.Env.var("BLOOD_CC")))?
+    std.sys.Stdio.write_out(format_env_status("WAYLAND_DISPLAY", std.sys.Env.var("WAYLAND_DISPLAY")))?
+    std.sys.Stdio.write_out(format_env_status("DISPLAY", std.sys.Env.var("DISPLAY")))?
+    std.sys.Stdio.write_out("\nTip: On Linux, set BLOOD_CC to a wgpu-native v29 Clang wrapper for GPU windows.\n")?
+}
+
+fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("auro-blood ${auro_core.AURO_VERSION} — native desktop framework for Blood\n\n")?
+    std.sys.Stdio.write_out("Usage:\n")?
+    std.sys.Stdio.write_out("  blood run auro_cli.main -- <command>\n\n")?
+    std.sys.Stdio.write_out("Commands:\n")?
+    std.sys.Stdio.write_out("  doctor    Check Blood toolchain and desktop GPU environment\n")?
+    std.sys.Stdio.write_out("  version   Print Auro-Blood and pinned Blood versions\n")?
+    std.sys.Stdio.write_out("  help      Show this help message\n")?
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let sub: Option<str> = if args.len() > 0 { .Some(args[0].clone()) } else { .None }
+    match parse_command(sub) {
+        .Doctor => run_doctor()?
+        .Version => std.sys.Stdio.write_out("auro-blood ${auro_core.AURO_VERSION} (blood ${auro_core.BLOOD_PIN})\n")?
+        .Help => run_help()?
+    }
+}
+
+test "parse_command recognizes doctor, version, and help" {
+    assert parse_command(.Some("doctor")) == .Doctor
+    assert parse_command(.Some("version")) == .Version
+    assert parse_command(.Some("--version")) == .Version
+    assert parse_command(.Some("-V")) == .Version
+    assert parse_command(.Some("unknown")) == .Help
+    assert parse_command(.None) == .Help
+}

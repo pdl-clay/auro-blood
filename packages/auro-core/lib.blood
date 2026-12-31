@@ -1,0 +1,92 @@
+namespace auro_core
+
+pub const AURO_VERSION: str = "0.1.0-alpha.0"
+pub const BLOOD_PIN: str = "0.0.28"
+
+@derive(Copy, Eq)
+pub enum LifecycleState {
+    Starting,
+    Running,
+    Reloading,
+    Restarting,
+    Stopping,
+}
+
+@derive(Copy, Eq)
+pub enum ConfigError {
+    EmptyName,
+    EmptyTitle,
+    InvalidDimensions,
+    ZeroSchemaVersion,
+}
+
+@derive(Copy, Eq)
+pub enum SnapshotCompat {
+    Compatible,
+    SchemaMismatch,
+}
+
+pub struct AppConfig {
+    pub name: str = "auro-app"
+    pub title: str = "Auro App"
+    pub width: f64 = 800.0
+    pub height: f64 = 600.0
+    pub hot_reload: bool = true
+    pub schema_version: u32 = 1
+}
+
+pub fn validate_config(cfg: AppConfig) -> Result<bool, ConfigError> {
+    if cfg.name.is_empty() {
+        return .Err(.EmptyName)
+    }
+    if cfg.title.is_empty() {
+        return .Err(.EmptyTitle)
+    }
+    if cfg.width <= 0.0 || cfg.height <= 0.0 {
+        return .Err(.InvalidDimensions)
+    }
+    if cfg.schema_version == 0u32 {
+        return .Err(.ZeroSchemaVersion)
+    }
+    .Ok(true)
+}
+
+pub fn check_snapshot_compat(expected_version: u32, found_version: u32) -> SnapshotCompat {
+    if expected_version == found_version {
+        .Compatible
+    } else {
+        .SchemaMismatch
+    }
+}
+
+pub fn restart_label(compat: SnapshotCompat) -> str {
+    match compat {
+        .Compatible => "restarted (state restored)"
+        .SchemaMismatch => "restarted (state reset: schema mismatch)"
+    }
+}
+
+test "default config validates" {
+    let cfg = AppConfig {}
+    assert validate_config(cfg) is .Ok(true)
+}
+
+test "empty name is rejected" {
+    let cfg = AppConfig { name: "" }
+    assert validate_config(cfg) is .Err(.EmptyName)
+}
+
+test "zero dimensions are rejected" {
+    let cfg = AppConfig { width: 0.0, height: 320.0 }
+    assert validate_config(cfg) is .Err(.InvalidDimensions)
+}
+
+test "snapshot compatibility and restart labels" {
+    let ok = check_snapshot_compat(2u32, 2u32)
+    assert ok == .Compatible
+    assert restart_label(ok) == "restarted (state restored)"
+
+    let mismatch = check_snapshot_compat(2u32, 1u32)
+    assert mismatch == .SchemaMismatch
+    assert restart_label(mismatch) == "restarted (state reset: schema mismatch)"
+}

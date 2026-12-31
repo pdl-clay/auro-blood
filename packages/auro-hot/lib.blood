@@ -1,0 +1,85 @@
+namespace auro_hot
+
+/// Outcome of attempting to swap in a new guest dylib generation.
+@derive(Copy, Eq)
+pub enum ReloadOutcome {
+    Applied { generation: u64 },
+    SchemaMismatch { generation: u64 },
+    LoadFailed,
+}
+
+/// Tracks loaded guest library handles during a dev session.
+///
+/// Safety invariant (docs/architecture/hot-reload.md):
+/// Prior generations stay mapped (`retained_handles`) for the lifetime of the dev
+/// session so static `str` slices in `.rodata` stored inside host-owned state never
+/// become dangling pointers after a swap.
+pub struct GenerationTable {
+    pub current_gen: u64 = 0
+    retained_handles: Vec<u64> = Vec.new<u64>()
+}
+
+pub fn GenerationTable.new() -> GenerationTable {
+    GenerationTable {
+        current_gen: 0
+        retained_handles: Vec.new<u64>()
+    }
+}
+
+pub fn GenerationTable.record_load(mut t: GenerationTable, handle: u64) -> Result<u64, ReloadOutcome> {
+    if handle == 0 {
+        return .Err(.LoadFailed)
+    }
+    t.current_gen += 1
+    t.retained_handles.push(handle)
+    .Ok(t.current_gen)
+}
+
+pub fn GenerationTable.active_handle(t: GenerationTable) -> Option<u64> {
+    let n = t.retained_handles.len()
+    if n == 0 {
+        .None
+    } else {
+        .Some(t.retained_handles[n - 1])
+    }
+}
+
+pub fn GenerationTable.retained_count(t: GenerationTable) -> u64 {
+    t.retained_handles.len()
+}
+
+/// Classifies a non-trapping `std.hot.try_with_box_mut` probe result.
+pub fn classify_probe(generation: u64, probe_ok: bool) -> ReloadOutcome {
+    if probe_ok {
+        .Applied { generation }
+    } else {
+        .SchemaMismatch { generation }
+    }
+}
+
+test "generation table retains all loaded handles for rodata safety" {
+    let table = GenerationTable.new()
+    assert table.active_handle() is .None
+    assert table.retained_count() == 0
+
+    let g1 = table.record_load(1001u64)
+    assert g1 is .Ok(1)
+    assert table.active_handle() is .Some(1001)
+    assert table.retained_count() == 1
+
+    let g2 = table.record_load(2002u64)
+    assert g2 is .Ok(2)
+    assert table.active_handle() is .Some(2002)
+    assert table.retained_count() == 2
+}
+
+test "null handle is rejected as LoadFailed" {
+    let table = GenerationTable.new()
+    assert table.record_load(0u64) is .Err(.LoadFailed)
+    assert table.retained_count() == 0
+}
+
+test "probe classification distinguishes applied vs schema mismatch" {
+    assert classify_probe(3u64, true) == .Applied { generation: 3 }
+    assert classify_probe(3u64, false) == .SchemaMismatch { generation: 3 }
+}
