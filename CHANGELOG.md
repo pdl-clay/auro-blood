@@ -9,6 +9,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- **Phase 1 — Hot Native (in progress):**
+  - `auro_core`: added `@derive(std.Json)` versioned `SnapshotEnvelope`, `encode_snapshot`/`decode_snapshot` (detecting explicit version bumps, struct field drift without version bump, and corrupt JSON), and `ReloadTrace` JSON timing trace formatter.
+  - `auro_hot`: added `outcome_label` for machine-readable reload trace output.
+  - `auro_cli`: implemented `new <dir>` (scaffolding a complete `shared/` + `view/` + `host/` hot-reloadable Blood workspace, tested with `std.sys.MemFs`) and `dev [dir]` (building `--export-rt` host + `--emit dylib --state-type` guest, executing it, and emitting a JSON `ReloadTrace`).
+  - `scripts/test-hot-reload.sh`: automated Tier-2 headless integration test wired into CI, verifying `auro new` → `auro dev` → multi-generation `gen1 -> gen2 -> gen3_mismatch` `.so` swaps in a single process (preserving state & `.rodata` strings and returning exit `3` on ABI mismatch).
 - **Phase 0 Blood Workspace (`workspace.blood` pinned to `toolchain: "0.0.28"`):**
   - `packages/auro-core`: `AppConfig` validation (including `NaN`/`Infinity` guards), `SnapshotRestoreOutcome`, and labelled restart formatting (`restarted (state restored|reset: ...)`).
   - `packages/auro-hot`: `GenerationTable` (`stage_load` decoupled from `commit_active`, enforcing the `.rodata`-safe no-`dlclose` retention invariant) and `ReloadOutcome` ABI-probe classification.

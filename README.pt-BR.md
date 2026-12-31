@@ -26,8 +26,8 @@ Como o próprio Blood está em pré-alpha acelerado (`0.0.x`), o Auro-Blood fixa
 
 | Fase | Codinome | Estado |
 |---|---|---|
-| 0 | Foundations | **em andamento** |
-| 1 | Hot Native | planejada |
+| 0 | Foundations | **concluída** |
+| 1 | Hot Native | **em andamento** |
 | 2 | Desktop Parity | planejada |
 | 3 | Ship It | planejada |
 | 4 | Extensible | planejada |

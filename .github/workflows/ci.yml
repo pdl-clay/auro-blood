@@ -72,3 +72,6 @@ jobs:
             echo "Expected non-zero exit code for unknown flag" >&2
             exit 1
           fi
+
+      - name: Tier-2 multi-generation .so hot-reload integration test
+        run: ./scripts/test-hot-reload.sh

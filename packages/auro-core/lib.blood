@@ -14,7 +14,8 @@ pub enum ConfigError {
 /// Outcome of restoring persisted app state after a host restart.
 ///
 /// Decoupled from in-memory `std.hot` structural ABI checks (`auro_hot.ReloadOutcome`):
-/// a restart snapshot may still decode cleanly or fail due to version/decode mismatch.
+/// a restart snapshot may decode cleanly, fail due to an explicit schema version change,
+/// or fail decoding when struct fields changed without bumping `schema_version`.
 @derive(Copy, Eq)
 pub enum SnapshotRestoreOutcome {
     Restored,
@@ -22,6 +23,7 @@ pub enum SnapshotRestoreOutcome {
     ResetDecodeError,
 }
 
+@derive(std.Json, Eq)
 pub struct AppConfig {
     pub name: str = "auro-app"
     pub title: str = "Auro App"
@@ -29,6 +31,22 @@ pub struct AppConfig {
     pub height: f64 = 600.0
     pub hot_reload: bool = true
     pub schema_version: u32 = 1
+}
+
+@derive(std.Json, Eq)
+pub struct SnapshotEnvelope {
+    pub schema_version: u32
+    pub payload_json: str
+}
+
+/// Per-edit JSON timing trace emitted by `auro dev` (`save -> build -> swap -> frame`).
+@derive(std.Json, Eq)
+pub struct ReloadTrace {
+    pub generation: u64
+    pub outcome: str
+    pub build_ms: u64
+    pub swap_ms: u64
+    pub total_ms: u64
 }
 
 fn is_valid_dimension(v: f64) -> bool {
@@ -59,6 +77,38 @@ pub fn restart_label(outcome: SnapshotRestoreOutcome) -> str {
     }
 }
 
+pub fn encode_snapshot<T: std.Json>(schema_version: u32, state: T) -> str {
+    let payload_json = std.json.encode<T>(state)
+    let envelope = SnapshotEnvelope { schema_version, payload_json }
+    std.json.encode<SnapshotEnvelope>(envelope)
+}
+
+pub fn decode_snapshot<T: std.Json>(raw: str, expected_version: u32) -> (SnapshotRestoreOutcome, Option<T>) {
+    let envelope = std.json.decode<SnapshotEnvelope>(raw) catch { std.json.Bad { .. } => return (.ResetDecodeError, .None) }
+    if envelope.schema_version != expected_version {
+        return (.ResetVersionChanged, .None)
+    }
+    let state = std.json.decode<T>(envelope.payload_json) catch { std.json.Bad { .. } => return (.ResetDecodeError, .None) }
+    (.Restored, .Some(state))
+}
+
+pub fn format_trace_json(trace: ReloadTrace) -> str {
+    std.json.encode<ReloadTrace>(trace)
+}
+
+@derive(std.Json, Eq)
+struct TestStateV1 {
+    count: u64
+    label: str
+}
+
+@derive(std.Json, Eq)
+struct TestStateV2 {
+    count: u64
+    label: str
+    required_extra: u64
+}
+
 test "default config validates" {
     let cfg = AppConfig {}
     assert validate_config(cfg) is .Ok(())
@@ -85,4 +135,45 @@ test "restart labels match snapshot restore outcomes" {
     assert restart_label(.Restored) == "restarted (state restored)"
     assert restart_label(.ResetVersionChanged) == "restarted (state reset: schema version changed)"
     assert restart_label(.ResetDecodeError) == "restarted (state reset: snapshot decode failed)"
+}
+
+test "snapshot round-trip restores state cleanly" {
+    let original = TestStateV1 { count: 42, label: "hello" }
+    let encoded = encode_snapshot<TestStateV1>(1u32, original)
+    let (outcome, restored) = decode_snapshot<TestStateV1>(encoded, 1u32)
+    assert outcome == .Restored
+    assert restored == .Some(TestStateV1 { count: 42, label: "hello" })
+}
+
+test "snapshot detects explicit schema version change" {
+    let encoded = encode_snapshot<TestStateV1>(1u32, TestStateV1 { count: 7, label: "old" })
+    let (outcome, restored) = decode_snapshot<TestStateV1>(encoded, 2u32)
+    assert outcome == .ResetVersionChanged
+    assert restored is .None
+}
+
+test "snapshot detects struct field drift even when schema_version was not bumped" {
+    let encoded = encode_snapshot<TestStateV1>(1u32, TestStateV1 { count: 7, label: "v1" })
+    let (outcome, restored) = decode_snapshot<TestStateV2>(encoded, 1u32)
+    assert outcome == .ResetDecodeError
+    assert restored is .None
+}
+
+test "corrupt snapshot JSON resets cleanly" {
+    let (outcome, restored) = decode_snapshot<TestStateV1>("{not valid json", 1u32)
+    assert outcome == .ResetDecodeError
+    assert restored is .None
+}
+
+test "reload trace encodes to JSON" {
+    let trace = ReloadTrace {
+        generation: 2
+        outcome: "applied"
+        build_ms: 210
+        swap_ms: 4
+        total_ms: 214
+    }
+    let json = format_trace_json(trace)
+    let parsed = std.json.decode<ReloadTrace>(json)?
+    assert parsed == trace
 }

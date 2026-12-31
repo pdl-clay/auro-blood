@@ -15,9 +15,10 @@ Canonical instructions for AI coding agents and human contributors working in `p
 |---|---|---|
 | `workspace.blood` | Workspace root & compiler pin (`0.0.28`) | — |
 | `blood-lint.json` | Linter config (`{"lexicon": true}`) | — |
-| `packages/auro-core/` | Pure app contract: `AppConfig` validation, `SnapshotRestoreOutcome`, restart labels, version constants | `[]` (pure) |
-| `packages/auro-hot/` | Hot-reload runtime contracts: `GenerationTable` (`stage_load` / `commit_active`), `ReloadOutcome`, ABI-probe classification | `[]` (pure) |
-| `packages/auro-cli/` | CLI entry (`auro_cli.main` -> `u8`): `doctor`, `version`, `help` (expanding to `new`, `dev`, `bundle` in Phase 1+) | `[.Env, .Stdio]` |
+| `packages/auro-core/` | Pure app contract: `AppConfig`, `SnapshotEnvelope` (`encode_snapshot`/`decode_snapshot`), `ReloadTrace` JSON, restart labels | `[]` (pure) |
+| `packages/auro-hot/` | Hot-reload runtime contracts: `GenerationTable` (`stage_load` / `commit_active`), `ReloadOutcome`, `outcome_label`, ABI-probe classification | `[]` (pure) |
+| `packages/auro-cli/` | CLI entry (`auro_cli.main` -> `u8`): `new <dir>`, `dev [dir]`, `doctor`, `version`, `help` | `[.Env, .Fs, .Process, .Stdio]` |
+| `scripts/test-hot-reload.sh` | Tier-2 CI integration test (`auro new` → `auro dev` → 3-gen `.so` swap + `.rodata` + `abi_mismatch`) | — |
 | `docs/architecture/` | Technical specs & invariants (`hot-reload.md`) — canonical English | — |
 | `docs/reference/` | Honest platform support matrix (`platform-support.md`) — canonical English | — |
 | `llms.txt` | Compact navigation index for AI agents | — |

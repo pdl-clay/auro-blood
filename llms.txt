@@ -23,9 +23,10 @@
 
 ## Packages
 
-- [packages/auro-core/lib.blood](packages/auro-core/lib.blood): `AppConfig` validation (finite dimensions), `SnapshotRestoreOutcome`, `restart_label`, and unit tests.
-- [packages/auro-hot/lib.blood](packages/auro-hot/lib.blood): `GenerationTable` (`stage_load` / `commit_active` + `.rodata` retention), `ReloadOutcome`, `classify_probe`, and unit tests.
-- [packages/auro-cli/main.blood](packages/auro-cli/main.blood): CLI entry (`auro_cli.main` -> `u8`) implementing `doctor`, `version`, `help`, and non-zero exit codes on invalid args.
+- [packages/auro-core/lib.blood](packages/auro-core/lib.blood): `AppConfig` validation, versioned `SnapshotEnvelope` (`encode_snapshot`/`decode_snapshot`), `ReloadTrace` JSON, `restart_label`, and unit tests.
+- [packages/auro-hot/lib.blood](packages/auro-hot/lib.blood): `GenerationTable` (`stage_load` / `commit_active` + `.rodata` retention), `ReloadOutcome`, `classify_probe`, `outcome_label`, and unit tests.
+- [packages/auro-cli/main.blood](packages/auro-cli/main.blood): CLI entry (`auro_cli.main` -> `u8`) implementing `new <dir>`, `dev [dir]`, `doctor`, `version`, `help`, and `MemFs` unit tests.
+- [scripts/test-hot-reload.sh](scripts/test-hot-reload.sh): Tier-2 multi-generation `.so` hot-reload integration test wired into CI.
 
 ## Governance
 

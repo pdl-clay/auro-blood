@@ -67,6 +67,15 @@ pub fn classify_probe(generation: u64, probe_ok: bool) -> ReloadOutcome {
     }
 }
 
+/// Returns a stable machine-readable outcome string for JSON reload traces.
+pub fn outcome_label(outcome: ReloadOutcome) -> str {
+    match outcome {
+        .Applied { .. } => "applied"
+        .AbiMismatch { .. } => "abi_mismatch"
+        .LoadFailed => "load_failed"
+    }
+}
+
 test "staged handle does not replace active handle if ABI probe fails" {
     let table = GenerationTable.new()
     assert table.active_handle() is .None
@@ -94,7 +103,12 @@ test "null handle is rejected as LoadFailed" {
     assert table.retained_count() == 0
 }
 
-test "probe classification distinguishes applied vs ABI mismatch" {
-    assert classify_probe(3u64, true) == .Applied { generation: 3 }
-    assert classify_probe(3u64, false) == .AbiMismatch { generation: 3 }
+test "probe classification and outcome labels" {
+    let applied = classify_probe(3u64, true)
+    let mismatch = classify_probe(3u64, false)
+    assert applied == .Applied { generation: 3 }
+    assert mismatch == .AbiMismatch { generation: 3 }
+    assert outcome_label(applied) == "applied"
+    assert outcome_label(mismatch) == "abi_mismatch"
+    assert outcome_label(.LoadFailed) == "load_failed"
 }

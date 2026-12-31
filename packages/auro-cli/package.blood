@@ -4,6 +4,7 @@ Package {
     entry: "auro_cli.main"
     deps: [
         Dep { name: "auro_core" }
+        Dep { name: "auro_hot" }
     ]
-    caps: [.Env, .Stdio]
+    caps: [.Env, .Fs, .Process, .Stdio]
 }

@@ -31,7 +31,7 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 
 ## Fases
 
-### Fase 0 — Foundations *(em andamento)*
+### Fase 0 — Foundations *(concluída)*
 
 - Governança open-source completa (documentação bilíngue PT-BR/EN, licença dupla MIT/Apache-2.0, templates de issue/PR, CI).
 - Workspace Blood pinado com três pacotes fundamentais:
@@ -40,7 +40,7 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
   - `packages/auro-cli`: ponto de entrada da CLI (`auro_cli.main` -> `u8`) com `doctor`, `version` e `help`.
 - **Critério de saída:** `blood check`, `blood test`, `blood lint` e `blood run auro_cli.main -- doctor` passam limpos no Linux e no CI.
 
-### Fase 1 — Hot Native
+### Fase 1 — Hot Native *(em andamento)*
 
 - Gerador de projeto `auro new` e serialização versionada de snapshot (`std.Json` / `bind.Pack`).
 - Loop `auro dev` ao vivo usando `pkg/watch` + host `--export-rt` + guest `--emit dylib --state-type`.
