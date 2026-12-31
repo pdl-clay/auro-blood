@@ -55,4 +55,13 @@ OUT="$(env -i PATH=/usr/bin:/bin "$EXTRACT_DIR/log-viewer.AppDir/AppRun")"
 echo "$OUT"
 echo "$OUT" | grep -F 'log-viewer:'
 
+echo "=== 5. A failed build exposes Blood's entry diagnostic ==="
+if ERROR="$(cd "$ROOT" && blood run auro_cli.main -- bundle . \
+    --entry missing_bundle_entry.main --out "$WORK_DIR/bad-output" 2>&1)"; then
+    echo "Expected the invalid entry to fail" >&2
+    exit 1
+fi
+printf '%s\n' "$ERROR" | grep -F 'missing_bundle_entry.main'
+test ! -e "$WORK_DIR/bad-output/auro-app.AppDir"
+
 echo "PASS: REG-023 relocatable Linux bundle E2E verified"

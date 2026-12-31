@@ -54,7 +54,7 @@ test "REG-019: bundle-cc embeds relocatable ORIGIN rpath and AppRun resolves rel
     }
     assert cc_gpu.contains("-DUI_LINUX_HAS_WGPU=1")
     assert cc_gpu.contains("-Wl,-rpath,'$$ORIGIN/../lib'")
-    assert cc_gpu.contains("-I'/opt/wgpu/include'")
+    assert !cc_gpu.contains("-I'/opt/wgpu/include'")
     assert cc_gpu.contains("-L'/opt/wgpu/lib'")
 
     let apprun = match render_apprun("log-viewer") {
@@ -139,4 +139,12 @@ test "REG-021: validate_spec blocks unsafe fuzz app names and manifest round-tri
     let encoded = encode_manifest(m)
     let decoded = decode_manifest(encoded)
     assert decoded == .Ok(m)
+}
+
+test "REG-025: GPU bundling without an SDK must not start a plain build" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let spec = BundleSpec { include_wgpu: true, ..base_spec() }
+        assert build_linux_bundle(".", "/dist", spec, .None) is .Err(_)
+        assert !std.sys.Fs.exists("/dist/.auro-bundle-stage")?
+    }
 }

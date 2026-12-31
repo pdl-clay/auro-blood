@@ -15,6 +15,9 @@ pub enum BundleError {
     EmptyBinary,
     MalformedManifest,
     BuildFailed,
+    MissingWgpuSdk,
+    InspectFailed,
+    MissingWgpuLink,
     ArchiveFailed,
     IoFailed,
 }
@@ -212,7 +215,8 @@ pub fn render_bundle_cc_wrapper(wgpu_prefix: Option<str>) -> Result<str, BundleE
             if !is_safe_shell_path(prefix) {
                 return .Err(.UnsafePrefixPath)
             }
-            .Ok("#!/bin/sh\nexec clang -DUI_LINUX_HAS_WGPU=1 -I'${prefix}/include' -L'${prefix}/lib' -Wl,-rpath,'$$ORIGIN/../lib' \"$$@\"\n")
+            // Blood accepts system headers for external FFI packages, not cache-local headers.
+            .Ok("#!/bin/sh\nexec clang -DUI_LINUX_HAS_WGPU=1 -L'${prefix}/lib' -Wl,-rpath,'$$ORIGIN/../lib' \"$$@\"\n")
         }
         .None => {
             .Ok("#!/bin/sh\nexec clang -Wl,-rpath,'$$ORIGIN/../lib' \"$$@\"\n")
@@ -341,6 +345,9 @@ pub fn build_linux_bundle(
         .Err(err) => return .Err(err)
     }
     let effective_prefix: Option<str> = if spec.include_wgpu { wgpu_prefix } else { .None }
+    if spec.include_wgpu && effective_prefix.is_none() {
+        return .Err(.MissingWgpuSdk)
+    }
     let cc_src = match render_bundle_cc_wrapper(effective_prefix) {
         .Ok(s) => s
         .Err(err) => return .Err(err)
@@ -373,6 +380,8 @@ pub fn build_linux_bundle(
     let build_cmd = std.sys.Command {
         args: ["BLOOD_CC=${cc_abs}", "blood", "build", "--release", spec.entry.clone(), "-o", raw_bin_abs.clone()]
         cwd: project_dir.clone()
+        stdout: .Inherit
+        stderr: .Inherit
         ..std.sys.command("env")
     }
     let _ = std.sys.Process.run(build_cmd) catch {
@@ -380,9 +389,27 @@ pub fn build_linux_bundle(
         std.sys.Nonzero { .. } => return .Err(.BuildFailed)
     }
 
-    let binary_bytes = std.sys.Fs.read(raw_bin_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     let wgpu_bytes: Option<Vec<u8>> = match effective_prefix {
         .Some(prefix) => {
+            let inspection = std.sys.Command {
+                args: ["LC_ALL=C", "readelf", "--dynamic", "--wide", raw_bin_abs]
+                stderr: .Inherit
+                ..std.sys.command("env")
+            }
+            let elf = std.sys.Process.run(inspection) catch {
+                std.sys.IoError { .. } => return .Err(.InspectFailed)
+                std.sys.Nonzero { .. } => return .Err(.InspectFailed)
+            }
+            let linked = for line in elf.stdout.lines() {
+                if line.contains("(NEEDED)") && line.trim().ends_with("[libwgpu_native.so]") {
+                    break true
+                }
+            } else {
+                false
+            }
+            if !linked {
+                return .Err(.MissingWgpuLink)
+            }
             let so_path = std.path.join(prefix, "lib/libwgpu_native.so")
             let bytes = std.sys.Fs.read(so_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
             .Some(bytes)
@@ -390,6 +417,7 @@ pub fn build_linux_bundle(
         .None => .None
     }
 
+    let binary_bytes = std.sys.Fs.read(raw_bin_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     let manifest = match stage_appdir(spec, out_dir, binary_bytes, wgpu_bytes) {
         .Ok(m) => m
         .Err(err) => return .Err(err)

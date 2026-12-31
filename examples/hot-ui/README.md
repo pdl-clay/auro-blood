@@ -18,9 +18,9 @@ blood build --dev --emit dylib --state-type shared.Session view.draw_step -o .au
 
 ## Run with live Vulkan GPU window on Linux
 
+First [prepare the Linux GPU SDK and system headers](../../docs/reference/platform-support.md#bundle-a-linux-gpu-app).
+
 ```sh
-# One-time automated setup from repo root:
-blood run auro_cli.main -- doctor --setup-gpu
 export BLOOD_CC="$HOME/.cache/auro/wgpu-native/bin/wgpu-clang"
 
 cd examples/hot-ui
