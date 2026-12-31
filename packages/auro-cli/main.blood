@@ -1,17 +1,25 @@
 namespace auro_cli
 
-@derive(Copy, Eq)
+@derive(Eq)
 pub enum Command {
     Doctor,
     Version,
     Help,
+    Unknown { arg: str },
 }
 
-pub fn parse_command(arg: Option<str>) -> Command {
-    match arg {
-        .Some("doctor") => .Doctor
-        .Some("version") | .Some("--version") | .Some("-V") => .Version
-        _ => .Help
+pub fn parse_command(args: [str]) -> Command {
+    if args.len() == 0 {
+        return .Help
+    }
+    if args.len() > 1 {
+        return .Unknown { arg: args[1].clone() }
+    }
+    match args[0] {
+        "doctor" => .Doctor
+        "version" | "--version" | "-V" => .Version
+        "help" | "--help" | "-h" => .Help
+        other => .Unknown { arg: other.clone() }
     }
 }
 
@@ -28,7 +36,7 @@ fn run_doctor() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(format_env_status("BLOOD_CC", std.sys.Env.var("BLOOD_CC")))?
     std.sys.Stdio.write_out(format_env_status("WAYLAND_DISPLAY", std.sys.Env.var("WAYLAND_DISPLAY")))?
     std.sys.Stdio.write_out(format_env_status("DISPLAY", std.sys.Env.var("DISPLAY")))?
-    std.sys.Stdio.write_out("\nTip: On Linux, set BLOOD_CC to a wgpu-native v29 Clang wrapper for GPU windows.\n")?
+    std.sys.Stdio.write_out("\nNote: On Linux, GPU windows also require Clang 19+, Vulkan, wgpu-native v29, and a BLOOD_CC wrapper.\n")?
 }
 
 fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -36,26 +44,52 @@ fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("Usage:\n")?
     std.sys.Stdio.write_out("  blood run auro_cli.main -- <command>\n\n")?
     std.sys.Stdio.write_out("Commands:\n")?
-    std.sys.Stdio.write_out("  doctor    Check Blood toolchain and desktop GPU environment\n")?
+    std.sys.Stdio.write_out("  doctor    Inspect pinned Blood toolchain and display/GPU environment variables\n")?
     std.sys.Stdio.write_out("  version   Print Auro-Blood and pinned Blood versions\n")?
     std.sys.Stdio.write_out("  help      Show this help message\n")?
 }
 
-pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let args = std.os.args()
-    let sub: Option<str> = if args.len() > 0 { .Some(args[0].clone()) } else { .None }
-    match parse_command(sub) {
-        .Doctor => run_doctor()?
-        .Version => std.sys.Stdio.write_out("auro-blood ${auro_core.AURO_VERSION} (blood ${auro_core.BLOOD_PIN})\n")?
-        .Help => run_help()?
+    match parse_command(args.view_of()) {
+        .Doctor => {
+            run_doctor() catch { err => {
+                std.sys.Stdio.eprintln("error: failed to write doctor output: ${err}")
+                return 1u8
+            } }
+            0u8
+        }
+        .Version => {
+            std.sys.Stdio.write_out("auro-blood ${auro_core.AURO_VERSION} (blood ${auro_core.BLOOD_PIN})\n") catch { err => {
+                std.sys.Stdio.eprintln("error: failed to write version output: ${err}")
+                return 1u8
+            } }
+            0u8
+        }
+        .Help => {
+            run_help() catch { err => {
+                std.sys.Stdio.eprintln("error: failed to write help output: ${err}")
+                return 1u8
+            } }
+            0u8
+        }
+        .Unknown { arg } => {
+            std.sys.Stdio.eprintln("error: unknown argument '${arg}'. Run with 'help' for usage.")
+            2u8
+        }
     }
 }
 
-test "parse_command recognizes doctor, version, and help" {
-    assert parse_command(.Some("doctor")) == .Doctor
-    assert parse_command(.Some("version")) == .Version
-    assert parse_command(.Some("--version")) == .Version
-    assert parse_command(.Some("-V")) == .Version
-    assert parse_command(.Some("unknown")) == .Help
-    assert parse_command(.None) == .Help
+test "parse_command handles doctor, version, help, and rejects unknown or extra args" {
+    let empty: [str] = []
+    assert parse_command(empty) == .Help
+    assert parse_command(["doctor"]) == .Doctor
+    assert parse_command(["version"]) == .Version
+    assert parse_command(["--version"]) == .Version
+    assert parse_command(["-V"]) == .Version
+    assert parse_command(["help"]) == .Help
+    assert parse_command(["--help"]) == .Help
+    assert parse_command(["-h"]) == .Help
+    assert parse_command(["unknown"]) == .Unknown { arg: "unknown" }
+    assert parse_command(["doctor", "--bogus"]) == .Unknown { arg: "--bogus" }
 }

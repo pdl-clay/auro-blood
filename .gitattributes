@@ -2,7 +2,10 @@
 *.blood text diff=rust
 *.md text
 *.yml text
+*.yaml text
+*.json text
 *.toml text
+*.lock text
 *.sh text eol=lf
 *.ps1 text eol=crlf
 *.png binary

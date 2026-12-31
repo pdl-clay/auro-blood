@@ -2,7 +2,7 @@
 
 All notable changes to **Auro-Blood** are documented in this file.
 
-> **Maintainer & AI Agent Rule (`AGENTS.md`):** Every PR or meaningful change **must** add a concise entry under `## [Unreleased]` using the categories `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Docs`, or `Security`. Keep entries user- and contributor-facing (what changed and why, not raw diff narration).
+> **Maintainer & AI Agent Rule (`AGENTS.md`):** Every feature, fix, breaking, or doc PR **must** add a concise entry under `## [Unreleased]` using the categories `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Docs`, or `Security`. Pure chore, CI-only, and Dependabot PRs are exempt.
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) starting at `0.1.0`.
 
@@ -10,18 +10,24 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 - **Phase 0 Blood Workspace (`workspace.blood` pinned to `toolchain: "0.0.28"`):**
-  - `packages/auro-core`: `AppConfig` validation, `LifecycleState`, versioned `SnapshotCompat`, and labelled restart formatting (`restarted (state restored|reset: schema mismatch)`).
-  - `packages/auro-hot`: `GenerationTable` (enforcing the `.rodata`-safe no-`dlclose` retention invariant in dev) and `ReloadOutcome` ABI-probe classification.
-  - `packages/auro-cli`: `auro_cli.main` CLI with `doctor`, `version`, and `help` commands.
+  - `packages/auro-core`: `AppConfig` validation (including `NaN`/`Infinity` guards), `SnapshotRestoreOutcome`, and labelled restart formatting (`restarted (state restored|reset: ...)`).
+  - `packages/auro-hot`: `GenerationTable` (`stage_load` decoupled from `commit_active`, enforcing the `.rodata`-safe no-`dlclose` retention invariant) and `ReloadOutcome` ABI-probe classification.
+  - `packages/auro-cli`: `auro_cli.main` CLI returning proper `u8` exit codes (`doctor`, `version`, `help`, exit `2` on invalid/extra args).
+  - `blood-lint.json` enabling Blood's official `lexicon` naming lints.
 - **Bilingual Open-Source Governance (EN & PT-BR):**
   - `README.md` and `README.pt-BR.md` with Brazilian open-source project highlight and measured Linux/Wayland baseline (`Blood 0.0.28` + `wgpu-native v29.0.1.1`).
   - `ROADMAP.md` and `ROADMAP.pt-BR.md` covering Phases 0–5 with objective exit criteria.
-  - `CONTRIBUTING.md` / `CONTRIBUTING.pt-BR.md`, `CODE_OF_CONDUCT.md` / `CODE_OF_CONDUCT.pt-BR.md`, `SECURITY.md`, and dual `LICENSE-MIT` / `LICENSE-APACHE`.
+  - `CONTRIBUTING.md` / `CONTRIBUTING.pt-BR.md`, `CODE_OF_CONDUCT.md` / `CODE_OF_CONDUCT.pt-BR.md`, `SECURITY.md`, and verbatim dual `LICENSE-MIT` / `LICENSE-APACHE`.
 - **AI-Optimized Repository Context:**
-  - `AGENTS.md`, `CLAUDE.md`, and `llms.txt` documenting architecture, Blood `0.0.28` invariants, mandatory changelog updates, and verification gates.
+  - `AGENTS.md`, `CLAUDE.md`, and `llms.txt` documenting architecture, Blood `0.0.28` native introspection tools (`blood map`, `blood show`, `blood pkg search`, `blood guide`), `0.0.x` upgrade sequence, testing tiers, and verification gates.
 - **GitHub Automation & Templates:**
-  - Hardened `.github/workflows/ci.yml` (`contents: read`, concurrency cancellation, job timeout) running `blood check`, `blood test`, `blood lint`, and CLI `doctor` smoke test.
-  - `.github/dependabot.yml` for GitHub Actions updates, `.github/CODEOWNERS`, YAML issue forms, and PR template.
+  - Hardened `.github/workflows/ci.yml` (`contents: read`, SHA-pinned `actions/checkout` and `actions/cache`, single-stage `--version 0.0.28` install, `BLOOD_PIN` sync check, `blood check`/`test`/`lint`, and CLI smoke/negative tests).
+  - `.github/dependabot.yml`, `.github/CODEOWNERS`, YAML issue forms, and PR template.
+
+### Fixed
+- Replaced `LICENSE-APACHE` with verbatim canonical Apache License 2.0 text (restoring Section 9 contributor indemnification and SPDX compliance).
+- Guarded `NaN` and `Infinity` window dimensions in `auro_core.validate_config` and decoupled `GenerationTable.stage_load` from `commit_active` so ABI-incompatible dylibs never overwrite `active_handle`.
+- Updated `auro_cli.main` to exit with status `2` on unknown subcommands or extra arguments.
 
 ### Docs
-- Added `docs/README.md`, `docs/architecture/hot-reload.md`, and `docs/reference/platform-support.md`.
+- Added `docs/README.md`, `docs/architecture/hot-reload.md` (covering composite `State`/`Msg` ABI guarding and `AbiMismatch` vs `SnapshotRestoreOutcome`), and `docs/reference/platform-support.md`.

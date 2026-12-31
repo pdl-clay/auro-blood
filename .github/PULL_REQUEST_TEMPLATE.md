@@ -7,4 +7,6 @@
 - [ ] `blood check`
 - [ ] `blood test`
 - [ ] `blood lint`
-- [ ] Bilingual docs updated if user-facing (`README.md` / `README.pt-BR.md`, `ROADMAP.md` / `ROADMAP.pt-BR.md`)
+- [ ] `blood run auro_cli.main -- doctor`
+- [ ] `CHANGELOG.md` updated under `## [Unreleased]` *(exempt for pure chore/CI/Dependabot PRs)*
+- [ ] Bilingual root docs synced if user-facing (`README*`, `ROADMAP*`, `CONTRIBUTING*`, `CODE_OF_CONDUCT*`) and `AGENTS.md` / `llms.txt` updated if architecture changed

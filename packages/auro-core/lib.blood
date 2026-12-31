@@ -4,15 +4,6 @@ pub const AURO_VERSION: str = "0.1.0-alpha.0"
 pub const BLOOD_PIN: str = "0.0.28"
 
 @derive(Copy, Eq)
-pub enum LifecycleState {
-    Starting,
-    Running,
-    Reloading,
-    Restarting,
-    Stopping,
-}
-
-@derive(Copy, Eq)
 pub enum ConfigError {
     EmptyName,
     EmptyTitle,
@@ -20,10 +11,15 @@ pub enum ConfigError {
     ZeroSchemaVersion,
 }
 
+/// Outcome of restoring persisted app state after a host restart.
+///
+/// Decoupled from in-memory `std.hot` structural ABI checks (`auro_hot.ReloadOutcome`):
+/// a restart snapshot may still decode cleanly or fail due to version/decode mismatch.
 @derive(Copy, Eq)
-pub enum SnapshotCompat {
-    Compatible,
-    SchemaMismatch,
+pub enum SnapshotRestoreOutcome {
+    Restored,
+    ResetVersionChanged,
+    ResetDecodeError,
 }
 
 pub struct AppConfig {
@@ -35,58 +31,58 @@ pub struct AppConfig {
     pub schema_version: u32 = 1
 }
 
-pub fn validate_config(cfg: AppConfig) -> Result<bool, ConfigError> {
-    if cfg.name.is_empty() {
+fn is_valid_dimension(v: f64) -> bool {
+    v > 0.0 && v < std.f64.INFINITY
+}
+
+pub fn validate_config(config: AppConfig) -> Result<(), ConfigError> {
+    if config.name.is_empty() {
         return .Err(.EmptyName)
     }
-    if cfg.title.is_empty() {
+    if config.title.is_empty() {
         return .Err(.EmptyTitle)
     }
-    if cfg.width <= 0.0 || cfg.height <= 0.0 {
+    if !is_valid_dimension(config.width) || !is_valid_dimension(config.height) {
         return .Err(.InvalidDimensions)
     }
-    if cfg.schema_version == 0u32 {
+    if config.schema_version == 0u32 {
         return .Err(.ZeroSchemaVersion)
     }
-    .Ok(true)
+    .Ok(())
 }
 
-pub fn check_snapshot_compat(expected_version: u32, found_version: u32) -> SnapshotCompat {
-    if expected_version == found_version {
-        .Compatible
-    } else {
-        .SchemaMismatch
-    }
-}
-
-pub fn restart_label(compat: SnapshotCompat) -> str {
-    match compat {
-        .Compatible => "restarted (state restored)"
-        .SchemaMismatch => "restarted (state reset: schema mismatch)"
+pub fn restart_label(outcome: SnapshotRestoreOutcome) -> str {
+    match outcome {
+        .Restored => "restarted (state restored)"
+        .ResetVersionChanged => "restarted (state reset: schema version changed)"
+        .ResetDecodeError => "restarted (state reset: snapshot decode failed)"
     }
 }
 
 test "default config validates" {
     let cfg = AppConfig {}
-    assert validate_config(cfg) is .Ok(true)
+    assert validate_config(cfg) is .Ok(())
 }
 
-test "empty name is rejected" {
-    let cfg = AppConfig { name: "" }
-    assert validate_config(cfg) is .Err(.EmptyName)
+test "empty name and empty title are rejected" {
+    assert validate_config(AppConfig { name: "" }) is .Err(.EmptyName)
+    assert validate_config(AppConfig { title: "" }) is .Err(.EmptyTitle)
 }
 
-test "zero dimensions are rejected" {
-    let cfg = AppConfig { width: 0.0, height: 320.0 }
-    assert validate_config(cfg) is .Err(.InvalidDimensions)
+test "zero, negative, NaN, and infinite dimensions are rejected" {
+    assert validate_config(AppConfig { width: 0.0, height: 320.0 }) is .Err(.InvalidDimensions)
+    assert validate_config(AppConfig { width: -10.0, height: 320.0 }) is .Err(.InvalidDimensions)
+    assert validate_config(AppConfig { width: std.f64.NAN, height: 320.0 }) is .Err(.InvalidDimensions)
+    assert validate_config(AppConfig { width: 480.0, height: std.f64.INFINITY }) is .Err(.InvalidDimensions)
+    assert validate_config(AppConfig { width: 480.0, height: -std.f64.INFINITY }) is .Err(.InvalidDimensions)
 }
 
-test "snapshot compatibility and restart labels" {
-    let ok = check_snapshot_compat(2u32, 2u32)
-    assert ok == .Compatible
-    assert restart_label(ok) == "restarted (state restored)"
+test "zero schema version is rejected" {
+    assert validate_config(AppConfig { schema_version: 0u32 }) is .Err(.ZeroSchemaVersion)
+}
 
-    let mismatch = check_snapshot_compat(2u32, 1u32)
-    assert mismatch == .SchemaMismatch
-    assert restart_label(mismatch) == "restarted (state reset: schema mismatch)"
+test "restart labels match snapshot restore outcomes" {
+    assert restart_label(.Restored) == "restarted (state restored)"
+    assert restart_label(.ResetVersionChanged) == "restarted (state reset: schema version changed)"
+    assert restart_label(.ResetDecodeError) == "restarted (state reset: snapshot decode failed)"
 }

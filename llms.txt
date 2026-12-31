@@ -4,28 +4,30 @@
 
 ## Agent & Maintainer Entry Points
 
-- [AGENTS.md](AGENTS.md): Canonical engineering rules, Blood 0.0.28 invariants, changelog policy, and verification commands.
+- [AGENTS.md](AGENTS.md): Canonical engineering rules, Blood 0.0.28 invariants, upgrade checklist, changelog policy, and verification commands.
 - [CHANGELOG.md](CHANGELOG.md): Chronological record of all changes under `[Unreleased]` and releases.
 - [workspace.blood](workspace.blood): Blood workspace root pinned to `toolchain: "0.0.28"`.
+- [blood-lint.json](blood-lint.json): Workspace linter configuration (`lexicon: true`).
+- Local Blood 0.0.28 introspection (use instead of blind grep): `blood map --sig`, `blood show --callers`, `blood pkg search`, `blood guide <topic>`, and `~/.blood/toolchains/v0.0.28/share/skill/SKILL.md`.
 
-## Core Documentation (EN & PT-BR)
+## Core Documentation (Root Bilingual EN & PT-BR; `docs/**` Canonical English)
 
 - [README.md](README.md): Project overview, thesis, measured Linux baseline, and architecture (English).
 - [README.pt-BR.md](README.pt-BR.md): Visão geral, tese, baseline medido no Linux e arquitetura (Português do Brasil).
 - [ROADMAP.md](ROADMAP.md): Phased roadmap (Phases 0–5) with objective exit criteria (English).
 - [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md): Roadmap por fases (Fases 0–5) com critérios de saída (Português do Brasil).
-- [docs/architecture/hot-reload.md](docs/architecture/hot-reload.md): `--export-rt` + `--emit dylib` hot-reload design, ABI guard, and `.rodata` safety invariant.
+- [docs/architecture/hot-reload.md](docs/architecture/hot-reload.md): `--export-rt` + `--emit dylib` hot-reload design, composite `State`/`Msg` ABI guard, `stage_load`/`commit_active`, and `.rodata` safety invariant.
 - [docs/reference/platform-support.md](docs/reference/platform-support.md): Honest Linux/macOS/Windows support matrix and prerequisites.
 
 ## Packages
 
-- [packages/auro-core/lib.blood](packages/auro-core/lib.blood): `AppConfig`, `LifecycleState`, `SnapshotCompat`, `restart_label`, and unit tests.
-- [packages/auro-hot/lib.blood](packages/auro-hot/lib.blood): `GenerationTable` (retains handles for `.rodata` safety), `ReloadOutcome`, `classify_probe`, and unit tests.
-- [packages/auro-cli/main.blood](packages/auro-cli/main.blood): CLI entry (`auro_cli.main`) implementing `doctor`, `version`, and `help`.
+- [packages/auro-core/lib.blood](packages/auro-core/lib.blood): `AppConfig` validation (finite dimensions), `SnapshotRestoreOutcome`, `restart_label`, and unit tests.
+- [packages/auro-hot/lib.blood](packages/auro-hot/lib.blood): `GenerationTable` (`stage_load` / `commit_active` + `.rodata` retention), `ReloadOutcome`, `classify_probe`, and unit tests.
+- [packages/auro-cli/main.blood](packages/auro-cli/main.blood): CLI entry (`auro_cli.main` -> `u8`) implementing `doctor`, `version`, `help`, and non-zero exit codes on invalid args.
 
 ## Governance
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) / [CONTRIBUTING.pt-BR.md](CONTRIBUTING.pt-BR.md): Contributor guide and PR checklist.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) / [CODE_OF_CONDUCT.pt-BR.md](CODE_OF_CONDUCT.pt-BR.md): Contributor Covenant 2.1.
 - [SECURITY.md](SECURITY.md): Vulnerability reporting and Blood pre-alpha security boundaries.
-- [LICENSE-MIT](LICENSE-MIT) / [LICENSE-APACHE](LICENSE-APACHE): Dual licensing terms.
+- [LICENSE-MIT](LICENSE-MIT) / [LICENSE-APACHE](LICENSE-APACHE): Dual licensing terms (verbatim SPDX texts).

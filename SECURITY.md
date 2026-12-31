@@ -23,9 +23,9 @@ Envie relatos privados via [GitHub Security Advisories](https://github.com/pdl-c
 
 Falhas originadas no compilador Blood, na `std` ou no `pkg/ui` devem ser reportadas diretamente em [`anomalyco/blood`](https://github.com/anomalyco/blood/security/advisories/new).
 
-## Supported Versions
+## Supported Versions / Versões Suportadas
 
-| Version | Supported |
+| Version / Versão | Supported / Suporte |
 |---|---|
-| `main` (pre-alpha) | Best effort |
-| `< 0.1.0` | No backports |
+| `main` (pre-alpha) | Best effort / Melhor esforço |
+| `< 0.1.0` | No backports / Sem backports |

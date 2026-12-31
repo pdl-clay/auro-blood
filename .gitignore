@@ -1,5 +1,6 @@
 # Blood build artifacts & caches
 .blood/
+.blood-db/
 *.so
 *.dylib
 *.dll
@@ -11,9 +12,11 @@ target/
 dist/
 out/
 
-# Local test / scratch
+# Local test, traces & GPU scratch
 tmp/
+wgpu-native/
 *.png
+*.trace.json
 *.profraw
 *.profdata
 

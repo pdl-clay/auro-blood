@@ -38,7 +38,7 @@ Este Código de Conduta aplica-se a todos os espaços da comunidade e também qu
 
 ## Denúncias e Aplicação
 
-Casos de comportamento abusivo, assédio ou outras condutas inaceitáveis podem ser reportados de forma privada aos mantenedores via GitHub Security Advisories ou contatando `@pdl-clay` no GitHub (`https://github.com/pdl-clay/auro-blood`). Todas as denúncias serão analisadas e investigadas com rapidez e justiça.
+Casos de comportamento abusivo, assédio ou outras condutas inaceitáveis podem ser reportados de forma privada aos mantenedores (`@pdl-clay`) via [GitHub Private Vulnerability Reporting / Advisories](https://github.com/pdl-clay/auro-blood/security/advisories/new) em `pdl-clay/auro-blood` (indicando "Código de Conduta" no título). Todas as denúncias serão analisadas e investigadas com rapidez e justiça.
 
 Os mantenedores têm a obrigação de respeitar a privacidade e a segurança de quem realizou o relato.
 

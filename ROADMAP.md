@@ -35,18 +35,19 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 
 - Open-source repository governance (bilingual EN/PT-BR docs, dual MIT/Apache-2.0 licenses, issue/PR templates, CI).
 - Pinned Blood workspace with three foundational packages:
-  - `packages/auro-core`: `AppConfig`, lifecycle states, versioned `StateSnapshot` envelope, and app metadata.
-  - `packages/auro-hot`: generation-tracked `HotLoader` contract, ABI mismatch classification (`ReloadResult`), and `.rodata`-safe policy (keep prior generations mapped during dev).
-  - `packages/auro-cli`: CLI entry point with `doctor`, `version`, and `new` scaffold command.
-- **Exit criterion:** `blood check`, `blood test`, and `blood run auro_cli.main -- doctor` pass cleanly on Linux and CI.
+  - `packages/auro-core`: `AppConfig` validation, `SnapshotRestoreOutcome`, restart labels, and version constants.
+  - `packages/auro-hot`: `GenerationTable` (`stage_load` / `commit_active`), `ReloadOutcome` ABI-probe classification, and `.rodata`-safe retention policy.
+  - `packages/auro-cli`: CLI entry point (`auro_cli.main` -> `u8`) with `doctor`, `version`, and `help` commands.
+- **Exit criterion:** `blood check`, `blood test`, `blood lint`, and `blood run auro_cli.main -- doctor` pass cleanly on Linux and CI.
 
 ### Phase 1 — Hot Native
 
+- `auro new` project scaffold and versioned snapshot serialization (`std.Json` / `bind.Pack`).
 - Live `auro dev` loop powered by `pkg/watch` + `--export-rt` host + `--emit dylib --state-type` guest.
-- Real Vulkan/Metal window hosting `ui.Scene` while hot-reloading `draw` and `on` in-process.
-- Automatic schema-mismatch detection via `std.hot.try_with_box_mut` with labelled fallback (`restarted (state restored|reset)`).
-- JSON timing trace per edit (`save -> build -> swap -> frame`).
-- **Exit criterion:** editing a `ui.View` layout/widget updates a live window in < 1 s warm on Linux with state preserved; schema changes trigger a clean labelled restart.
+- Real Vulkan/Metal window hosting `ui.Window` with composite `State` + `Msg`/`ui.Scene<Msg>` ABI guarding while hot-reloading `draw` and `on` in-process.
+- Two-phase swap (`stage_load` → `std.hot.try_with_box_mut` probe → `commit_active`) with labelled restart fallback (`restarted (state restored|reset: ...)`).
+- JSON timing trace per edit (`save -> build -> swap -> frame`) plus headless CI integration tests (`ui.FakeShell` + real two-generation `.so` swap).
+- **Exit criterion:** editing a `ui.View` layout/widget updates a live window in < 1 s warm on Linux with state preserved; `State` or `Msg` schema changes trigger a clean labelled restart.
 
 ### Phase 2 — Desktop Parity
 
@@ -57,7 +58,7 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 
 ### Phase 3 — Ship It
 
-- `auro-bundle`: package native binaries + required shared libraries (`libwgpu_native.so` with `$ORIGIN`/sibling `rpath`, or static/bundled equivalents) into AppImage/deb/rpm (Linux), `.app`/`.dmg` (macOS), and MSI/NSIS (Windows once Blood Windows exits experimental).
+- `auro-bundle`: package native binaries + required shared libraries (`libwgpu_native.so` with `$ORIGIN`/sibling `rpath` applied via `patchelf`/`install_name_tool` or `BLOOD_CC`, since Blood manifests restrict `ld_flags` `-rpath` to system paths) into AppImage/deb/rpm (Linux), `.app`/`.dmg` (macOS), and MSI/NSIS (Windows once Blood Windows exits experimental).
 - `auro-update`: signed release manifests and atomic rollback (blocked on audited crypto/TLS or `tls.awslc` / `crypto.awslc`).
 - **Exit criterion:** `auro bundle` produces a clean, relocatable artifact tested on a fresh container/VM without Blood or `wgpu-native` preinstalled.
 

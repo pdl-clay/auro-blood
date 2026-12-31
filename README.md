@@ -97,6 +97,7 @@ git clone https://github.com/pdl-clay/auro-blood
 cd auro-blood
 blood check
 blood test
+blood lint
 blood run auro_cli.main -- doctor
 ```
 

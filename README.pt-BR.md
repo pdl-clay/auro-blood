@@ -59,7 +59,7 @@ O Auro-Blood resolve exatamente essa camada, sem forkear o `pkg/ui`.
 | Hot reload dylib warm (lógica) | — | — | 368 ms *(só dados)* | **196–231 ms** |
 | Hot reload dylib warm (view UI completa) | — | — | exige restart | **693 ms** *(ajuste)* · **1,76 s** *(novo widget + layout)* |
 
-*Medições pré-alpha em Linux x86_64 (Wayland/niri, Clang 23.1.7, `wgpu-native v29.0.1.1`). Números de Electron/Tauri/Auro Rust vêm do [baseline do Auro](https://github.com/pdl-clay/auro#por-quê).*
+*Medições pré-alpha em Linux x86_64 (Wayland/niri, Clang 23.1.7, `wgpu-native v29.0.1.1`). Números de Electron/Tauri/Auro Rust vêm do [baseline do Auro](https://github.com/pdl-clay/auro/blob/main/README.pt-BR.md#por-qu%C3%AA).*
 
 ---
 
@@ -97,6 +97,7 @@ git clone https://github.com/pdl-clay/auro-blood
 cd auro-blood
 blood check
 blood test
+blood lint
 blood run auro_cli.main -- doctor
 ```
 
