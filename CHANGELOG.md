@@ -14,11 +14,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `scripts/check-policy.py`: Tier-0 CI gate enforcing `BLOOD_PIN` sync, `context7.json` & `llms.txt` integrity, bilingual phase parity, and the append-only regression test tamper lock (`allow-regression-edit` label override).
   - `.agents/skills/auro-blood-regression-testing/SKILL.md`: project-local Agent Skill encoding the `RED -> GREEN -> LOCK` workflow and Blood `0.0.28` testing patterns.
   - Upgraded `.github/workflows/ci.yml` to run Tier-0 policy/docs build on PRs, dynamic `workspace.blood` toolchain pinning, `blood test --guard`, `blood test --release --guard --seeds 0:64`, `blood test --asan`, exact exit-code `2` CLI checks, and `REG-001`.
-- **Phase 1 — Hot Native (in progress):**
+- **Phase 1 — Hot Native (complete):**
   - `auro_core`: added `@derive(std.Json)` versioned `SnapshotEnvelope`, `encode_snapshot`/`decode_snapshot` (detecting explicit version bumps, struct field drift, and corrupt JSON), `decode_config`, and `ReloadTrace` JSON timing trace formatter.
   - `auro_hot`: added `StagedGen` typed staging tokens and `outcome_label` for machine-readable reload trace output.
   - `auro_cli`: implemented `new <dir>` (scaffolding a complete `shared/` + `view/` + `host/` hot-reloadable Blood workspace with snapshot save/restore on `abi_mismatch`), `dev [dir]` (building `--export-rt` host + `--emit dylib` guest + JSON `ReloadTrace`), and `dev [dir] --watch` (live recursive file-watching loop powered by first-party `pkg/watch` with automatic host rebuild & snapshot restore on schema changes).
-  - `examples/hot-ui`: standalone `pkg/ui` hot-reload example demonstrating composite `Session { state, scene }` ABI guarding over `ui.View<Msg>`, `ui.kit.switch`, and `ui.kit.button`.
+  - `auro_cli`: added `doctor --setup-gpu` automating Linux `wgpu-native v29.0.1.1` download and `~/.cache/auro/wgpu-native/bin/wgpu-clang` wrapper generation (covered by `REG-011`).
+  - `examples/hot-ui`: standalone `pkg/ui` hot-reload example demonstrating composite `Session { state, scene, window }` ABI guarding over `ui.View<Msg>`, `ui.kit.switch`, and `ui.kit.button` — verified both headless and on a live Vulkan GPU window (`--gpu`).
   - `scripts/test-hot-reload.sh` (`REG-001`): Tier-2 headless integration test wired into CI verifying relative `auro new`/`dev`, non-clobber protection, 4-generation `.so` swap with 60-byte `.rodata` string survival (`> 23B` SSO), `abi_mismatch` exit `3` persisting `.auro-dev/snapshot.json`, and labelled host restart (`restarted (state restored)`).
 - **Phase 0 Blood Workspace (`workspace.blood` pinned to `toolchain: "0.0.28"`):**
   - `packages/auro-core`: `AppConfig` validation (including `NaN`/`Infinity` guards), `SnapshotRestoreOutcome`, and labelled restart formatting (`restarted (state restored|reset: ...)`).

@@ -12,19 +12,42 @@ extern service DrawStepFn {
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let args = std.os.args()
     if args.len() == 0 {
-        std.sys.Stdio.eprintln("usage: host <libview_gen1.so> [libview_gen2.so ...]")
+        std.sys.Stdio.eprintln("usage: host [--gpu] <libview_gen1.so> [libview_gen2.so ...]")
         return 2u8
     }
-    provide { std.Unsafe, Dl, DrawStepFn } {
+    let gpu_mode = args[0] == "--gpu"
+    let start_idx: u64 = if gpu_mode { 1u64 } else { 0u64 }
+    if start_idx >= args.len() {
+        std.sys.Stdio.eprintln("usage: host [--gpu] <libview_gen1.so> [libview_gen2.so ...]")
+        return 2u8
+    }
+
+    provide { std.Unsafe, ui.WindowHost, Dl, DrawStepFn } {
+        let win = if gpu_mode {
+            ui.Window.open(480.0f32, 320.0f32, "Auro-Blood Hot UI", .Dark, ui.SurfaceMode.Standard)
+        } else {
+            ui.Window.headless(.Dark)
+        }
+        let gpu_open = gpu_mode && win.is_open()
         let session = shared.Session {
             state: shared.State {}
             scene: ui.Scene.open<shared.Msg>(64, 480.0, 320.0)
+            window: move win
+            gpu_mode: gpu_open
         }
         let session_h = std.hot.box_new<shared.Session>(move session)
-        defer std.hot.box_drop<shared.Session>(session_h)
+        defer {
+            std.hot.with_box_mut<shared.Session, ()>(session_h) { mut s =>
+                if s.gpu_mode && s.window.is_open() {
+                    s.window.close()
+                }
+            }
+            std.hot.box_drop<shared.Session>(session_h)
+        }
         let retained = Vec.new<u64>()
         let gen: u64 = 0
-        for raw_path in args {
+        for i in start_idx..args.len() {
+            let raw_path = args[i]
             gen += 1
             provide { std.mem.Arena } {
                 let cpath = std.ffi.CStr.from_str(raw_path) catch { _ => {
@@ -45,13 +68,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                 let ok = DrawStepFn.call(sym, session_h)
                 let count = std.hot.with_box<shared.Session, u64>(session_h) { s => s.state.count }
                 if ok == 0 {
-                    std.sys.Stdio.write_out("gen=${gen} outcome=abi_mismatch count=${count}\n") catch { err => {
+                    std.sys.Stdio.write_out("gen=${gen} outcome=abi_mismatch count=${count} gpu=${gpu_open}\n") catch { err => {
                         std.sys.Stdio.eprintln("io error: ${err}")
                         return 1u8
                     } }
                     return 3u8
                 }
-                std.sys.Stdio.write_out("gen=${gen} outcome=applied count=${count}\n") catch { err => {
+                std.sys.Stdio.write_out("gen=${gen} outcome=applied count=${count} gpu=${gpu_open}\n") catch { err => {
                     std.sys.Stdio.eprintln("io error: ${err}")
                     return 1u8
                 } }

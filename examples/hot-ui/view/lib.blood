@@ -21,18 +21,30 @@ fn on(mut s: shared.State, move msg: shared.Msg, move cmds: ui.Cmds<shared.Msg>)
     move cmds
 }
 
-/// Steps the host-owned `ui.Scene<Msg>` with the current guest `draw` + `on`.
+/// Steps the host-owned `ui.Scene<Msg>` (and presents to the live Vulkan/Metal `ui.Window`
+/// when `gpu_mode == true`) using the current guest `draw` + `on`.
 /// Returns 1 on success, or 0 on structural ABI mismatch (State OR Msg changed).
 @export("draw_step")
 pub fn draw_step(session_handle: u64) -> u64 {
-    match std.hot.try_with_box_mut<shared.Session, u64>(session_handle, |mut sess| {
-        let sh = ui.FakeShell {}
-        let _ = sess.scene.step_with(sess.state, mut sh, ui.OutlineText {}, draw)
-        let inc = ui.key("root").child("card").child("inc")
-        sess.scene.input_with(mut sess.state, .Activate { id: inc }, draw, on)
-        1u64
-    }) {
-        .Some(ok) => ok
-        .None => 0u64
+    provide { ui.WindowHost } {
+        match std.hot.try_with_box_mut<shared.Session, u64>(session_handle, |mut sess| {
+            if sess.gpu_mode && sess.window.is_open() {
+                let kind = sess.scene.step_host_with(sess.state, mut sess.window, draw)
+                let _ = sess.window.present(mut sess.scene, kind, true)
+                let inc = ui.key("root").child("card").child("inc")
+                sess.scene.input_with(mut sess.state, .Activate { id: inc }, draw, on)
+                let kind2 = sess.scene.step_host_with(sess.state, mut sess.window, draw)
+                let _ = sess.window.present(mut sess.scene, kind2, true)
+            } else {
+                let sh = ui.FakeShell {}
+                let _ = sess.scene.step_with(sess.state, mut sh, ui.OutlineText {}, draw)
+                let inc = ui.key("root").child("card").child("inc")
+                sess.scene.input_with(mut sess.state, .Activate { id: inc }, draw, on)
+            }
+            1u64
+        }) {
+            .Some(ok) => ok
+            .None => 0u64
+        }
     }
 }

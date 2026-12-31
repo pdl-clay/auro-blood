@@ -40,7 +40,7 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
   - `packages/auro-cli`: CLI entry point (`auro_cli.main` -> `u8`) with `doctor`, `version`, and `help` commands.
 - **Exit criterion:** `blood check`, `blood test`, `blood lint`, and `blood run auro_cli.main -- doctor` pass cleanly on Linux and CI.
 
-### Phase 1 — Hot Native *(in progress)*
+### Phase 1 — Hot Native *(complete)*
 
 - `auro new` project scaffold and versioned snapshot serialization (`std.Json` / `bind.Pack`).
 - Live `auro dev` loop powered by `pkg/watch` + `--export-rt` host + `--emit dylib --state-type` guest.

@@ -27,7 +27,7 @@ Blood itself is in rapid pre-alpha (`0.0.x`), so Auro-Blood pins an explicit com
 | Phase | Codename | State |
 |---|---|---|
 | 0 | Foundations | **complete** |
-| 1 | Hot Native | **in progress** |
+| 1 | Hot Native | **complete** |
 | 2 | Desktop Parity | planned |
 | 3 | Ship It | planned |
 | 4 | Extensible | planned |

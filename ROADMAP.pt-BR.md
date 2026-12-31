@@ -40,7 +40,7 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
   - `packages/auro-cli`: ponto de entrada da CLI (`auro_cli.main` -> `u8`) com `doctor`, `version` e `help`.
 - **Critério de saída:** `blood check`, `blood test`, `blood lint` e `blood run auro_cli.main -- doctor` passam limpos no Linux e no CI.
 
-### Fase 1 — Hot Native *(em andamento)*
+### Fase 1 — Hot Native *(concluída)*
 
 - Gerador de projeto `auro new` e serialização versionada de snapshot (`std.Json` / `bind.Pack`).
 - Loop `auro dev` ao vivo usando `pkg/watch` + host `--export-rt` + guest `--emit dylib --state-type`.

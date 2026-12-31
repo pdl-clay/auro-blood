@@ -27,7 +27,7 @@ test "REG-003: parse_command covers all valid flags and rejects invalid/empty/ex
     assert parse_command(["version"]) == .Version
     assert parse_command(["--version"]) == .Version
     assert parse_command(["-V"]) == .Version
-    assert parse_command(["doctor"]) == .Doctor
+    assert parse_command(["doctor"]) == .Doctor { setup_gpu: false }
     assert parse_command(["new", "demo"]) == .New { dir: "demo" }
     assert parse_command(["dev"]) == .Dev { dir: ".", watch_mode: false }
     assert parse_command(["dev", "demo"]) == .Dev { dir: "demo", watch_mode: false }
@@ -89,4 +89,11 @@ test "REG-010: parse_command handles dev --watch and -w variations" {
     assert parse_command(["dev", "demo", "-w"]) == .Dev { dir: "demo", watch_mode: true }
     assert parse_command(["dev", "", "--watch"]) is .Unknown { .. }
     assert parse_command(["dev", "demo", "--unknown"]) is .Unknown { .. }
+}
+
+// REG-011: `auro doctor --setup-gpu` parses cleanly and rejects unknown flags.
+test "REG-011: parse_command handles doctor --setup-gpu and rejects extra/unknown doctor flags" {
+    assert parse_command(["doctor", "--setup-gpu"]) == .Doctor { setup_gpu: true }
+    assert parse_command(["doctor", "--setup-gpu", "extra"]) is .Unknown { .. }
+    assert parse_command(["doctor", "--unknown"]) is .Unknown { .. }
 }
