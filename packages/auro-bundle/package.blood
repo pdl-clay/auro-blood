@@ -1,0 +1,8 @@
+Package {
+    name: "auro_bundle"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "auro_core" }
+    ]
+    caps: [.Fs, .Process]
+}

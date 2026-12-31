@@ -97,3 +97,26 @@ test "REG-011: parse_command handles doctor --setup-gpu and rejects extra/unknow
     assert parse_command(["doctor", "--setup-gpu", "extra"]) is .Unknown { .. }
     assert parse_command(["doctor", "--unknown"]) is .Unknown { .. }
 }
+
+// REG-022: `auro bundle` parses defaults, optional dir, and all bundle flags, rejecting bad flags.
+test "REG-022: parse_command handles bundle flags and rejects missing values or unknown flags" {
+    assert parse_command(["bundle"]) == .Bundle {
+        dir: "."
+        entry: "host.main"
+        app_name: "auro-app"
+        out_dir: "dist"
+        include_wgpu: false
+    }
+    assert parse_command(["bundle", "demo", "--entry", "log_viewer.main", "--name", "log-viewer", "--out", "/tmp/out", "--wgpu"]) == .Bundle {
+        dir: "demo"
+        entry: "log_viewer.main"
+        app_name: "log-viewer"
+        out_dir: "/tmp/out"
+        include_wgpu: true
+    }
+    assert parse_command(["bundle", "--entry"]) is .Unknown { .. }
+    assert parse_command(["bundle", "--name", ""]) is .Unknown { .. }
+    assert parse_command(["bundle", "--out"]) is .Unknown { .. }
+    assert parse_command(["bundle", "--bogus"]) is .Unknown { .. }
+    assert parse_command(["bundle", "dir1", "dir2"]) is .Unknown { .. }
+}

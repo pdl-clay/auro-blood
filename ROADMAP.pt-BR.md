@@ -56,7 +56,7 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 - Dublês de teste determinísticos (`Host.Memory`) para cada serviço de plataforma.
 - **Critério de saída:** um app de referência com duas janelas (visualizador de logs + configurações) roda no Linux e macOS com abrir/salvar arquivos, notificações e config persistida.
 
-### Fase 3 — Ship It
+### Fase 3 — Ship It *(em andamento)*
 
 - `auro-bundle`: empacota binários nativos + bibliotecas compartilhadas necessárias (`libwgpu_native.so` com `$ORIGIN`/sibling `rpath` aplicado via `patchelf`/`install_name_tool` ou `BLOOD_CC`, já que o manifesto do Blood restringe `ld_flags` `-rpath` a diretórios de sistema) em AppImage/deb/rpm (Linux), `.app`/`.dmg` (macOS) e MSI/NSIS (Windows assim que o alvo sair de experimental no Blood).
 - `auro-update`: manifestos de release assinados e rollback atômico (condicionado a cripto/TLS auditados ou `tls.awslc` / `crypto.awslc`).

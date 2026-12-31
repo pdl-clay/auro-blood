@@ -56,7 +56,7 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 - Deterministic `Host.Memory` test doubles for every platform service.
 - **Exit criterion:** a two-window reference app (log viewer + settings) runs on Linux and macOS with file open/save, notifications, and persisted config.
 
-### Phase 3 — Ship It
+### Phase 3 — Ship It *(in progress)*
 
 - `auro-bundle`: package native binaries + required shared libraries (`libwgpu_native.so` with `$ORIGIN`/sibling `rpath` applied via `patchelf`/`install_name_tool` or `BLOOD_CC`, since Blood manifests restrict `ld_flags` `-rpath` to system paths) into AppImage/deb/rpm (Linux), `.app`/`.dmg` (macOS), and MSI/NSIS (Windows once Blood Windows exits experimental).
 - `auro-update`: signed release manifests and atomic rollback (blocked on audited crypto/TLS or `tls.awslc` / `crypto.awslc`).

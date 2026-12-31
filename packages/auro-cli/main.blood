@@ -4,6 +4,13 @@ namespace auro_cli
 pub enum Command {
     New { dir: str },
     Dev { dir: str, watch_mode: bool },
+    Bundle {
+        dir: str,
+        entry: str,
+        app_name: str,
+        out_dir: str,
+        include_wgpu: bool,
+    },
     Doctor { setup_gpu: bool },
     Version,
     Help,
@@ -39,6 +46,7 @@ pub fn parse_command(args: [str]) -> Command {
                 .Unknown { arg: "dev (expected: dev [dir] [--watch])" }
             }
         }
+        "bundle" => parse_bundle_args(args)
         "doctor" => {
             if args.len() == 1 {
                 .Doctor { setup_gpu: false }
@@ -56,6 +64,51 @@ pub fn parse_command(args: [str]) -> Command {
         }
         other => .Unknown { arg: other.clone() }
     }
+}
+
+fn parse_bundle_args(args: [str]) -> Command {
+    let dir: str = "."
+    let has_dir: bool = false
+    let entry: str = "host.main"
+    let app_name: str = "auro-app"
+    let out_dir: str = "dist"
+    let include_wgpu: bool = false
+
+    let i: u64 = 1u64
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--wgpu" {
+            include_wgpu = true
+            i += 1u64
+        } else if arg == "--entry" {
+            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() {
+                return .Unknown { arg: "bundle --entry (expected value)" }
+            }
+            entry = args[i + 1u64].clone()
+            i += 2u64
+        } else if arg == "--name" {
+            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() {
+                return .Unknown { arg: "bundle --name (expected value)" }
+            }
+            app_name = args[i + 1u64].clone()
+            i += 2u64
+        } else if arg == "--out" {
+            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() {
+                return .Unknown { arg: "bundle --out (expected value)" }
+            }
+            out_dir = args[i + 1u64].clone()
+            i += 2u64
+        } else if arg.is_empty() || arg.starts_with("-") {
+            return .Unknown { arg: arg.clone() }
+        } else if !has_dir {
+            dir = arg.clone()
+            has_dir = true
+            i += 1u64
+        } else {
+            return .Unknown { arg: arg.clone() }
+        }
+    }
+    .Bundle { dir, entry, app_name, out_dir, include_wgpu }
 }
 
 fn format_env_status(name: str, val: Option<str>) -> str {
@@ -424,6 +477,68 @@ fn run_doctor_setup_gpu() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
     0u8
 }
 
+struct BundleCliRequest {
+    dir: str
+    entry: str
+    app_name: str
+    out_dir: str
+    include_wgpu: bool
+}
+
+fn run_bundle(req: BundleCliRequest) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let spec = auro_bundle.BundleSpec {
+        app_name: req.app_name.clone()
+        display_name: req.app_name.clone()
+        version: auro_core.AURO_VERSION
+        entry: req.entry.clone()
+        category: "Utility"
+        include_wgpu: req.include_wgpu
+    }
+    let wgpu_prefix: Option<str> = if req.include_wgpu { default_wgpu_prefix() } else { .None }
+    match auro_bundle.build_linux_bundle(req.dir, req.out_dir, spec, wgpu_prefix) {
+        .Ok(out) => {
+            std.sys.Stdio.write_out("bundled ${out.manifest.app_name} (${out.manifest.target})\n") catch { err => {
+                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                return 1u8
+            } }
+            std.sys.Stdio.write_out("  appdir:   ${out.appdir_path}\n") catch { err => {
+                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                return 1u8
+            } }
+            std.sys.Stdio.write_out("  archive:  ${out.archive_path}\n") catch { err => {
+                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                return 1u8
+            } }
+            std.sys.Stdio.write_out("  checksum: ${out.checksum_path}\n") catch { err => {
+                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                return 1u8
+            } }
+            std.sys.Stdio.write_out("  blake3:   ${out.archive_blake3}\n") catch { err => {
+                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                return 1u8
+            } }
+            0u8
+        }
+        .Err(err) => {
+            let reason = match err {
+                .InvalidAppName => "invalid app name"
+                .InvalidDisplayName => "invalid display name"
+                .InvalidVersion => "invalid version"
+                .InvalidEntry => "invalid entry symbol"
+                .InvalidCategory => "invalid desktop category"
+                .UnsafePrefixPath => "unsafe wgpu prefix path"
+                .EmptyBinary => "built binary is empty"
+                .MalformedManifest => "malformed bundle manifest"
+                .BuildFailed => "release build failed"
+                .ArchiveFailed => "tar archive creation failed"
+                .IoFailed => "filesystem or process I/O failed"
+            }
+            std.sys.Stdio.eprintln("error: bundle failed (${reason})")
+            1u8
+        }
+    }
+}
+
 fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("auro-blood ${auro_core.AURO_VERSION} — native desktop framework for Blood\n\n")?
     std.sys.Stdio.write_out("Usage:\n")?
@@ -431,6 +546,7 @@ fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("Commands:\n")?
     std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/host)\n")?
     std.sys.Stdio.write_out("  dev [dir] [--watch]    Build --export-rt host + --emit dylib guest (with live pkg/watch loop)\n")?
+    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build relocatable Linux AppDir + .tar.gz + .blake3 (--entry, --name, --out, --wgpu)\n")?
     std.sys.Stdio.write_out("  doctor [--setup-gpu]   Inspect environment or install Linux wgpu-native v29 + wgpu-clang\n")?
     std.sys.Stdio.write_out("  version                Print Auro-Blood and pinned Blood versions\n")?
     std.sys.Stdio.write_out("  help                   Show this help message\n")?
@@ -464,6 +580,9 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
             } else {
                 run_dev(dir)
             }
+        }
+        .Bundle { dir, entry, app_name, out_dir, include_wgpu } => {
+            run_bundle(BundleCliRequest { dir, entry, app_name, out_dir, include_wgpu })
         }
         .Doctor { setup_gpu } => {
             if setup_gpu {

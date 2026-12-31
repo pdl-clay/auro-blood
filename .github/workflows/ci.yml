@@ -96,5 +96,8 @@ jobs:
           set -e
           [ "$rc" -eq 2 ] || { echo "Expected exit code 2 on invalid flag, got $rc" >&2; exit 1; }
 
-      - name: Tier 2 — REG-001 4-generation .so hot-reload & 60B .rodata E2E
+      - name: Tier 2a — REG-001 4-generation .so hot-reload & 60B .rodata E2E
         run: ./scripts/test-hot-reload.sh
+
+      - name: Tier 2b — REG-023 relocatable Linux bundle E2E ($ORIGIN rpath + clean PATH)
+        run: ./scripts/test-bundle.sh

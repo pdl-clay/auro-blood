@@ -1,0 +1,458 @@
+namespace auro_bundle
+
+pub const BUNDLE_MANIFEST_VERSION: u32 = 1u32
+pub const LINUX_X64_TARGET: str = "linux-x86_64"
+pub const RELOCATABLE_RPATH: str = "$$ORIGIN/../lib"
+
+@derive(Copy, Eq)
+pub enum BundleError {
+    InvalidAppName,
+    InvalidDisplayName,
+    InvalidVersion,
+    InvalidEntry,
+    InvalidCategory,
+    UnsafePrefixPath,
+    EmptyBinary,
+    MalformedManifest,
+    BuildFailed,
+    ArchiveFailed,
+    IoFailed,
+}
+
+@derive(Eq)
+pub struct BundleSpec {
+    pub app_name: str
+    pub display_name: str
+    pub version: str = "0.1.0"
+    pub entry: str
+    pub category: str = "Utility"
+    pub include_wgpu: bool = false
+}
+
+@derive(std.Json, Eq)
+pub struct BundleManifest {
+    pub schema_version: u32 = 1u32
+    pub app_name: str
+    pub version: str
+    pub target: str
+    pub entry: str
+    pub rpath: str
+    pub binary_rel: str
+    pub includes_wgpu: bool
+    pub binary_blake3: str
+}
+
+fn has_control_or_newline(text: str) -> bool {
+    let i: u64 = 0u64
+    let n = text.len()
+    while i < n {
+        let b = text.byte(i)
+        if b < 0x20u8 || b == 0x7fu8 {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+fn is_valid_app_name(name: str) -> bool {
+    let n = name.len()
+    if n == 0u64 || n > 64u64 {
+        return false
+    }
+    let first = name.byte(0u64)
+    let first_ok = (first >= 0x61u8 && first <= 0x7au8)
+        || (first >= 0x41u8 && first <= 0x5au8)
+        || (first >= 0x30u8 && first <= 0x39u8)
+    if !first_ok {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b = name.byte(i)
+        let ok = (b >= 0x61u8 && b <= 0x7au8)
+            || (b >= 0x41u8 && b <= 0x5au8)
+            || (b >= 0x30u8 && b <= 0x39u8)
+            || b == 0x2du8
+            || b == 0x5fu8
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn is_valid_version(version: str) -> bool {
+    let n = version.len()
+    if n == 0u64 || n > 48u64 {
+        return false
+    }
+    if version.contains("..") {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b = version.byte(i)
+        let ok = (b >= 0x61u8 && b <= 0x7au8)
+            || (b >= 0x41u8 && b <= 0x5au8)
+            || (b >= 0x30u8 && b <= 0x39u8)
+            || b == 0x2eu8
+            || b == 0x2du8
+            || b == 0x2bu8
+            || b == 0x5fu8
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn is_valid_entry(entry: str) -> bool {
+    let n = entry.len()
+    if n == 0u64 || n > 128u64 {
+        return false
+    }
+    if !entry.contains(".") || entry.starts_with(".") || entry.ends_with(".") || entry.contains("..") {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b = entry.byte(i)
+        let ok = (b >= 0x61u8 && b <= 0x7au8)
+            || (b >= 0x41u8 && b <= 0x5au8)
+            || (b >= 0x30u8 && b <= 0x39u8)
+            || b == 0x2eu8
+            || b == 0x5fu8
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn is_safe_shell_path(path: str) -> bool {
+    let n = path.len()
+    if n == 0u64 || has_control_or_newline(path) {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b = path.byte(i)
+        // Reject single quote, double quote, backtick, dollar, semicolon, backslash
+        if b == 0x27u8 || b == 0x22u8 || b == 0x60u8 || b == 0x24u8 || b == 0x3bu8 || b == 0x5cu8 {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+pub fn validate_spec(spec: BundleSpec) -> Result<(), BundleError> {
+    if !is_valid_app_name(spec.app_name) {
+        return .Err(.InvalidAppName)
+    }
+    if spec.display_name.is_empty() || has_control_or_newline(spec.display_name) {
+        return .Err(.InvalidDisplayName)
+    }
+    if !is_valid_version(spec.version) {
+        return .Err(.InvalidVersion)
+    }
+    if !is_valid_entry(spec.entry) {
+        return .Err(.InvalidEntry)
+    }
+    if spec.category.is_empty() || has_control_or_newline(spec.category) || spec.category.contains(";") {
+        return .Err(.InvalidCategory)
+    }
+    .Ok(())
+}
+
+fn hex_nibble(n: u8) -> u8 {
+    if n < 10u8 { 0x30u8 + n } else { 0x61u8 + (n - 10u8) }
+}
+
+pub fn hash_bytes_blake3_hex(data: [u8]) -> str {
+    let digest = std.hash.blake3(data)
+    let out: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < 32u64 {
+        let b = digest[i]
+        out.push(hex_nibble(b >> 4u8))
+        out.push(hex_nibble(b & 0x0fu8))
+        i += 1u64
+    }
+    // All pushed bytes are ASCII hex digits (`0-9`, `a-f`), so UTF-8 decoding is infallible.
+    str.from_utf8(out) catch {
+        std.Malformed { .. } => "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+}
+
+pub fn render_desktop_entry(spec: BundleSpec) -> Result<str, BundleError> {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    .Ok("[Desktop Entry]\nType=Application\nName=${spec.display_name}\nExec=${spec.app_name}\nCategories=${spec.category};\nTerminal=false\n")
+}
+
+pub fn render_apprun(app_name: str) -> Result<str, BundleError> {
+    if !is_valid_app_name(app_name) {
+        return .Err(.InvalidAppName)
+    }
+    .Ok("#!/bin/sh\nset -eu\nHERE=\"$$(dirname \"$$(readlink -f \"$$0\")\")\"\nexec \"$$HERE/usr/bin/${app_name}\" \"$$@\"\n")
+}
+
+/// Generates a `BLOOD_CC` wrapper script that embeds a relocatable `$ORIGIN/../lib`
+/// `RUNPATH` directly at link time without requiring `patchelf`.
+pub fn render_bundle_cc_wrapper(wgpu_prefix: Option<str>) -> Result<str, BundleError> {
+    match wgpu_prefix {
+        .Some(prefix) => {
+            if !is_safe_shell_path(prefix) {
+                return .Err(.UnsafePrefixPath)
+            }
+            .Ok("#!/bin/sh\nexec clang -DUI_LINUX_HAS_WGPU=1 -I'${prefix}/include' -L'${prefix}/lib' -Wl,-rpath,'$$ORIGIN/../lib' \"$$@\"\n")
+        }
+        .None => {
+            .Ok("#!/bin/sh\nexec clang -Wl,-rpath,'$$ORIGIN/../lib' \"$$@\"\n")
+        }
+    }
+}
+
+pub fn archive_filename(spec: BundleSpec, target: str) -> Result<str, BundleError> {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    if target.is_empty() || !is_valid_app_name(target) {
+        return .Err(.InvalidAppName)
+    }
+    .Ok("${spec.app_name}-${spec.version}-${target}.tar.gz")
+}
+
+pub fn encode_manifest(manifest: BundleManifest) -> str {
+    std.json.encode<BundleManifest>(manifest)
+}
+
+pub fn decode_manifest(raw: str) -> Result<BundleManifest, BundleError> {
+    let manifest = std.json.decode<BundleManifest>(raw) catch {
+        std.json.Bad { .. } => return .Err(.MalformedManifest)
+    }
+    if manifest.schema_version == 0u32 || !is_valid_app_name(manifest.app_name) || !is_valid_version(manifest.version) || !is_valid_entry(manifest.entry) {
+        return .Err(.MalformedManifest)
+    }
+    .Ok(manifest)
+}
+
+/// Stages a complete Linux AppDir layout (`usr/bin/<app>`, optional `usr/lib/libwgpu_native.so`,
+/// `<app>.desktop`, `AppRun`, and `bundle-manifest.json`) using only `std.sys.Fs` so it can be
+/// exhaustively tested under `std.sys.MemFs`.
+pub fn stage_appdir(
+    spec: BundleSpec,
+    out_dir: str,
+    binary_bytes: Vec<u8>,
+    wgpu_lib_bytes: Option<Vec<u8>>,
+) -> Result<BundleManifest, BundleError> needs { std.sys.Fs } {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    if binary_bytes.len() == 0u64 {
+        return .Err(.EmptyBinary)
+    }
+    let desktop_src = match render_desktop_entry(spec) {
+        .Ok(s) => s
+        .Err(err) => return .Err(err)
+    }
+    let apprun_src = match render_apprun(spec.app_name) {
+        .Ok(s) => s
+        .Err(err) => return .Err(err)
+    }
+
+    let appdir = std.path.join(out_dir, "${spec.app_name}.AppDir")
+    let bin_dir = std.path.join(appdir, "usr/bin")
+    std.sys.Fs.make_dir_all(bin_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+
+    let binary_blake3 = hash_bytes_blake3_hex(binary_bytes.view_of())
+    let bin_path = std.path.join(bin_dir, spec.app_name)
+    std.sys.Fs.write(bin_path, binary_bytes) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+
+    let includes_wgpu = false
+    match wgpu_lib_bytes {
+        .Some(lib_bytes) => {
+            if lib_bytes.len() == 0u64 {
+                return .Err(.EmptyBinary)
+            }
+            let lib_dir = std.path.join(appdir, "usr/lib")
+            std.sys.Fs.make_dir_all(lib_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+            let lib_path = std.path.join(lib_dir, "libwgpu_native.so")
+            std.sys.Fs.write(lib_path, lib_bytes) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+            includes_wgpu = true
+        }
+        .None => {}
+    }
+
+    std.sys.write_text(std.path.join(appdir, "${spec.app_name}.desktop"), desktop_src) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    std.sys.write_text(std.path.join(appdir, "AppRun"), apprun_src) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+
+    let manifest = BundleManifest {
+        schema_version: BUNDLE_MANIFEST_VERSION
+        app_name: spec.app_name.clone()
+        version: spec.version.clone()
+        target: LINUX_X64_TARGET
+        entry: spec.entry.clone()
+        rpath: RELOCATABLE_RPATH
+        binary_rel: "usr/bin/${spec.app_name}"
+        includes_wgpu
+        binary_blake3
+    }
+    let manifest_json = encode_manifest(manifest)
+    std.sys.write_text(std.path.join(appdir, "bundle-manifest.json"), manifest_json) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(manifest)
+}
+
+@derive(Eq)
+pub struct BundleOutput {
+    pub appdir_path: str
+    pub archive_path: str
+    pub checksum_path: str
+    pub archive_blake3: str
+    pub manifest: BundleManifest
+}
+
+/// Builds a release Blood binary with a relocatable `$ORIGIN/../lib` `RUNPATH`,
+/// stages `<out_dir>/<app_name>.AppDir`, packs `<app_name>-<version>-linux-x86_64.tar.gz`,
+/// and writes a `<archive>.blake3` integrity sidecar.
+pub fn build_linux_bundle(
+    project_dir: str,
+    out_dir: str,
+    spec: BundleSpec,
+    wgpu_prefix: Option<str>,
+) -> Result<BundleOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    let effective_prefix: Option<str> = if spec.include_wgpu { wgpu_prefix } else { .None }
+    let cc_src = match render_bundle_cc_wrapper(effective_prefix) {
+        .Ok(s) => s
+        .Err(err) => return .Err(err)
+    }
+
+    std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let stage_dir = std.path.join(out_dir, ".auro-bundle-stage")
+    std.sys.Fs.make_dir_all(stage_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+
+    let cc_path = std.path.join(stage_dir, "bundle-cc")
+    std.sys.write_text(cc_path, cc_src) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+
+    let chmod_cc = std.sys.Command {
+        args: ["+x", cc_path.clone()]
+        ..std.sys.command("chmod")
+    }
+    let _ = std.sys.Process.run(chmod_cc) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+        std.sys.Nonzero { .. } => return .Err(.IoFailed)
+    }
+
+    // Resolve absolute path for bundle-cc so `cwd: project_dir` finds it cleanly.
+    let cc_abs = std.sys.Fs.resolve(cc_path) catch { std.sys.IoError { .. } => cc_path.clone() }
+    let raw_bin_path = std.path.join(stage_dir, spec.app_name)
+    let raw_bin_abs = std.path.join(
+        std.sys.Fs.resolve(stage_dir) catch { std.sys.IoError { .. } => stage_dir.clone() },
+        spec.app_name,
+    )
+
+    let build_cmd = std.sys.Command {
+        args: ["BLOOD_CC=${cc_abs}", "blood", "build", "--release", spec.entry.clone(), "-o", raw_bin_abs.clone()]
+        cwd: project_dir.clone()
+        ..std.sys.command("env")
+    }
+    let _ = std.sys.Process.run(build_cmd) catch {
+        std.sys.IoError { .. } => return .Err(.BuildFailed)
+        std.sys.Nonzero { .. } => return .Err(.BuildFailed)
+    }
+
+    let binary_bytes = std.sys.Fs.read(raw_bin_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let wgpu_bytes: Option<Vec<u8>> = match effective_prefix {
+        .Some(prefix) => {
+            let so_path = std.path.join(prefix, "lib/libwgpu_native.so")
+            let bytes = std.sys.Fs.read(so_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+            .Some(bytes)
+        }
+        .None => .None
+    }
+
+    let manifest = match stage_appdir(spec, out_dir, binary_bytes, wgpu_bytes) {
+        .Ok(m) => m
+        .Err(err) => return .Err(err)
+    }
+
+    let appdir_name = "${spec.app_name}.AppDir"
+    let appdir_path = std.path.join(out_dir, appdir_name)
+    let chmod_app = std.sys.Command {
+        args: ["+x", std.path.join(appdir_path, "AppRun"), std.path.join(appdir_path, manifest.binary_rel)]
+        ..std.sys.command("chmod")
+    }
+    let _ = std.sys.Process.run(chmod_app) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+        std.sys.Nonzero { .. } => return .Err(.IoFailed)
+    }
+
+    let archive_name = match archive_filename(spec, LINUX_X64_TARGET) {
+        .Ok(n) => n
+        .Err(err) => return .Err(err)
+    }
+    let archive_path = std.path.join(out_dir, archive_name)
+    let tar_cmd = std.sys.Command {
+        args: ["-czf", archive_path.clone(), "-C", out_dir.clone(), appdir_name]
+        ..std.sys.command("tar")
+    }
+    let _ = std.sys.Process.run(tar_cmd) catch {
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed)
+        std.sys.Nonzero { .. } => return .Err(.ArchiveFailed)
+    }
+
+    let archive_bytes = std.sys.Fs.read(archive_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let archive_blake3 = hash_bytes_blake3_hex(archive_bytes.view_of())
+    let checksum_path = "${archive_path}.blake3"
+    std.sys.write_text(checksum_path, "${archive_blake3}  ${archive_name}\n") catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+
+    .Ok(BundleOutput {
+        appdir_path
+        archive_path
+        checksum_path
+        archive_blake3
+        manifest
+    })
+}
+
+test "bundle spec validates and generates relocatable AppRun and desktop entry" {
+    let spec = BundleSpec {
+        app_name: "log-viewer"
+        display_name: "Auro Log Viewer"
+        version: "0.1.0"
+        entry: "log_viewer.main"
+        category: "Development"
+        include_wgpu: false
+    }
+    assert validate_spec(spec) is .Ok(())
+    let desktop = render_desktop_entry(spec)
+    assert desktop is .Ok(_)
+    let apprun = render_apprun(spec.app_name)
+    assert apprun is .Ok(_)
+}
+
+test "BLAKE3 hex digest of empty input matches standard test vector" {
+    let empty: Vec<u8> = []
+    assert hash_bytes_blake3_hex(empty.view_of()) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+}

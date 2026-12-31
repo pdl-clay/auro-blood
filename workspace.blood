@@ -4,6 +4,7 @@ Workspace {
         "packages/auro-core",
         "packages/auro-hot",
         "packages/auro-desktop",
+        "packages/auro-bundle",
         "packages/auro-cli",
         "examples/log-viewer",
     ]

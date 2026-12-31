@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# REG-023: Tier-2 E2E relocatable Linux bundle verification.
+# Verifies that `auro bundle`:
+#   1. Builds a release binary with an embedded `$ORIGIN/../lib` RUNPATH/RPATH.
+#   2. Produces `<app>.AppDir`, `AppRun`, `<app>.desktop`, `bundle-manifest.json`,
+#      `<app>-<ver>-linux-x86_64.tar.gz`, and `<archive>.blake3`.
+#   3. Runs cleanly after extracting the `.tar.gz` into a fresh directory with
+#      a minimal PATH (without Blood or BLOOD_CC in the environment).
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export PATH="$HOME/.blood/bin:$PATH"
+
+WORK_DIR="$(mktemp -d /tmp/auro-bundle-e2e.XXXXXX)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+OUT_DIR="$WORK_DIR/dist"
+EXTRACT_DIR="$WORK_DIR/clean-host"
+mkdir -p "$OUT_DIR" "$EXTRACT_DIR"
+
+echo "=== 1. Bundle examples/log-viewer via auro_cli ==="
+(
+    cd "$ROOT"
+    blood run auro_cli.main -- bundle . \
+        --entry log_viewer.main \
+        --name log-viewer \
+        --out "$OUT_DIR"
+)
+
+APPDIR="$OUT_DIR/log-viewer.AppDir"
+BIN="$APPDIR/usr/bin/log-viewer"
+ARCHIVE="$OUT_DIR/log-viewer-0.1.0-alpha.0-linux-x86_64.tar.gz"
+CHECKSUM="$ARCHIVE.blake3"
+
+test -x "$APPDIR/AppRun"
+test -x "$BIN"
+test -f "$APPDIR/log-viewer.desktop"
+test -f "$APPDIR/bundle-manifest.json"
+test -f "$ARCHIVE"
+test -f "$CHECKSUM"
+
+echo "=== 2. Verify ELF RUNPATH/RPATH contains \$ORIGIN/../lib ==="
+RPATH_OUT="$(readelf -d "$BIN" | grep -E 'RUNPATH|RPATH' || true)"
+echo "$RPATH_OUT"
+echo "$RPATH_OUT" | grep -F '$ORIGIN/../lib'
+
+echo "=== 3. Verify BLAKE3 sidecar format ==="
+cat "$CHECKSUM"
+grep -Eq '^[0-9a-f]{64}  log-viewer-0\.1\.0-alpha\.0-linux-x86_64\.tar\.gz$' "$CHECKSUM"
+
+echo "=== 4. Extract archive into clean directory and run without Blood in PATH ==="
+tar -xzf "$ARCHIVE" -C "$EXTRACT_DIR"
+OUT="$(env -i PATH=/usr/bin:/bin "$EXTRACT_DIR/log-viewer.AppDir/AppRun")"
+echo "$OUT"
+echo "$OUT" | grep -F 'log-viewer:'
+
+echo "PASS: REG-023 relocatable Linux bundle E2E verified"

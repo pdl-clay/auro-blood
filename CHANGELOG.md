@@ -9,6 +9,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- **Phase 3 — Ship It (`auro-bundle` Linux relocatable packaging):**
+  - `packages/auro-bundle`: added pure-Blood Linux bundler (`BundleSpec`, `BundleManifest`, `validate_spec`, `render_desktop_entry`, `render_apprun`, `render_bundle_cc_wrapper`, `stage_appdir`, `build_linux_bundle`, `hash_bytes_blake3_hex`) producing relocatable `<app>.AppDir` trees with link-time `$ORIGIN/../lib` `RUNPATH` (via generated `BLOOD_CC` wrapper — no `patchelf` required), optional `libwgpu_native.so` bundling, `.tar.gz` archives, and 64-hex BLAKE3 integrity sidecars.
+  - `packages/auro-cli`: wired `bundle [dir] [--entry <sym>] [--name <app>] [--out <dir>] [--wgpu]` subcommand into `auro_cli.main`.
+  - `packages/auro-bundle/regression_tests.blood` & `packages/auro-cli/regression_tests.blood`: added append-only `REG-018`–`REG-022` (path traversal/shell injection guards, `$ORIGIN/../lib` rpath & `AppRun` contract, `MemFs` AppDir staging, 64-seed `std.Tape` fuzzer, and `bundle` CLI flag parsing).
+  - `scripts/test-bundle.sh` (`REG-023`) & `.github/workflows/ci.yml`: added Tier-2b E2E gate verifying `readelf -d` `$ORIGIN/../lib` `RUNPATH`, BLAKE3 sidecar format, and execution of the extracted bundle under `env -i PATH=/usr/bin:/bin` without Blood on `PATH`.
+  - `scripts/build-docs.py`: added `AURO_CUSTOM_DOMAIN` / `AURO_SITE_URL` support (emitting `_site/CNAME` when set) to prepare for custom domain activation (`auro.bloodpkgs.org`).
 - **Phase 2 — Desktop Parity (complete):**
   - `packages/auro-desktop`: added capability-scoped `DesktopHost` (`open_file`, `save_file`, `notify`, `open_url`, `reveal_path`) with `DesktopHost.LinuxFreedesktop` and deterministic `DesktopHost.Memory` layers, `KeychainHost` (`LinuxSecretService` via `secret-tool` + `Memory` test double), XDG Linux autostart (`AutostartEntry`, `enable_linux_autostart`, `disable_linux_autostart`, `is_linux_autostart_enabled` with INI/path-traversal guards), strict `validate_external_url` allowlist, and linear single-instance lock (`acquire_single_instance` / `release_single_instance`).
   - `packages/auro-desktop/regression_tests.blood`: append-only regression suite covering `REG-012`–`REG-017` (including `std.Tape` URL fuzzer, `MemFs` single-instance lock contention, `reveal_path`, XDG autostart lifecycle & INI injection guards, and `KeychainHost.Memory`).

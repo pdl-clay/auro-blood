@@ -1,0 +1,142 @@
+namespace auro_bundle
+
+// Append-only regression suite for auro-bundle.
+// NEVER delete, rename, `@skip`, or weaken existing `REG-NNN` tests.
+// See AGENTS.md and .agents/skills/auro-blood-regression-testing/SKILL.md.
+
+// REG-018: BundleSpec must reject path traversal, shell metacharacters, newlines,
+// and malformed entry points so .desktop / AppRun / bundle-cc cannot be injected.
+fn base_spec() -> BundleSpec {
+    BundleSpec {
+        app_name: "demo-app"
+        display_name: "Demo App"
+        version: "0.1.0-alpha.1"
+        entry: "demo.main"
+        category: "Utility"
+        include_wgpu: false
+    }
+}
+
+test "REG-018: validate_spec and render_bundle_cc_wrapper block traversal and injection" {
+    assert validate_spec(base_spec()) is .Ok(())
+
+    assert validate_spec(BundleSpec { app_name: "", ..base_spec() }) is .Err(.InvalidAppName)
+    assert validate_spec(BundleSpec { app_name: "../evil", ..base_spec() }) is .Err(.InvalidAppName)
+    assert validate_spec(BundleSpec { app_name: "bad name", ..base_spec() }) is .Err(.InvalidAppName)
+    assert validate_spec(BundleSpec { app_name: "-leading-dash", ..base_spec() }) is .Err(.InvalidAppName)
+    assert validate_spec(BundleSpec { display_name: "Ok\nExec=evil", ..base_spec() }) is .Err(.InvalidDisplayName)
+    assert validate_spec(BundleSpec { version: "1.0/../../etc", ..base_spec() }) is .Err(.InvalidVersion)
+    assert validate_spec(BundleSpec { entry: "no_dot_entry", ..base_spec() }) is .Err(.InvalidEntry)
+    assert validate_spec(BundleSpec { entry: "a..b", ..base_spec() }) is .Err(.InvalidEntry)
+    assert validate_spec(BundleSpec { category: "Utility;Evil", ..base_spec() }) is .Err(.InvalidCategory)
+
+    assert render_bundle_cc_wrapper(.None) is .Ok(_)
+    assert render_bundle_cc_wrapper(.Some("/opt/wgpu-native")) is .Ok(_)
+    assert render_bundle_cc_wrapper(.Some("/tmp/bad'quote")) is .Err(.UnsafePrefixPath)
+    assert render_bundle_cc_wrapper(.Some("/tmp/bad;cmd")) is .Err(.UnsafePrefixPath)
+    assert render_bundle_cc_wrapper(.Some("/tmp/bad$$var")) is .Err(.UnsafePrefixPath)
+    assert render_bundle_cc_wrapper(.Some("/tmp/bad\nline")) is .Err(.UnsafePrefixPath)
+}
+
+// REG-019: Rendered bundle-cc wrapper MUST embed relocatable `$ORIGIN/../lib` rpath
+// and AppRun MUST resolve relative to `$0` without hardcoded host paths.
+test "REG-019: bundle-cc embeds relocatable ORIGIN rpath and AppRun resolves relative to self" {
+    let cc_plain = match render_bundle_cc_wrapper(.None) {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+    assert cc_plain.contains("-Wl,-rpath,'$$ORIGIN/../lib'")
+    assert !cc_plain.contains("UI_LINUX_HAS_WGPU")
+
+    let cc_gpu = match render_bundle_cc_wrapper(.Some("/opt/wgpu")) {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+    assert cc_gpu.contains("-DUI_LINUX_HAS_WGPU=1")
+    assert cc_gpu.contains("-Wl,-rpath,'$$ORIGIN/../lib'")
+    assert cc_gpu.contains("-I'/opt/wgpu/include'")
+    assert cc_gpu.contains("-L'/opt/wgpu/lib'")
+
+    let apprun = match render_apprun("log-viewer") {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+    assert apprun.contains("readlink -f")
+    assert apprun.contains("usr/bin/log-viewer")
+}
+
+// REG-020: stage_appdir creates complete AppDir layout under MemFs with optional libwgpu_native.so
+// and deterministic BLAKE3 digest in bundle-manifest.json.
+test "REG-020: stage_appdir writes AppDir layout, optional wgpu library, and verified BLAKE3 manifest" {
+    provide { std.sys.MemFs } {
+        let spec = BundleSpec {
+            app_name: "log-viewer"
+            display_name: "Auro Log Viewer"
+            version: "0.2.0"
+            entry: "log_viewer.main"
+            category: "Development"
+            include_wgpu: true
+        }
+        let fake_bin: Vec<u8> = [0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8]
+        let fake_wgpu: Vec<u8> = [0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x99u8]
+
+        let res = stage_appdir(spec, "/dist", fake_bin, .Some(fake_wgpu))
+        assert res is .Ok(_)
+        match res {
+            .Ok(m) => {
+                assert m.schema_version == BUNDLE_MANIFEST_VERSION
+                assert m.app_name == "log-viewer"
+                assert m.rpath == RELOCATABLE_RPATH
+                assert m.binary_rel == "usr/bin/log-viewer"
+                assert m.includes_wgpu
+                assert m.binary_blake3.len() == 64u64
+            }
+            .Err(_) => assert false
+        }
+
+        assert std.sys.Fs.exists("/dist/log-viewer.AppDir/AppRun")?
+        assert std.sys.Fs.exists("/dist/log-viewer.AppDir/log-viewer.desktop")?
+        assert std.sys.Fs.exists("/dist/log-viewer.AppDir/usr/bin/log-viewer")?
+        assert std.sys.Fs.exists("/dist/log-viewer.AppDir/usr/lib/libwgpu_native.so")?
+
+        let manifest_raw = std.sys.Fs.read_text("/dist/log-viewer.AppDir/bundle-manifest.json")?
+        let decoded = decode_manifest(manifest_raw)
+        assert decoded is .Ok(_)
+    }
+}
+
+// REG-021: Property test ensuring arbitrary fuzz names never bypass BundleSpec validation
+// and Manifest JSON round-trips deterministically across seeds.
+test "REG-021: validate_spec blocks unsafe fuzz app names and manifest round-trips across seeds" (seed: u64, mut t: std.Tape) {
+    let fuzz = t.utf8(16)
+    let spec = BundleSpec {
+        app_name: fuzz.clone()
+        display_name: "Safe Name"
+        version: "0.1.0"
+        entry: "app.main"
+        category: "Utility"
+        include_wgpu: false
+    }
+    if fuzz.contains("/") || fuzz.contains(" ") || fuzz.contains("\n") || fuzz.contains("'") || fuzz.is_empty() {
+        assert validate_spec(spec) is .Err(.InvalidAppName)
+    }
+
+    let payload = t.utf8(24)
+    let payload_bytes = std.bytes.of_str(payload)
+    let digest = hash_bytes_blake3_hex(payload_bytes.view_of())
+    assert digest.len() == 64u64
+    let m = BundleManifest {
+        schema_version: BUNDLE_MANIFEST_VERSION
+        app_name: "fuzz-app"
+        version: "0.1.0"
+        target: LINUX_X64_TARGET
+        entry: "fuzz_app.main"
+        rpath: RELOCATABLE_RPATH
+        binary_rel: "usr/bin/fuzz-app"
+        includes_wgpu: false
+        binary_blake3: digest
+    }
+    let encoded = encode_manifest(m)
+    let decoded = decode_manifest(encoded)
+    assert decoded == .Ok(m)
+}

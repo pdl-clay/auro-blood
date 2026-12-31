@@ -5,10 +5,16 @@ from __future__ import annotations
 
 import datetime
 import html
+import os
 import pathlib
 import shutil
 
-SITE_URL = "https://pdl-clay.github.io/auro-blood"
+CUSTOM_DOMAIN = os.environ.get("AURO_CUSTOM_DOMAIN", "").strip()
+SITE_URL = (
+    f"https://{CUSTOM_DOMAIN}"
+    if CUSTOM_DOMAIN
+    else os.environ.get("AURO_SITE_URL", "https://pdl-clay.github.io/auro-blood").rstrip("/")
+)
 REPO_URL = "https://github.com/pdl-clay/auro-blood"
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -214,6 +220,8 @@ def main() -> None:
     (OUT / "robots.txt").write_text(build_robots_txt(), encoding="utf-8")
     (OUT / "sitemap.xml").write_text(build_sitemap_xml(), encoding="utf-8")
     (OUT / ".nojekyll").write_text("", encoding="utf-8")
+    if CUSTOM_DOMAIN:
+        (OUT / "CNAME").write_text(f"{CUSTOM_DOMAIN}\n", encoding="utf-8")
     print(f"Built static docs site in {OUT} ({len(list(OUT.rglob('*')))} entries)")
 
 

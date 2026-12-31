@@ -29,7 +29,7 @@ Como o próprio Blood está em pré-alpha acelerado (`0.0.x`), o Auro-Blood fixa
 | 0 | Foundations | **concluída** |
 | 1 | Hot Native | **concluída** |
 | 2 | Desktop Parity | **concluída** |
-| 3 | Ship It | planejada |
+| 3 | Ship It | **em andamento** *(`auro-bundle` Linux pronto; `auro-update` aguarda TLS auditado no Blood)* |
 | 4 | Extensible | planejada |
 | 5 | 1.0 | planejada |
 
