@@ -1,0 +1,101 @@
+namespace auro_desktop
+
+// APPEND-ONLY REGRESSION SUITE (enforced by scripts/check-policy.py).
+// Never delete, rename, @skip, or weaken assertions here without the
+// `allow-regression-edit` PR label.
+
+// REG-012: External URL validator must allow only http/https/mailto and reject
+// dangerous schemes (javascript:, file:, data:), empty URLs, whitespace, and control bytes.
+test "REG-012: validate_external_url allows safe schemes and blocks dangerous or malformed URLs" {
+    assert validate_external_url("https://blood-lang.org") is .Ok(())
+    assert validate_external_url("HTTP://EXAMPLE.COM/docs") is .Ok(())
+    assert validate_external_url("mailto:hello@example.com") is .Ok(())
+
+    assert validate_external_url("") is .Err(.InvalidScheme)
+    assert validate_external_url("https://") is .Err(.InvalidScheme)
+    assert validate_external_url("http://") is .Err(.InvalidScheme)
+    assert validate_external_url("mailto:") is .Err(.InvalidScheme)
+    assert validate_external_url("javascript:alert(1)") is .Err(.InvalidScheme)
+    assert validate_external_url("file:///etc/passwd") is .Err(.InvalidScheme)
+    assert validate_external_url("data:text/html,<h1>x</h1>") is .Err(.InvalidScheme)
+    assert validate_external_url(" https://blood-lang.org") is .Err(.InvalidScheme)
+    assert validate_external_url("https://blood-lang.org\n--evil") is .Err(.InvalidScheme)
+}
+
+// REG-012b: Property test ensuring arbitrary fuzz strings never bypass the scheme allowlist.
+test "REG-012b: validate_external_url never accepts non-allowlisted schemes across seeds" (seed: u64, mut t: std.Tape) {
+    let raw = t.utf8(40)
+    match validate_external_url(raw) {
+        .Ok(()) => {
+            let lower = std.text.ascii_lower_str(raw)
+            assert lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:")
+        }
+        .Err(err) => {
+            assert err == .InvalidScheme
+        }
+    }
+}
+
+// REG-013: DesktopHost.Memory provides deterministic headless test doubles and enforces guards.
+test "REG-013: DesktopHost.Memory handles dialogs, notifications, and URL scheme guards deterministically" {
+    provide { DesktopHost.Memory } {
+        assert DesktopHost.open_file("Open Log", .Some("/logs")) == .Ok("/logs/selected.txt")
+        assert DesktopHost.open_file("Open Log", .None) == .Ok("/memory/selected.txt")
+        assert DesktopHost.open_file("", .None) == .Err(.InvalidArgument)
+
+        assert DesktopHost.save_file("Save Report", .Some("out.md")) == .Ok("/memory/out.md")
+        assert DesktopHost.save_file("Save Report", .None) == .Ok("/memory/untitled.txt")
+        assert DesktopHost.save_file("", .None) == .Err(.InvalidArgument)
+
+        assert DesktopHost.notify("Build Ready", "Hot reload completed") is .Ok(())
+        assert DesktopHost.notify("", "body") is .Err(.InvalidArgument)
+
+        assert DesktopHost.open_url("https://github.com/pdl-clay/auro-blood") is .Ok(())
+        assert DesktopHost.open_url("javascript:alert(1)") is .Err(.InvalidScheme)
+    }
+}
+
+// REG-014: Single-instance lock rejects empty paths and enforces mutual exclusion until released.
+test "REG-014: acquire_single_instance enforces exclusive lock and allows re-acquire after release" {
+    provide { std.sys.MemFs } {
+        match acquire_single_instance("") {
+            .Ok(lock) => {
+                release_single_instance(move lock)
+                assert false
+            }
+            .Err(err) => {
+                assert err == .InvalidArgument
+            }
+        }
+
+        match acquire_single_instance("/run/auro-app") {
+            .Ok(lock) => {
+                // Second concurrent caller must see AlreadyRunning
+                match acquire_single_instance("/run/auro-app") {
+                    .Ok(dup) => {
+                        release_single_instance(move dup)
+                        assert false
+                    }
+                    .Err(err) => {
+                        assert err == .AlreadyRunning
+                    }
+                }
+                release_single_instance(move lock)
+            }
+            .Err(_) => {
+                assert false
+            }
+        }
+
+        // After release, a new instance can acquire cleanly
+        let second = acquire_single_instance("/run/auro-app")
+        match second {
+            .Ok(lock2) => {
+                release_single_instance(move lock2)
+            }
+            .Err(_) => {
+                assert false
+            }
+        }
+    }
+}

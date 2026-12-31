@@ -1,0 +1,217 @@
+namespace auro_desktop
+
+/// Typed failure modes for native desktop platform services.
+@derive(Copy, Eq)
+pub enum DesktopError {
+    Cancelled,
+    Unsupported,
+    InvalidScheme,
+    InvalidArgument,
+    AlreadyRunning,
+    BackendFailed,
+}
+
+/// Validates an external URL before handing it to any OS launcher (`xdg-open`, `open`, etc.).
+///
+/// Security contract:
+/// - Only `http://`, `https://`, and `mailto:` schemes are permitted (case-insensitive).
+/// - Rejects empty strings, leading/trailing whitespace, and ASCII control bytes (`< 0x20` or `0x7f`).
+pub fn validate_external_url(url: str) -> Result<(), DesktopError> {
+    if url.is_empty() {
+        return .Err(.InvalidScheme)
+    }
+    let trimmed = url.trim()
+    if trimmed.len() != url.len() {
+        return .Err(.InvalidScheme)
+    }
+    for i in 0..url.len() {
+        let b = url.byte(i)
+        if b < 0x20u8 || b == 0x7fu8 {
+            return .Err(.InvalidScheme)
+        }
+    }
+    let lower = std.text.ascii_lower_str(url)
+    if lower.starts_with("https://") && url.len() > 8 {
+        return .Ok(())
+    }
+    if lower.starts_with("http://") && url.len() > 7 {
+        return .Ok(())
+    }
+    if lower.starts_with("mailto:") && url.len() > 7 {
+        return .Ok(())
+    }
+    .Err(.InvalidScheme)
+}
+
+/// Acquires a cooperative single-instance file lock at `lock_path`.
+/// Returns `.Err(.AlreadyRunning)` if another instance already holds the lock.
+/// The returned `std.sys.Fs.Lock` is linear and must be released via `release_single_instance`.
+pub fn acquire_single_instance(lock_path: str) -> Result<std.sys.Fs.Lock, DesktopError> needs { std.sys.Fs } {
+    if lock_path.is_empty() {
+        return .Err(.InvalidArgument)
+    }
+    let parent_opt: Option<str> = try { .Some(std.path.parent(lock_path)?) } catch { std.NotFound { .. } => .None }
+    match parent_opt {
+        .Some(dir) => {
+            if !dir.is_empty() {
+                std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return .Err(.BackendFailed) }
+            }
+        }
+        .None => {}
+    }
+    let maybe_lock = std.sys.Fs.try_lock_path(lock_path, .Exclusive) catch {
+        std.sys.IoError { .. } => return .Err(.BackendFailed)
+    }
+    match maybe_lock {
+        .Some(lock) => .Ok(move lock)
+        .None => .Err(.AlreadyRunning)
+    }
+}
+
+/// Releases a previously acquired single-instance lock.
+pub fn release_single_instance(move lock: std.sys.Fs.Lock) needs { std.sys.Fs } {
+    std.sys.Fs.Lock.release(move lock)
+}
+
+/// Capability-scoped desktop platform service.
+///
+/// Swap between `DesktopHost.LinuxFreedesktop` in production and `DesktopHost.Memory`
+/// in deterministic headless tests via `provide { auro_desktop.DesktopHost.Memory } { ... }`.
+pub service DesktopHost {
+    fn open_file(title: str, default_dir: Option<str>) -> Result<str, DesktopError>
+    fn save_file(title: str, default_name: Option<str>) -> Result<str, DesktopError>
+    fn notify(title: str, body: str) -> Result<(), DesktopError>
+    fn open_url(url: str) -> Result<(), DesktopError>
+}
+
+/// Deterministic in-memory test double for `DesktopHost` (zero OS side effects).
+pub layer DesktopHost.Memory: DesktopHost {
+    fn open_file(title: str, default_dir: Option<str>) -> Result<str, DesktopError> {
+        if title.is_empty() {
+            return .Err(.InvalidArgument)
+        }
+        match default_dir {
+            .Some(dir) => .Ok(std.path.join(dir, "selected.txt"))
+            .None => .Ok("/memory/selected.txt")
+        }
+    }
+
+    fn save_file(title: str, default_name: Option<str>) -> Result<str, DesktopError> {
+        if title.is_empty() {
+            return .Err(.InvalidArgument)
+        }
+        match default_name {
+            .Some(name) => .Ok(std.path.join("/memory", name))
+            .None => .Ok("/memory/untitled.txt")
+        }
+    }
+
+    fn notify(title: str, body: str) -> Result<(), DesktopError> {
+        if title.is_empty() {
+            return .Err(.InvalidArgument)
+        }
+        let _ = body.len()
+        .Ok(())
+    }
+
+    fn open_url(url: str) -> Result<(), DesktopError> {
+        validate_external_url(url)
+    }
+}
+
+/// Linux Freedesktop / XDG backend bridging gaps where upstream `ui.desktop` returns `Unsupported`.
+/// Uses `zenity` (file dialogs), `notify-send` (notifications), and `xdg-open` (external URLs).
+pub layer DesktopHost.LinuxFreedesktop: DesktopHost needs { std.sys.Process } {
+    fn open_file(title: str, default_dir: Option<str>) -> Result<str, DesktopError> {
+        if title.is_empty() {
+            return .Err(.InvalidArgument)
+        }
+        let args: Vec<str> = ["--file-selection", "--title", title.clone()]
+        match default_dir {
+            .Some(dir) => {
+                if !dir.is_empty() {
+                    args.push("--filename")
+                    args.push(dir.clone())
+                }
+            }
+            .None => {}
+        }
+        let cmd = std.sys.Command { args, ..std.sys.command("zenity") }
+        let out = std.sys.Process.run(cmd) catch {
+            std.sys.IoError { .. } => return .Err(.Unsupported)
+            std.sys.Nonzero { output } => {
+                match output.status {
+                    std.sys.Exit.Code { code: 1u8 } => return .Err(.Cancelled)
+                    _ => return .Err(.BackendFailed)
+                }
+            }
+        }
+        let chosen = out.stdout.trim()
+        if chosen.is_empty() {
+            return .Err(.Cancelled)
+        }
+        .Ok(chosen)
+    }
+
+    fn save_file(title: str, default_name: Option<str>) -> Result<str, DesktopError> {
+        if title.is_empty() {
+            return .Err(.InvalidArgument)
+        }
+        let args: Vec<str> = ["--file-selection", "--save", "--confirm-overwrite", "--title", title.clone()]
+        match default_name {
+            .Some(name) => {
+                if !name.is_empty() {
+                    args.push("--filename")
+                    args.push(name.clone())
+                }
+            }
+            .None => {}
+        }
+        let cmd = std.sys.Command { args, ..std.sys.command("zenity") }
+        let out = std.sys.Process.run(cmd) catch {
+            std.sys.IoError { .. } => return .Err(.Unsupported)
+            std.sys.Nonzero { output } => {
+                match output.status {
+                    std.sys.Exit.Code { code: 1u8 } => return .Err(.Cancelled)
+                    _ => return .Err(.BackendFailed)
+                }
+            }
+        }
+        let chosen = out.stdout.trim()
+        if chosen.is_empty() {
+            return .Err(.Cancelled)
+        }
+        .Ok(chosen)
+    }
+
+    fn notify(title: str, body: str) -> Result<(), DesktopError> {
+        if title.is_empty() {
+            return .Err(.InvalidArgument)
+        }
+        let cmd = std.sys.Command {
+            args: ["--app-name=Auro-Blood", "--", title.clone(), body.clone()]
+            ..std.sys.command("notify-send")
+        }
+        let _ = std.sys.Process.run(cmd) catch {
+            std.sys.IoError { .. } => return .Err(.Unsupported)
+            std.sys.Nonzero { .. } => return .Err(.BackendFailed)
+        }
+        .Ok(())
+    }
+
+    fn open_url(url: str) -> Result<(), DesktopError> {
+        match validate_external_url(url) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
+        }
+        let cmd = std.sys.Command {
+            args: [url.clone()]
+            ..std.sys.command("xdg-open")
+        }
+        let _ = std.sys.Process.run(cmd) catch {
+            std.sys.IoError { .. } => return .Err(.Unsupported)
+            std.sys.Nonzero { .. } => return .Err(.BackendFailed)
+        }
+        .Ok(())
+    }
+}

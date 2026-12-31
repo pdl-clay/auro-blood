@@ -3,6 +3,7 @@ Workspace {
     members: [
         "packages/auro-core",
         "packages/auro-hot",
+        "packages/auro-desktop",
         "packages/auro-cli",
     ]
     grants: [

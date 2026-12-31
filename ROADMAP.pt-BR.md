@@ -49,7 +49,7 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 - Trace JSON de latência por edição (`save -> build -> swap -> frame`) e testes de integração headless no CI (`ui.FakeShell` + swap real de duas gerações `.so`).
 - **Critério de saída:** editar layout/widgets em `ui.View` atualiza uma janela real em < 1 s warm no Linux preservando o estado; mudanças de schema em `State` ou `Msg` disparam restart rotulado limpo.
 
-### Fase 2 — Desktop Parity
+### Fase 2 — Desktop Parity *(em andamento)*
 
 - `auro-desktop`: serviços de desktop com escopo de capabilities envolvendo `ui.desktop` no macOS/Windows e preenchendo as lacunas do Linux via XDG Desktop Portals (diálogos de arquivo, notificações, Secret Service/keychain).
 - Trava de single-instance, bandeja do sistema (tray), autostart, deep links e atalhos globais.

@@ -9,6 +9,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- **Phase 2 — Desktop Parity (in progress):**
+  - `packages/auro-desktop`: added capability-scoped `DesktopHost` service with `DesktopHost.LinuxFreedesktop` (`zenity` dialogs, `notify-send` notifications, `xdg-open` URL launcher) and deterministic `DesktopHost.Memory` test double, strict `validate_external_url` allowlist (`http://`, `https://`, `mailto:` — rejecting control chars and `javascript:`/`file:`/`data:`), and linear single-instance lock (`acquire_single_instance` / `release_single_instance` via `std.sys.Fs.try_lock_path`).
+  - `packages/auro-desktop/regression_tests.blood`: append-only regression suite covering `REG-012`–`REG-014` (including `std.Tape` URL fuzzer and `MemFs` single-instance lock contention).
 - **Anti-Regression System & Local Testing Skill:**
   - Append-only regression suites (`packages/auro-core/regression_tests.blood`, `packages/auro-hot/regression_tests.blood`, `packages/auro-cli/regression_tests.blood`) covering `REG-002`–`REG-009` with `std.Tape` property tests and `MemFs`/`Env.Test`/`Process.Test`/`Stdio.Capture` layers.
   - `scripts/check-policy.py`: Tier-0 CI gate enforcing `BLOOD_PIN` sync, `context7.json` & `llms.txt` integrity, bilingual phase parity, and the append-only regression test tamper lock (`allow-regression-edit` label override).
