@@ -58,6 +58,8 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 
 ### Fase 3 — Ship It *(em andamento)*
 
+- Marco Linux x86_64: `.tar.gz` relocável com GPU, diagnóstico do SDK e teste automatizado da janela. Antes de uma prévia para Linux, validar o artefato em um sistema limpo, sem Blood nem wgpu-native instalado no sistema.
+
 - `auro-bundle`: empacota binários nativos + bibliotecas compartilhadas necessárias (`libwgpu_native.so` com `$ORIGIN`/sibling `rpath` aplicado via `patchelf`/`install_name_tool` ou `BLOOD_CC`, já que o manifesto do Blood restringe `ld_flags` `-rpath` a diretórios de sistema) em AppImage/deb/rpm (Linux), `.app`/`.dmg` (macOS) e MSI/NSIS (Windows assim que o alvo sair de experimental no Blood).
 - `auro-update`: manifestos de release assinados e rollback atômico (condicionado a cripto/TLS auditados ou `tls.awslc` / `crypto.awslc`).
 - **Critério de saída:** `auro bundle` gera um artefato relocável testado em container/VM limpa sem Blood ou `wgpu-native` pré-instalados.

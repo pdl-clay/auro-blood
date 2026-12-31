@@ -25,6 +25,7 @@ Canonical instructions for AI coding agents and human contributors working in `p
 | `scripts/check-policy.py` | Tier-0 CI policy, 3-way pin, AI-index integrity, and append-only `regression_tests.blood` tamper guard | — |
 | `scripts/test-hot-reload.sh` | Tier-2a CI integration test (`REG-001`: relative `auro new`/`dev` + 4-gen `.so` swap + 60B `.rodata` + `abi_mismatch`) | — |
 | `scripts/test-bundle.sh` | Tier-2b CI integration test (`REG-023`: `auro bundle` `$ORIGIN/../lib` `RUNPATH`, `.tar.gz` + `.blake3`, clean `env -i PATH=/usr/bin:/bin` execution) | — |
+| `scripts/test-gpu-bundle.sh` | Tier-2c CI integration test (`REG-026`: rejects rendererless bundles, opens extracted Vulkan window under Xvfb, verifies the loaded `libwgpu_native.so` path) | — |
 | `.agents/skills/auro-blood-regression-testing/` | Project-local Agent Skill encoding the `RED -> GREEN -> LOCK` regression workflow and Blood `0.0.28` test patterns | — |
 | `docs/architecture/` | Technical specs & invariants (`hot-reload.md`) — canonical English | — |
 | `docs/reference/` | Honest platform support matrix (`platform-support.md`) — canonical English | — |
@@ -98,3 +99,5 @@ blood test --asan
 ./scripts/test-hot-reload.sh
 ./scripts/test-bundle.sh
 ```
+
+For Linux GPU bundle changes, also run `./scripts/test-gpu-bundle.sh` with the [builder SDK and system headers](docs/reference/platform-support.md#bundle-a-linux-gpu-app), Xvfb, xauth, xdotool, and a Vulkan driver. Run the target-side check on a clean Linux guest before publishing a Linux preview.

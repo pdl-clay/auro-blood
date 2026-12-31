@@ -58,6 +58,8 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 
 ### Phase 3 — Ship It *(in progress)*
 
+- Linux x86_64 milestone: relocatable GPU `.tar.gz`, with SDK diagnostics and an automated window smoke test. Validate the artifact on clean Linux without Blood or a system wgpu-native installation before a Linux preview.
+
 - `auro-bundle`: package native binaries + required shared libraries (`libwgpu_native.so` with `$ORIGIN`/sibling `rpath` applied via `patchelf`/`install_name_tool` or `BLOOD_CC`, since Blood manifests restrict `ld_flags` `-rpath` to system paths) into AppImage/deb/rpm (Linux), `.app`/`.dmg` (macOS), and MSI/NSIS (Windows once Blood Windows exits experimental).
 - `auro-update`: signed release manifests and atomic rollback (blocked on audited crypto/TLS or `tls.awslc` / `crypto.awslc`).
 - **Exit criterion:** `auro bundle` produces a clean, relocatable artifact tested on a fresh container/VM without Blood or `wgpu-native` preinstalled.

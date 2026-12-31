@@ -9,6 +9,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- A Linux GPU bundle regression opens the extracted application on X11 with Mesa software Vulkan and checks that it loads wgpu-native from the archive.
 - **Phase 3 — Ship It (`auro-bundle` Linux relocatable packaging):**
   - `packages/auro-bundle`: added pure-Blood Linux bundler (`BundleSpec`, `BundleManifest`, `validate_spec`, `render_desktop_entry`, `render_apprun`, `render_bundle_cc_wrapper`, `stage_appdir`, `build_linux_bundle`, `hash_bytes_blake3_hex`) producing relocatable `<app>.AppDir` trees with link-time `$ORIGIN/../lib` `RUNPATH` (via generated `BLOOD_CC` wrapper — no `patchelf` required), optional `libwgpu_native.so` bundling, `.tar.gz` archives, and 64-hex BLAKE3 integrity sidecars.
   - `packages/auro-cli`: wired `bundle [dir] [--entry <sym>] [--name <app>] [--out <dir>] [--wgpu]` subcommand into `auro_cli.main`.
@@ -49,6 +50,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `.github/dependabot.yml`, `.github/CODEOWNERS`, YAML issue forms, and PR template.
 
 ### Fixed
+- Linux GPU bundles now use matching wgpu-native headers from system include paths and report missing SDK pieces before building. Compiler errors remain visible, and `--wgpu` rejects binaries that do not link the renderer.
+- `auro doctor --setup-gpu` verifies the wgpu-native SDK's pinned SHA-256 before extracting the archive.
 - Fixed `auro dev <relative-dir>` double-prefixing `-o` paths under `cwd: dir` (now uses workspace-relative `.auro-dev/host` and `.auro-dev/libview_gen1.so`).
 - Fixed `scripts/test-hot-reload.sh` (`REG-001`) to test relative `auro new demo` / `auro dev demo` paths, use a 60-byte `.rodata` string literal (`> 23B` Blood SSO threshold), and promote a valid `gen3` over `gen2` before `gen4` `abi_mismatch`.
 - Added non-clobber protection to `auro_cli.scaffold_project` (`ScaffoldError.AlreadyExists`) so `auro new` never overwrites an existing `workspace.blood`.

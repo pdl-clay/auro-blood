@@ -101,3 +101,19 @@ jobs:
 
       - name: Tier 2b — REG-023 relocatable Linux bundle E2E ($ORIGIN rpath + clean PATH)
         run: ./scripts/test-bundle.sh
+
+      - name: Provision Linux GPU build and test dependencies
+        run: |
+          sudo apt-get install -y clang-19 binutils unzip pkg-config libwayland-dev libxcb1-dev \
+            libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig1-dev \
+            xvfb xauth xdotool libvulkan1 mesa-vulkan-drivers
+          mkdir -p "$RUNNER_TEMP/auro-bin"
+          ln -s "$(command -v clang-19)" "$RUNNER_TEMP/auro-bin/clang"
+          echo "$RUNNER_TEMP/auro-bin" >> "$GITHUB_PATH"
+          blood run auro_cli.main -- doctor --setup-gpu
+          sdk="$HOME/.cache/auro/wgpu-native"
+          sudo install -Dm644 "$sdk/include/webgpu/webgpu.h" /usr/local/include/webgpu/webgpu.h
+          sudo install -Dm644 "$sdk/include/webgpu/wgpu.h" /usr/local/include/webgpu/wgpu.h
+
+      - name: Tier 2c — REG-026 relocatable Vulkan window with bundled renderer
+        run: ./scripts/test-gpu-bundle.sh

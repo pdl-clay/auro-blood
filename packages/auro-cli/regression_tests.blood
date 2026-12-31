@@ -120,3 +120,49 @@ test "REG-022: parse_command handles bundle flags and rejects missing values or 
     assert parse_command(["bundle", "--bogus"]) is .Unknown { .. }
     assert parse_command(["bundle", "dir1", "dir2"]) is .Unknown { .. }
 }
+
+test "REG-024: cached wgpu headers alone do not make doctor or GPU bundling ready" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("HOME", "/builder")
+        let prefix = "/builder/.cache/auro/wgpu-native"
+        std.sys.Fs.make_dir_all("${prefix}/bin")?
+        std.sys.Fs.make_dir_all("${prefix}/lib")?
+        std.sys.Fs.make_dir_all("${prefix}/include/webgpu")?
+        std.sys.write_text("${prefix}/bin/wgpu-clang", "#!/bin/sh\n")?
+        std.sys.write_text("${prefix}/lib/libwgpu_native.so", "wgpu library")?
+        std.sys.write_text("${prefix}/include/webgpu/webgpu.h", "header")?
+        std.sys.write_text("${prefix}/include/webgpu/wgpu.h", "header")?
+
+        run_doctor()?
+        let report = std.sys.Stdio.Capture.stdout_text()?
+        assert report.contains("system headers missing")
+        assert !report.contains(": ready")
+
+        let code = run_bundle(BundleCliRequest {
+            dir: "."
+            entry: "demo.main"
+            app_name: "demo"
+            out_dir: "/dist"
+            include_wgpu: true
+        })
+        assert code == 1u8
+        assert !std.sys.Fs.exists("/dist/.auro-bundle-stage")?
+        let diagnostics = std.sys.Stdio.Capture.stderr_text()?
+        assert diagnostics.contains("/usr/local/include/webgpu")
+    }
+}
+
+test "REG-027: doctor rejects an altered wgpu-native download before installing" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("HOME", "/builder")
+        let prefix = "/builder/.cache/auro/wgpu-native"
+        std.sys.Fs.make_dir_all(prefix)?
+        // Leave bytes at the curl destination; the process test layer performs no writes.
+        std.sys.write_text("${prefix}/wgpu-native.zip", "modified SDK archive")?
+
+        assert run_doctor_setup_gpu() == 1u8
+        let diagnostics = std.sys.Stdio.Capture.stderr_text()?
+        assert diagnostics.contains("wgpu-native SDK SHA-256 mismatch")
+        assert !std.sys.Fs.exists("${prefix}/bin/wgpu-clang")?
+    }
+}

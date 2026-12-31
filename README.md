@@ -10,7 +10,7 @@
 
 **Tauri's app shell. Blood's native GPU UI. View-level hot reload. Zero webview.**
 
-Auro-Blood is a native desktop application framework for the [Blood](https://blood-lang.org) programming language — sister project to [Auro (Rust + GPUI)](https://github.com/pdl-clay/auro). It layers the missing application shell over Blood's first-party `pkg/ui`: live view-level hot reload (`auro dev`), zero-friction GPU toolchain setup (`auro doctor`), cross-platform bundling (`auro bundle`), single-instance & lifecycle management, state snapshots, and native desktop integration where upstream `ui.desktop` is still incomplete (starting with Linux XDG Portals).
+Auro-Blood is a native desktop application framework for the [Blood](https://blood-lang.org) programming language — sister project to [Auro (Rust + GPUI)](https://github.com/pdl-clay/auro). It layers the missing application shell over Blood's first-party `pkg/ui`: live view-level hot reload (`auro dev`), GPU toolchain diagnostics (`auro doctor`), relocatable Linux bundles (`auro bundle`), single-instance & lifecycle management, state snapshots, and native desktop integration where upstream `ui.desktop` is still incomplete (starting with Linux XDG Portals).
 
 > [!NOTE]
 > ### 🇧🇷 Brazilian Open-Source Project
@@ -100,6 +100,8 @@ blood test
 blood lint
 blood run auro_cli.main -- doctor
 ```
+
+To distribute a Linux x86_64 GPU app, follow the [GPU bundle guide](docs/reference/platform-support.md#bundle-a-linux-gpu-app). The destination needs the system graphics libraries and driver, but not Blood or a separate wgpu-native install.
 
 ---
 
