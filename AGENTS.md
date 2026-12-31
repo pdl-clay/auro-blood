@@ -17,7 +17,8 @@ Canonical instructions for AI coding agents and human contributors working in `p
 | `blood-lint.json` | Linter config (`{"lexicon": true}`) | — |
 | `packages/auro-core/` | Pure app contract: `AppConfig`, `SnapshotEnvelope` (`encode_snapshot`/`decode_snapshot`), `ReloadTrace` JSON, restart labels | `[]` (pure) |
 | `packages/auro-hot/` | Hot-reload runtime contracts: `GenerationTable` (`stage_load` / `commit_active`), `ReloadOutcome`, `outcome_label`, ABI-probe classification | `[]` (pure) |
-| `packages/auro-desktop/` | Capability-scoped desktop services (`DesktopHost.LinuxFreedesktop` + `DesktopHost.Memory`), strict URL scheme guard, linear `SingleInstance` lock | `[.Fs, .Process]` |
+| `packages/auro-desktop/` | Capability-scoped `DesktopHost` (`open_file`, `save_file`, `notify`, `open_url`, `reveal_path`), `KeychainHost` (`LinuxSecretService` + `Memory`), XDG `AutostartEntry`, strict URL guard, linear `SingleInstance` lock | `[.Fs, .Process]` |
+| `examples/log-viewer/` | Phase 2 two-window reference app (Main Log Viewer + Settings) wired into root workspace & CI with headless `ui.FakeShell` + `DesktopHost.Memory` + `MemFs` tests | `[.Fs, .Process, .Stdio]` + `ui` |
 | `packages/auro-cli/` | CLI entry (`auro_cli.main` -> `u8`): `new <dir>`, `dev [dir] [--watch]`, `doctor [--setup-gpu]`, `version`, `help` (uses `pkg/watch`) | `[.Clock, .Env, .Fs, .Process, .Stdio]` + `Ffi {}` |
 | `examples/hot-ui/` | Standalone `pkg/ui` hot-reload example with composite `Session { state, scene }` guarding `State` + `Msg` | — |
 | `scripts/check-policy.py` | Tier-0 CI policy, 3-way pin, AI-index integrity, and append-only `regression_tests.blood` tamper guard | — |

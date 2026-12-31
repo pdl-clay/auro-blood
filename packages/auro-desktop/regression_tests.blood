@@ -99,3 +99,53 @@ test "REG-014: acquire_single_instance enforces exclusive lock and allows re-acq
         }
     }
 }
+
+// REG-015: DesktopHost.reveal_path rejects empty paths and control bytes.
+test "REG-015: DesktopHost.Memory.reveal_path validates paths and blocks control characters" {
+    provide { DesktopHost.Memory } {
+        assert DesktopHost.reveal_path("/var/log/app.log") is .Ok(())
+        assert DesktopHost.reveal_path("") is .Err(.InvalidArgument)
+        assert DesktopHost.reveal_path("/tmp/bad\npath") is .Err(.InvalidArgument)
+    }
+}
+
+// REG-016: Linux XDG autostart prevents INI/path injection and manages .desktop lifecycle in MemFs.
+test "REG-016: Linux autostart validates inputs and enables/checks/disables cleanly in MemFs" {
+    assert format_linux_desktop_entry(AutostartEntry { app_id: "../evil", name: "App", exec_path: "/usr/bin/app" }) is .Err(.InvalidArgument)
+    assert format_linux_desktop_entry(AutostartEntry { app_id: "a/b", name: "App", exec_path: "/usr/bin/app" }) is .Err(.InvalidArgument)
+    assert format_linux_desktop_entry(AutostartEntry { app_id: "auro", name: "Bad\nExec=rm", exec_path: "/usr/bin/app" }) is .Err(.InvalidArgument)
+    assert format_linux_desktop_entry(AutostartEntry { app_id: "auro", name: "App", exec_path: "/bin/app\nHidden=true" }) is .Err(.InvalidArgument)
+
+    provide { std.sys.MemFs } {
+        assert is_linux_autostart_enabled("/cfg", "com.auro.demo") == .Ok(false)
+        assert disable_linux_autostart("/cfg", "com.auro.demo") == .Ok(false)
+
+        let created = enable_linux_autostart("/cfg", AutostartEntry {
+            app_id: "com.auro.demo"
+            name: "Auro Demo"
+            exec_path: "/usr/local/bin/auro-demo"
+        })
+        assert created == .Ok("/cfg/autostart/com.auro.demo.desktop")
+        assert is_linux_autostart_enabled("/cfg", "com.auro.demo") == .Ok(true)
+
+        let text = std.sys.Fs.read_text("/cfg/autostart/com.auro.demo.desktop")?
+        assert text.contains("[Desktop Entry]")
+        assert text.contains("Name=Auro Demo")
+        assert text.contains("Exec=/usr/local/bin/auro-demo")
+
+        assert disable_linux_autostart("/cfg", "com.auro.demo") == .Ok(true)
+        assert is_linux_autostart_enabled("/cfg", "com.auro.demo") == .Ok(false)
+    }
+}
+
+// REG-017: KeychainHost.Memory validates service/account keys and returns deterministic values.
+test "REG-017: KeychainHost.Memory enforces key validation and deterministic lookup/delete" {
+    provide { KeychainHost.Memory } {
+        assert KeychainHost.lookup_secret("auro-app", "api-token") == .Ok(.Some("mem-secret:auro-app:api-token"))
+        assert KeychainHost.delete_secret("auro-app", "api-token") == .Ok(true)
+        assert KeychainHost.lookup_secret("", "api-token") is .Err(.InvalidArgument)
+        assert KeychainHost.lookup_secret("auro-app", "") is .Err(.InvalidArgument)
+        assert KeychainHost.lookup_secret("auro\napp", "api-token") is .Err(.InvalidArgument)
+        assert KeychainHost.delete_secret("auro-app", "bad\nacc") is .Err(.InvalidArgument)
+    }
+}

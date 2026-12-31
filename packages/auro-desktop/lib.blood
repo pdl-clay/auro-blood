@@ -11,6 +11,16 @@ pub enum DesktopError {
     BackendFailed,
 }
 
+fn has_control_bytes(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 0x20u8 || b == 0x7fu8 {
+            return true
+        }
+    }
+    false
+}
+
 /// Validates an external URL before handing it to any OS launcher (`xdg-open`, `open`, etc.).
 ///
 /// Security contract:
@@ -24,11 +34,8 @@ pub fn validate_external_url(url: str) -> Result<(), DesktopError> {
     if trimmed.len() != url.len() {
         return .Err(.InvalidScheme)
     }
-    for i in 0..url.len() {
-        let b = url.byte(i)
-        if b < 0x20u8 || b == 0x7fu8 {
-            return .Err(.InvalidScheme)
-        }
+    if has_control_bytes(url) {
+        return .Err(.InvalidScheme)
     }
     let lower = std.text.ascii_lower_str(url)
     if lower.starts_with("https://") && url.len() > 8 {
@@ -41,6 +48,100 @@ pub fn validate_external_url(url: str) -> Result<(), DesktopError> {
         return .Ok(())
     }
     .Err(.InvalidScheme)
+}
+
+fn validate_safe_path(path: str) -> Result<(), DesktopError> {
+    if path.is_empty() || has_control_bytes(path) {
+        return .Err(.InvalidArgument)
+    }
+    .Ok(())
+}
+
+fn validate_app_id(app_id: str) -> Result<(), DesktopError> {
+    if app_id.is_empty() || has_control_bytes(app_id) {
+        return .Err(.InvalidArgument)
+    }
+    if app_id.contains("/") || app_id.contains("\\") || app_id.contains("..") {
+        return .Err(.InvalidArgument)
+    }
+    .Ok(())
+}
+
+/// Typed XDG `.desktop` autostart descriptor (prevents transposing adjacent string args).
+@derive(Eq)
+pub struct AutostartEntry {
+    pub app_id: str
+    pub name: str
+    pub exec_path: str
+}
+
+/// Formats an XDG `.desktop` autostart entry, rejecting INI injection (control/newline bytes)
+/// and path traversal in `entry.app_id`.
+pub fn format_linux_desktop_entry(entry: AutostartEntry) -> Result<str, DesktopError> {
+    match validate_app_id(entry.app_id) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    if entry.name.is_empty() || has_control_bytes(entry.name) {
+        return .Err(.InvalidArgument)
+    }
+    if entry.exec_path.is_empty() || has_control_bytes(entry.exec_path) {
+        return .Err(.InvalidArgument)
+    }
+    .Ok("[Desktop Entry]\nType=Application\nName=${entry.name}\nExec=${entry.exec_path}\nX-GNOME-Autostart-enabled=true\n")
+}
+
+fn linux_autostart_path(config_dir: str, app_id: str) -> Result<str, DesktopError> {
+    match validate_safe_path(config_dir) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    match validate_app_id(app_id) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    .Ok(std.path.join(std.path.join(config_dir, "autostart"), "${app_id}.desktop"))
+}
+
+/// Enables XDG autostart by writing `<config_dir>/autostart/<entry.app_id>.desktop`.
+pub fn enable_linux_autostart(config_dir: str, entry: AutostartEntry) -> Result<str, DesktopError> needs { std.sys.Fs } {
+    let entry_path = match linux_autostart_path(config_dir, entry.app_id) {
+        .Ok(p) => p
+        .Err(err) => return .Err(err)
+    }
+    let body = match format_linux_desktop_entry(entry) {
+        .Ok(b) => b
+        .Err(err) => return .Err(err)
+    }
+    let autostart_dir = std.path.join(config_dir, "autostart")
+    std.sys.Fs.make_dir_all(autostart_dir) catch { std.sys.IoError { .. } => return .Err(.BackendFailed) }
+    std.sys.write_text(entry_path, body) catch { std.sys.IoError { .. } => return .Err(.BackendFailed) }
+    .Ok(entry_path)
+}
+
+/// Disables XDG autostart by removing `<config_dir>/autostart/<app_id>.desktop`.
+/// Returns `Ok(true)` if removed, `Ok(false)` if it was already absent.
+pub fn disable_linux_autostart(config_dir: str, app_id: str) -> Result<bool, DesktopError> needs { std.sys.Fs } {
+    let entry_path = match linux_autostart_path(config_dir, app_id) {
+        .Ok(p) => p
+        .Err(err) => return .Err(err)
+    }
+    let exists = std.sys.Fs.exists(entry_path) catch { std.sys.IoError { .. } => return .Err(.BackendFailed) }
+    if !exists {
+        return .Ok(false)
+    }
+    std.sys.Fs.remove(entry_path) catch { std.sys.IoError { .. } => return .Err(.BackendFailed) }
+    .Ok(true)
+}
+
+/// Checks whether `<config_dir>/autostart/<app_id>.desktop` exists.
+pub fn is_linux_autostart_enabled(config_dir: str, app_id: str) -> Result<bool, DesktopError> needs { std.sys.Fs } {
+    let entry_path = match linux_autostart_path(config_dir, app_id) {
+        .Ok(p) => p
+        .Err(err) => return .Err(err)
+    }
+    let exists = std.sys.Fs.exists(entry_path) catch { std.sys.IoError { .. } => return .Err(.BackendFailed) }
+    .Ok(exists)
 }
 
 /// Acquires a cooperative single-instance file lock at `lock_path`.
@@ -82,6 +183,7 @@ pub service DesktopHost {
     fn save_file(title: str, default_name: Option<str>) -> Result<str, DesktopError>
     fn notify(title: str, body: str) -> Result<(), DesktopError>
     fn open_url(url: str) -> Result<(), DesktopError>
+    fn reveal_path(path: str) -> Result<(), DesktopError>
 }
 
 /// Deterministic in-memory test double for `DesktopHost` (zero OS side effects).
@@ -117,10 +219,14 @@ pub layer DesktopHost.Memory: DesktopHost {
     fn open_url(url: str) -> Result<(), DesktopError> {
         validate_external_url(url)
     }
+
+    fn reveal_path(path: str) -> Result<(), DesktopError> {
+        validate_safe_path(path)
+    }
 }
 
 /// Linux Freedesktop / XDG backend bridging gaps where upstream `ui.desktop` returns `Unsupported`.
-/// Uses `zenity` (file dialogs), `notify-send` (notifications), and `xdg-open` (external URLs).
+/// Uses `zenity` (file dialogs), `notify-send` (notifications), and `xdg-open` (URLs & reveal).
 pub layer DesktopHost.LinuxFreedesktop: DesktopHost needs { std.sys.Process } {
     fn open_file(title: str, default_dir: Option<str>) -> Result<str, DesktopError> {
         if title.is_empty() {
@@ -213,5 +319,103 @@ pub layer DesktopHost.LinuxFreedesktop: DesktopHost needs { std.sys.Process } {
             std.sys.Nonzero { .. } => return .Err(.BackendFailed)
         }
         .Ok(())
+    }
+
+    fn reveal_path(path: str) -> Result<(), DesktopError> {
+        match validate_safe_path(path) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
+        }
+        let target = std.path.parent(path) catch { std.NotFound { .. } => path.clone() }
+        let cmd = std.sys.Command {
+            args: [target]
+            ..std.sys.command("xdg-open")
+        }
+        let _ = std.sys.Process.run(cmd) catch {
+            std.sys.IoError { .. } => return .Err(.Unsupported)
+            std.sys.Nonzero { .. } => return .Err(.BackendFailed)
+        }
+        .Ok(())
+    }
+}
+
+fn validate_keychain_key(service_name: str, account: str) -> Result<(), DesktopError> {
+    if service_name.is_empty() || account.is_empty() {
+        return .Err(.InvalidArgument)
+    }
+    if has_control_bytes(service_name) || has_control_bytes(account) {
+        return .Err(.InvalidArgument)
+    }
+    .Ok(())
+}
+
+/// Capability-scoped credential storage service.
+pub service KeychainHost {
+    fn lookup_secret(service_name: str, account: str) -> Result<Option<str>, DesktopError>
+    fn delete_secret(service_name: str, account: str) -> Result<bool, DesktopError>
+}
+
+/// Deterministic in-memory test double for `KeychainHost`.
+pub layer KeychainHost.Memory: KeychainHost {
+    fn lookup_secret(service_name: str, account: str) -> Result<Option<str>, DesktopError> {
+        match validate_keychain_key(service_name, account) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
+        }
+        .Ok(.Some("mem-secret:${service_name}:${account}"))
+    }
+
+    fn delete_secret(service_name: str, account: str) -> Result<bool, DesktopError> {
+        match validate_keychain_key(service_name, account) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
+        }
+        .Ok(true)
+    }
+}
+
+/// Linux Secret Service backend (`secret-tool`) bridging gaps where `ui.desktop.CredentialHost`
+/// returns `Unsupported` on non-Darwin platforms.
+pub layer KeychainHost.LinuxSecretService: KeychainHost needs { std.sys.Process } {
+    fn lookup_secret(service_name: str, account: str) -> Result<Option<str>, DesktopError> {
+        match validate_keychain_key(service_name, account) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
+        }
+        let cmd = std.sys.Command {
+            args: ["lookup", "service", service_name.clone(), "account", account.clone()]
+            ..std.sys.command("secret-tool")
+        }
+        let out = std.sys.Process.run(cmd) catch {
+            std.sys.IoError { .. } => return .Err(.Unsupported)
+            std.sys.Nonzero { output } => {
+                match output.status {
+                    std.sys.Exit.Code { code: 1u8 } => return .Ok(.None)
+                    _ => return .Err(.BackendFailed)
+                }
+            }
+        }
+        let secret = out.stdout.trim()
+        if secret.is_empty() {
+            .Ok(.None)
+        } else {
+            .Ok(.Some(secret))
+        }
+    }
+
+    fn delete_secret(service_name: str, account: str) -> Result<bool, DesktopError> {
+        match validate_keychain_key(service_name, account) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
+        }
+        let cmd = std.sys.Command {
+            args: ["clear", "service", service_name.clone(), "account", account.clone()]
+            ..std.sys.command("secret-tool")
+        }
+        let _ = std.sys.Process.run(cmd) catch {
+            std.sys.IoError { .. } => return .Err(.Unsupported)
+            std.sys.Nonzero { .. } => return .Err(.BackendFailed)
+        }
+        .Ok(true)
     }
 }

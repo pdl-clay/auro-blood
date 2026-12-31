@@ -25,7 +25,8 @@
 
 - [packages/auro-core/lib.blood](packages/auro-core/lib.blood): `AppConfig` validation, versioned `SnapshotEnvelope` (`encode_snapshot`/`decode_snapshot`), `ReloadTrace` JSON, `restart_label`, and unit tests.
 - [packages/auro-hot/lib.blood](packages/auro-hot/lib.blood): `GenerationTable` (`stage_load` / `commit_active` + `.rodata` retention), `ReloadOutcome`, `classify_probe`, `outcome_label`, and unit tests.
-- [packages/auro-desktop/lib.blood](packages/auro-desktop/lib.blood): `DesktopHost` (`LinuxFreedesktop` + deterministic `Memory` test double), `validate_external_url`, and linear `acquire_single_instance` lock.
+- [packages/auro-desktop/lib.blood](packages/auro-desktop/lib.blood): `DesktopHost` (`open_file`, `save_file`, `notify`, `open_url`, `reveal_path`), `KeychainHost` (`LinuxSecretService` + `Memory`), XDG `AutostartEntry`, `validate_external_url`, and linear `acquire_single_instance` lock.
+- [examples/log-viewer/README.md](examples/log-viewer/README.md): Phase 2 two-window reference app (Log Viewer + Settings) tested headlessly in CI.
 - [packages/auro-cli/main.blood](packages/auro-cli/main.blood): CLI entry (`auro_cli.main` -> `u8`) implementing `new <dir>`, `dev [dir] [--watch]` (powered by `pkg/watch`), `doctor`, `version`, and `help`.
 - [examples/hot-ui/README.md](examples/hot-ui/README.md): Standalone `pkg/ui` view-level hot-reload example using composite `Session { state, scene }` ABI guarding.
 - [scripts/check-policy.py](scripts/check-policy.py): Tier-0 policy, `BLOOD_PIN` sync, AI-index validator, and append-only regression lock.

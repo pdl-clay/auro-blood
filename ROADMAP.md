@@ -49,7 +49,7 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 - JSON timing trace per edit (`save -> build -> swap -> frame`) plus headless CI integration tests (`ui.FakeShell` + real two-generation `.so` swap).
 - **Exit criterion:** editing a `ui.View` layout/widget updates a live window in < 1 s warm on Linux with state preserved; `State` or `Msg` schema changes trigger a clean labelled restart.
 
-### Phase 2 — Desktop Parity *(in progress)*
+### Phase 2 — Desktop Parity *(complete)*
 
 - `auro-desktop`: unified capability-scoped desktop services wrapping `ui.desktop` on macOS/Windows and filling Linux gaps via XDG Desktop Portals (file dialogs, notifications, Secret Service/keychain).
 - Single-instance lock, tray icon, autostart, deep links, and global shortcuts.

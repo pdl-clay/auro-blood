@@ -1,0 +1,165 @@
+namespace log_viewer
+
+@derive(Copy, Eq)
+pub enum WindowId {
+    Main,
+    Settings,
+}
+
+@derive(Copy, Eq)
+pub enum Msg {
+    OpenLog,
+    ToggleSettings,
+    ToggleDark,
+    ToggleAutostart,
+    SaveConfig,
+}
+
+pub struct AppState {
+    pub dark: bool = true
+    pub autostart: bool = false
+    pub settings_open: bool = false
+    pub opened_path: str = "(none)"
+    pub status: str = "Ready"
+    pub config_path: str = "/config/log-viewer.json"
+    pub config_dir: str = "/config"
+}
+
+pub fn draw_main(s: AppState, mut v: ui.View<Msg>) {
+    let t = if s.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
+    let card = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(14.0), radius: 8.0 })
+    v.col("main_root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.text("header", "Auro-Blood Log Viewer", ui.StyleId.none())
+        v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
+            ui.kit.button(mut v, "open_log", "Open Log File", ui.kit.ButtonStyle { kind: .Primary }, if s.dark { .Dark } else { .Light }, .OpenLog)
+            ui.kit.button(mut v, "settings", "Settings", ui.kit.ButtonStyle { kind: .Secondary }, if s.dark { .Dark } else { .Light }, .ToggleSettings)
+        }
+        v.col("log_card", ui.Box { gap: 6.0, style: card }) { mut v =>
+            v.text("path", "File: ${s.opened_path}", ui.StyleId.none())
+            v.text("status", "Status: ${s.status}", ui.StyleId.none())
+        }
+    }
+}
+
+pub fn draw_settings(s: AppState, mut v: ui.View<Msg>) {
+    let t = if s.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
+    v.col("settings_root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.text("title", "Log Viewer Settings", ui.StyleId.none())
+        ui.kit.switch(mut v, "dark", "Dark theme", s.dark, .ToggleDark, if s.dark { .Dark } else { .Light })
+        ui.kit.switch(mut v, "autostart", "Start on login", s.autostart, .ToggleAutostart, if s.dark { .Dark } else { .Light })
+        ui.kit.button(mut v, "save_cfg", "Save Config", ui.kit.ButtonStyle { kind: .Primary }, if s.dark { .Dark } else { .Light }, .SaveConfig)
+    }
+}
+
+pub fn apply_action(mut s: AppState, msg: Msg) needs { auro_desktop.DesktopHost, std.sys.Fs } {
+    match msg {
+        .OpenLog => {
+            match auro_desktop.DesktopHost.open_file("Open Log File", .Some("/var/log")) {
+                .Ok(path) => {
+                    s.opened_path = path.clone()
+                    s.status = "Loaded ${path}"
+                    let _ = auro_desktop.DesktopHost.notify("Log Viewer", "Opened ${path}")
+                }
+                .Err(.Cancelled) => { s.status = "Open cancelled" }
+                .Err(_) => { s.status = "Dialog unsupported" }
+            }
+        }
+        .ToggleSettings => {
+            s.settings_open = !s.settings_open
+        }
+        .ToggleDark => {
+            s.dark = !s.dark
+        }
+        .ToggleAutostart => {
+            s.autostart = !s.autostart
+            if s.autostart {
+                let _ = auro_desktop.enable_linux_autostart(s.config_dir, auro_desktop.AutostartEntry {
+                    app_id: "com.auro.logviewer"
+                    name: "Auro Log Viewer"
+                    exec_path: "/usr/local/bin/log-viewer"
+                })
+            } else {
+                let _ = auro_desktop.disable_linux_autostart(s.config_dir, "com.auro.logviewer")
+            }
+        }
+        .SaveConfig => {
+            let cfg = auro_core.AppConfig {
+                name: "log-viewer"
+                title: "Auro Log Viewer"
+                width: 900.0
+                height: 640.0
+                hot_reload: true
+                schema_version: 1u32
+            }
+            if auro_core.validate_config(cfg) is .Ok(()) {
+                let json = std.json.encode<auro_core.AppConfig>(cfg)
+                let parent_opt: Option<str> = try { .Some(std.path.parent(s.config_path)?) } catch { std.NotFound { .. } => .None }
+                match parent_opt {
+                    .Some(dir) => {
+                        if !dir.is_empty() {
+                            std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => {
+                                s.status = "Config dir creation failed"
+                                return
+                            } }
+                        }
+                    }
+                    .None => {}
+                }
+                std.sys.write_text(s.config_path, json) catch { std.sys.IoError { .. } => {
+                    s.status = "Config save failed"
+                    return
+                } }
+                s.status = "Config saved"
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    provide { auro_desktop.DesktopHost.LinuxFreedesktop } {
+        let state = AppState {}
+        apply_action(mut state, .ToggleSettings)
+        let main_scene = ui.Scene.open<Msg>(64, 900.0, 640.0)
+        let settings_scene = ui.Scene.open<Msg>(64, 420.0, 280.0)
+        let sh = ui.FakeShell {}
+        let _ = main_scene.step_with(state, mut sh, ui.OutlineText {}, draw_main)
+        let _ = settings_scene.step_with(state, mut sh, ui.OutlineText {}, draw_settings)
+        std.sys.Stdio.write_out("log-viewer: rendered Main (900x640) + Settings (420x280) windows (settings_open=${state.settings_open})\n") catch { err => {
+            std.sys.Stdio.eprintln("io error: ${err}")
+            return 1u8
+        } }
+    }
+    0u8
+}
+
+test "two-window log viewer opens file, toggles settings, updates autostart, and persists config" {
+    provide { std.sys.MemFs, auro_desktop.DesktopHost.Memory } {
+        let s = AppState {}
+        let main_win = ui.Scene.open<Msg>(64, 900.0, 640.0)
+        let settings_win = ui.Scene.open<Msg>(64, 420.0, 280.0)
+        let sh = ui.FakeShell {}
+
+        // Render both windows headlessly
+        let _ = main_win.step_with(s, mut sh, ui.OutlineText {}, draw_main)
+        let _ = settings_win.step_with(s, mut sh, ui.OutlineText {}, draw_settings)
+
+        // Open log file via DesktopHost.Memory + notification
+        apply_action(mut s, .OpenLog)
+        assert s.opened_path == "/var/log/selected.txt"
+        assert s.status == "Loaded /var/log/selected.txt"
+
+        // Open Settings window, toggle autostart, and save validated AppConfig
+        apply_action(mut s, .ToggleSettings)
+        assert s.settings_open
+        apply_action(mut s, .ToggleAutostart)
+        assert s.autostart
+        assert auro_desktop.is_linux_autostart_enabled("/config", "com.auro.logviewer") == .Ok(true)
+
+        apply_action(mut s, .SaveConfig)
+        assert s.status == "Config saved"
+        let raw_cfg = std.sys.Fs.read_text("/config/log-viewer.json")?
+        assert auro_core.decode_config(raw_cfg) is .Ok(_)
+    }
+}

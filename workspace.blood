@@ -5,6 +5,7 @@ Workspace {
         "packages/auro-hot",
         "packages/auro-desktop",
         "packages/auro-cli",
+        "examples/log-viewer",
     ]
     grants: [
         Grant { via: ["watch", "walk"], source: .Blood, caps: [.Env, .Fs], allow_ffi: true }
