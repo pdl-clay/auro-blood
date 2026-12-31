@@ -113,6 +113,7 @@ blood run auro_cli.main -- doctor
 - [Código de Conduta (PT-BR)](CODE_OF_CONDUCT.pt-BR.md) · [Code of Conduct (EN)](CODE_OF_CONDUCT.md)
 - [Política de Segurança](SECURITY.md)
 - [Changelog](CHANGELOG.md)
+- [Tópico no Discord do Blood (`#community-projects`)](https://discord.com/channels/1585068616708128942/1588182069903884378)
 
 ---
 

@@ -63,6 +63,7 @@ Compiler upgrades happen only in dedicated PRs (`blood-upgrade` label):
 ## Mandatory Documentation & Changelog Rules
 
 1. **Update `CHANGELOG.md`** under `## [Unreleased]` using Keep-a-Changelog categories (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Docs`, `Security`). *Exemption:* pure chore, CI-only, or Dependabot PRs do not need a changelog entry.
+   - **Community progress thread (Blood Discord `#community-projects`):** `https://discord.com/channels/1585068616708128942/1588182069903884378` — post milestone/phase updates here when shipping notable progress (only with explicit user confirmation).
 2. **Bilingual boundary:**
    - **Bilingual (EN + PT-BR, keep in sync):** root user/contributor docs (`README*`, `ROADMAP*`, `CONTRIBUTING*`, `CODE_OF_CONDUCT*`, `SECURITY.md`).
    - **Canonical English:** `AGENTS.md`, `llms.txt`, `CHANGELOG.md`, and deep technical specs under `docs/**`.
