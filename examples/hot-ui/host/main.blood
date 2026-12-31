@@ -1,0 +1,63 @@
+namespace host
+
+extern service Dl {
+    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+}
+
+extern service DrawStepFn {
+    @indirect fn call(fp: u64, session_handle: u64) -> u64
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        std.sys.Stdio.eprintln("usage: host <libview_gen1.so> [libview_gen2.so ...]")
+        return 2u8
+    }
+    provide { std.Unsafe, Dl, DrawStepFn } {
+        let session = shared.Session {
+            state: shared.State {}
+            scene: ui.Scene.open<shared.Msg>(64, 480.0, 320.0)
+        }
+        let session_h = std.hot.box_new<shared.Session>(move session)
+        defer std.hot.box_drop<shared.Session>(session_h)
+        let retained = Vec.new<u64>()
+        let gen: u64 = 0
+        for raw_path in args {
+            gen += 1
+            provide { std.mem.Arena } {
+                let cpath = std.ffi.CStr.from_str(raw_path) catch { _ => {
+                    std.sys.Stdio.eprintln("error: invalid path")
+                    return 2u8
+                } }
+                let lib = Dl.dlopen(cpath, 2i32)
+                if lib == 0 {
+                    std.sys.Stdio.eprintln("gen=${gen} outcome=load_failed path=${raw_path}")
+                    return 1u8
+                }
+                retained.push(lib)
+                let sym = Dl.dlsym(lib, c"draw_step")
+                if sym == 0 {
+                    std.sys.Stdio.eprintln("gen=${gen} outcome=load_failed missing_symbol=draw_step")
+                    return 1u8
+                }
+                let ok = DrawStepFn.call(sym, session_h)
+                let count = std.hot.with_box<shared.Session, u64>(session_h) { s => s.state.count }
+                if ok == 0 {
+                    std.sys.Stdio.write_out("gen=${gen} outcome=abi_mismatch count=${count}\n") catch { err => {
+                        std.sys.Stdio.eprintln("io error: ${err}")
+                        return 1u8
+                    } }
+                    return 3u8
+                }
+                std.sys.Stdio.write_out("gen=${gen} outcome=applied count=${count}\n") catch { err => {
+                    std.sys.Stdio.eprintln("io error: ${err}")
+                    return 1u8
+                } }
+            }
+        }
+        let _ = retained.len()
+    }
+    0u8
+}

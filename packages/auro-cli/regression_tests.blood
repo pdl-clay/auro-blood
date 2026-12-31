@@ -29,8 +29,8 @@ test "REG-003: parse_command covers all valid flags and rejects invalid/empty/ex
     assert parse_command(["-V"]) == .Version
     assert parse_command(["doctor"]) == .Doctor
     assert parse_command(["new", "demo"]) == .New { dir: "demo" }
-    assert parse_command(["dev"]) == .Dev { dir: "." }
-    assert parse_command(["dev", "demo"]) == .Dev { dir: "demo" }
+    assert parse_command(["dev"]) == .Dev { dir: ".", watch_mode: false }
+    assert parse_command(["dev", "demo"]) == .Dev { dir: "demo", watch_mode: false }
 
     // Boundary & invalid cases must all map to Unknown
     assert parse_command(["new"]) is .Unknown { .. }
@@ -43,7 +43,7 @@ test "REG-003: parse_command covers all valid flags and rejects invalid/empty/ex
 }
 
 test "REG-003b: main returns exit code 2 on unknown argument and 0 on --help/-h" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Stdio.Capture } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Stdio.Capture } {
         std.sys.Env.Test.clear_args()
         std.sys.Env.Test.push_arg("--bogus")
         assert main() == 2u8
@@ -79,4 +79,14 @@ test "REG-004b: scaffold_project creates complete workspace pinned to BLOOD_PIN"
         let ws = std.sys.Fs.read_text("/fresh/workspace.blood")?
         assert ws.contains(auro_core.BLOOD_PIN)
     }
+}
+
+// REG-010: `auro dev` supports `--watch` / `-w` both standalone and with a directory argument.
+test "REG-010: parse_command handles dev --watch and -w variations" {
+    assert parse_command(["dev", "--watch"]) == .Dev { dir: ".", watch_mode: true }
+    assert parse_command(["dev", "-w"]) == .Dev { dir: ".", watch_mode: true }
+    assert parse_command(["dev", "demo", "--watch"]) == .Dev { dir: "demo", watch_mode: true }
+    assert parse_command(["dev", "demo", "-w"]) == .Dev { dir: "demo", watch_mode: true }
+    assert parse_command(["dev", "", "--watch"]) is .Unknown { .. }
+    assert parse_command(["dev", "demo", "--unknown"]) is .Unknown { .. }
 }

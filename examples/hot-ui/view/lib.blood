@@ -1,0 +1,38 @@
+namespace view
+
+fn draw(s: shared.State, mut v: ui.View<shared.Msg>) {
+    let t = if s.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    let card = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(16.0), radius: 10.0 })
+    v.col("root", ui.Box { h: .Fill, gap: 14.0, style: root }) { mut v =>
+        v.col("card", ui.Box { gap: 12.0, style: card }) { mut v =>
+            v.text("title", "Auro-Blood Hot UI: count=${s.count}", ui.StyleId.none())
+            ui.kit.switch(mut v, "dark", "Dark mode", s.dark, .ToggleDark, if s.dark { .Dark } else { .Light })
+            ui.kit.button(mut v, "inc", "Add +1", ui.kit.ButtonStyle { kind: .Primary }, if s.dark { .Dark } else { .Light }, .Increment)
+        }
+    }
+}
+
+fn on(mut s: shared.State, move msg: shared.Msg, move cmds: ui.Cmds<shared.Msg>) -> ui.Cmds<shared.Msg> {
+    match move msg {
+        .Increment => s.count += 1
+        .ToggleDark => s.dark = !s.dark
+    }
+    move cmds
+}
+
+/// Steps the host-owned `ui.Scene<Msg>` with the current guest `draw` + `on`.
+/// Returns 1 on success, or 0 on structural ABI mismatch (State OR Msg changed).
+@export("draw_step")
+pub fn draw_step(session_handle: u64) -> u64 {
+    match std.hot.try_with_box_mut<shared.Session, u64>(session_handle, |mut sess| {
+        let sh = ui.FakeShell {}
+        let _ = sess.scene.step_with(sess.state, mut sh, ui.OutlineText {}, draw)
+        let inc = ui.key("root").child("card").child("inc")
+        sess.scene.input_with(mut sess.state, .Activate { id: inc }, draw, on)
+        1u64
+    }) {
+        .Some(ok) => ok
+        .None => 0u64
+    }
+}

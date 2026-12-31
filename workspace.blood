@@ -5,4 +5,7 @@ Workspace {
         "packages/auro-hot",
         "packages/auro-cli",
     ]
+    grants: [
+        Grant { via: ["watch", "walk"], source: .Blood, caps: [.Env, .Fs], allow_ffi: true }
+    ]
 }

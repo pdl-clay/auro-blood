@@ -3,7 +3,7 @@ namespace auro_cli
 @derive(Eq)
 pub enum Command {
     New { dir: str },
-    Dev { dir: str },
+    Dev { dir: str, watch_mode: bool },
     Doctor,
     Version,
     Help,
@@ -24,11 +24,19 @@ pub fn parse_command(args: [str]) -> Command {
         }
         "dev" => {
             if args.len() == 1 {
-                .Dev { dir: "." }
-            } else if args.len() == 2 && !args[1].is_empty() {
-                .Dev { dir: args[1].clone() }
+                .Dev { dir: ".", watch_mode: false }
+            } else if args.len() == 2 {
+                if args[1] == "--watch" || args[1] == "-w" {
+                    .Dev { dir: ".", watch_mode: true }
+                } else if !args[1].is_empty() {
+                    .Dev { dir: args[1].clone(), watch_mode: false }
+                } else {
+                    .Unknown { arg: "dev (expected: dev [dir] [--watch])" }
+                }
+            } else if args.len() == 3 && !args[1].is_empty() && (args[2] == "--watch" || args[2] == "-w") {
+                .Dev { dir: args[1].clone(), watch_mode: true }
             } else {
-                .Unknown { arg: "dev (expected: dev [dir])" }
+                .Unknown { arg: "dev (expected: dev [dir] [--watch])" }
             }
         }
         "doctor" => {
@@ -60,7 +68,7 @@ fn template_shared_pkg() -> str {
 }
 
 fn template_shared_lib() -> str {
-    "namespace shared\n\n@derive(std.Json, Eq)\npub struct AppState {\n    pub count: u64 = 0\n    pub label: str = \"boot\"\n}\n"
+    "namespace shared\n\npub const SCHEMA_VERSION: u32 = 1u32\n\n@derive(std.Json, Eq)\npub struct AppState {\n    pub count: u64 = 0\n    pub label: str = \"boot\"\n}\n\n@derive(std.Json, Eq)\npub struct SnapshotEnvelope {\n    pub schema_version: u32\n    pub payload_json: str\n}\n"
 }
 
 fn template_view_pkg() -> str {
@@ -76,7 +84,7 @@ fn template_host_pkg() -> str {
 }
 
 fn template_host_lib() -> str {
-    "namespace host\n\nextern service Dl {\n    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = \"dlopen\"\n    fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = \"dlsym\"\n}\n\nextern service StepFn {\n    @indirect fn call(fp: u64, state_handle: u64) -> u64\n}\n\n/// Runs each dylib path passed on argv in order inside the same process.\n/// Never calls `dlclose` on prior generations (keeps `.rodata` string slices valid).\n/// Exits 0 if all generations applied, or 3 on ABI mismatch (host restart signal).\npub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {\n    let args = std.os.args()\n    if args.len() == 0 {\n        std.sys.Stdio.eprintln(\"usage: host <libview_gen1.so> [libview_gen2.so ...]\")\n        return 2u8\n    }\n    provide { std.Unsafe, Dl, StepFn } {\n        let state_handle = std.hot.box_new<shared.AppState>(shared.AppState {})\n        defer std.hot.box_drop<shared.AppState>(state_handle)\n        let retained = Vec.new<u64>()\n        let gen: u64 = 0\n        for raw_path in args {\n            gen += 1\n            provide { std.mem.Arena } {\n                let cpath = std.ffi.CStr.from_str(raw_path) catch { _ => {\n                    std.sys.Stdio.eprintln(\"error: invalid path\")\n                    return 2u8\n                } }\n                let lib = Dl.dlopen(cpath, 2i32)\n                if lib == 0 {\n                    std.sys.Stdio.eprintln(\"gen=$${gen} outcome=load_failed path=$${raw_path}\")\n                    return 1u8\n                }\n                retained.push(lib)\n                let sym = Dl.dlsym(lib, c\"step_view\")\n                if sym == 0 {\n                    std.sys.Stdio.eprintln(\"gen=$${gen} outcome=load_failed missing_symbol=step_view\")\n                    return 1u8\n                }\n                let ok = StepFn.call(sym, state_handle)\n                let count = std.hot.with_box<shared.AppState, u64>(state_handle) { s => s.count }\n                let label = std.hot.with_box<shared.AppState, str>(state_handle) { s => s.label.clone() }\n                if ok == 0 {\n                    std.sys.Stdio.write_out(\"gen=$${gen} outcome=abi_mismatch count=$${count} label=$${label}\\n\") catch { err => {\n                        std.sys.Stdio.eprintln(\"io error: $${err}\")\n                        return 1u8\n                    } }\n                    return 3u8\n                }\n                std.sys.Stdio.write_out(\"gen=$${gen} outcome=applied count=$${count} label=$${label}\\n\") catch { err => {\n                    std.sys.Stdio.eprintln(\"io error: $${err}\")\n                    return 1u8\n                } }\n            }\n        }\n        let _ = retained.len()\n    }\n    0u8\n}\n"
+    "namespace host\n\nconst SNAPSHOT_PATH: str = \".auro-dev/snapshot.json\"\n\nextern service Dl {\n    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = \"dlopen\"\n    fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = \"dlsym\"\n}\n\nextern service StepFn {\n    @indirect fn call(fp: u64, state_handle: u64) -> u64\n}\n\nfn load_initial_state() -> shared.AppState needs { std.sys.Fs, std.sys.Stdio } {\n    let has_snap = std.sys.Fs.exists(SNAPSHOT_PATH) catch { std.sys.IoError { .. } => false }\n    if !has_snap {\n        return shared.AppState {}\n    }\n    let raw = std.sys.Fs.read_text(SNAPSHOT_PATH) catch {\n        std.sys.IoError { .. } => {\n            std.sys.Stdio.write_out(\"restarted (state reset: snapshot read failed)\\n\") catch { std.sys.IoError { .. } => {} }\n            return shared.AppState {}\n        }\n        std.Malformed { .. } => {\n            std.sys.Stdio.write_out(\"restarted (state reset: snapshot decode failed)\\n\") catch { std.sys.IoError { .. } => {} }\n            return shared.AppState {}\n        }\n    }\n    let env = std.json.decode<shared.SnapshotEnvelope>(raw) catch { std.json.Bad { .. } => {\n        std.sys.Stdio.write_out(\"restarted (state reset: snapshot decode failed)\\n\") catch { std.sys.IoError { .. } => {} }\n        return shared.AppState {}\n    } }\n    if env.schema_version != shared.SCHEMA_VERSION {\n        std.sys.Stdio.write_out(\"restarted (state reset: schema version changed)\\n\") catch { std.sys.IoError { .. } => {} }\n        return shared.AppState {}\n    }\n    let restored = std.json.decode<shared.AppState>(env.payload_json) catch { std.json.Bad { .. } => {\n        std.sys.Stdio.write_out(\"restarted (state reset: snapshot decode failed)\\n\") catch { std.sys.IoError { .. } => {} }\n        return shared.AppState {}\n    } }\n    std.sys.Stdio.write_out(\"restarted (state restored)\\n\") catch { std.sys.IoError { .. } => {} }\n    restored\n}\n\nfn save_snapshot(state_handle: u64) needs { std.sys.Fs } {\n    let payload_json = std.hot.with_box<shared.AppState, str>(state_handle) { s => std.json.encode<shared.AppState>(s) }\n    let env = shared.SnapshotEnvelope { schema_version: shared.SCHEMA_VERSION, payload_json }\n    let encoded = std.json.encode<shared.SnapshotEnvelope>(env)\n    std.sys.write_text(SNAPSHOT_PATH, encoded) catch { std.sys.IoError { .. } => {} }\n}\n\n/// Runs each dylib path passed on argv in order inside the same process.\n/// Never calls `dlclose` on prior generations (keeps `.rodata` string slices valid).\n/// On ABI mismatch, persists `.auro-dev/snapshot.json` and exits 3 (host restart signal).\npub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {\n    let args = std.os.args()\n    if args.len() == 0 {\n        std.sys.Stdio.eprintln(\"usage: host <libview_gen1.so> [libview_gen2.so ...]\")\n        return 2u8\n    }\n    let initial = load_initial_state()\n    provide { std.Unsafe, Dl, StepFn } {\n        let state_handle = std.hot.box_new<shared.AppState>(move initial)\n        defer std.hot.box_drop<shared.AppState>(state_handle)\n        let retained = Vec.new<u64>()\n        let gen: u64 = 0\n        for raw_path in args {\n            gen += 1\n            provide { std.mem.Arena } {\n                let cpath = std.ffi.CStr.from_str(raw_path) catch { _ => {\n                    std.sys.Stdio.eprintln(\"error: invalid path\")\n                    return 2u8\n                } }\n                let lib = Dl.dlopen(cpath, 2i32)\n                if lib == 0 {\n                    std.sys.Stdio.eprintln(\"gen=$${gen} outcome=load_failed path=$${raw_path}\")\n                    return 1u8\n                }\n                retained.push(lib)\n                let sym = Dl.dlsym(lib, c\"step_view\")\n                if sym == 0 {\n                    std.sys.Stdio.eprintln(\"gen=$${gen} outcome=load_failed missing_symbol=step_view\")\n                    return 1u8\n                }\n                let ok = StepFn.call(sym, state_handle)\n                let count = std.hot.with_box<shared.AppState, u64>(state_handle) { s => s.count }\n                let label = std.hot.with_box<shared.AppState, str>(state_handle) { s => s.label.clone() }\n                if ok == 0 {\n                    save_snapshot(state_handle)\n                    std.sys.Stdio.write_out(\"gen=$${gen} outcome=abi_mismatch count=$${count} label=$${label}\\n\") catch { err => {\n                        std.sys.Stdio.eprintln(\"io error: $${err}\")\n                        return 1u8\n                    } }\n                    return 3u8\n                }\n                std.sys.Stdio.write_out(\"gen=$${gen} outcome=applied count=$${count} label=$${label}\\n\") catch { err => {\n                    std.sys.Stdio.eprintln(\"io error: $${err}\")\n                    return 1u8\n                } }\n            }\n        }\n        let _ = retained.len()\n    }\n    0u8\n}\n"
 }
 
 @derive(Copy, Eq)
@@ -109,21 +117,8 @@ pub fn scaffold_project(dir: str) -> Result<(), ScaffoldError> needs { std.sys.F
 /// Workspace-relative artifact paths used inside `cwd: dir` so both absolute and relative
 /// `dir` arguments resolve cleanly without double-prefixing.
 const DEV_HOST_REL: str = ".auro-dev/host"
-const DEV_GUEST_REL: str = ".auro-dev/libview_gen1.so"
 
-pub fn run_dev(dir: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let ws_path = std.path.join(dir, "workspace.blood")
-    let exists = std.sys.Fs.exists(ws_path) catch { std.sys.IoError { .. } => false }
-    if !exists {
-        std.sys.Stdio.eprintln("error: no workspace.blood found in '${dir}'")
-        return 2u8
-    }
-    let out_dir = std.path.join(dir, ".auro-dev")
-    std.sys.Fs.make_dir_all(out_dir) catch { err => {
-        std.sys.Stdio.eprintln("error: could not create ${out_dir}: ${err}")
-        return 1u8
-    } }
-
+fn build_host(dir: str) -> u8 needs { std.sys.Process, std.sys.Stdio } {
     let host_cmd = std.sys.Command {
         args: ["build", "--dev", "--export-rt", "host.main", "-o", DEV_HOST_REL]
         cwd: dir.clone()
@@ -139,10 +134,14 @@ pub fn run_dev(dir: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdi
             return 1u8
         }
     }
+    0u8
+}
 
+fn build_and_run_gen(dir: str, gen: u64) -> u8 needs { std.sys.Process, std.sys.Stdio } {
+    let guest_rel = ".auro-dev/libview_gen${gen}.so"
     let t_guest0 = std.perf.now_ns()
     let guest_cmd = std.sys.Command {
-        args: ["build", "--dev", "--emit", "dylib", "--state-type", "shared.AppState", "view.step_view", "-o", DEV_GUEST_REL]
+        args: ["build", "--dev", "--emit", "dylib", "--state-type", "shared.AppState", "view.step_view", "-o", guest_rel.clone()]
         cwd: dir.clone()
         ..std.sys.command("blood")
     }
@@ -159,12 +158,12 @@ pub fn run_dev(dir: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdi
     let t_guest1 = std.perf.now_ns()
 
     let run_cmd = std.sys.Command {
-        args: [DEV_GUEST_REL]
+        args: [guest_rel]
         cwd: dir.clone()
         ..std.sys.command("./.auro-dev/host")
     }
     let exit_code: u8 = 0u8
-    let outcome_str: str = auro_hot.outcome_label(.Applied { generation: 1 })
+    let outcome_str: str = auro_hot.outcome_label(.Applied { generation: gen })
     let host_stdout: str = ""
 
     let out_opt: Option<std.sys.Output> = try { .Some(std.sys.Process.run(run_cmd)?) } catch {
@@ -176,7 +175,7 @@ pub fn run_dev(dir: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdi
             host_stdout = output.stdout
             match output.status {
                 std.sys.Exit.Code { code: 3u8 } => {
-                    outcome_str = auro_hot.outcome_label(.AbiMismatch { generation: 1 })
+                    outcome_str = auro_hot.outcome_label(.AbiMismatch { generation: gen })
                     exit_code = 3u8
                 }
                 _ => {
@@ -198,7 +197,7 @@ pub fn run_dev(dir: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdi
     let swap_ms = (t_end - t_guest1) / 1000000u64
     let total_ms = build_ms + swap_ms
     let trace = auro_core.ReloadTrace {
-        generation: 1
+        generation: gen
         outcome: outcome_str
         build_ms
         swap_ms
@@ -218,6 +217,94 @@ pub fn run_dev(dir: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdi
     exit_code
 }
 
+pub fn run_dev(dir: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let ws_path = std.path.join(dir, "workspace.blood")
+    let exists = std.sys.Fs.exists(ws_path) catch { std.sys.IoError { .. } => false }
+    if !exists {
+        std.sys.Stdio.eprintln("error: no workspace.blood found in '${dir}'")
+        return 2u8
+    }
+    let out_dir = std.path.join(dir, ".auro-dev")
+    std.sys.Fs.make_dir_all(out_dir) catch { err => {
+        std.sys.Stdio.eprintln("error: could not create ${out_dir}: ${err}")
+        return 1u8
+    } }
+
+    let host_rc = build_host(dir)
+    if host_rc != 0u8 {
+        return host_rc
+    }
+    build_and_run_gen(dir, 1u64)
+}
+
+fn is_blood_source_event(path: str) -> bool {
+    path.ends_with(".blood")
+}
+
+fn run_dev_watch(dir: str) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let init_rc = run_dev(dir)
+    if init_rc != 0u8 && init_rc != 3u8 {
+        return init_rc
+    }
+    let cfg = watch.Config.opencode()
+    let w = watch.Watch.open(move cfg) catch { err => {
+        std.sys.Stdio.eprintln("error: failed to open file watcher: ${err}")
+        return 1u8
+    } }
+    defer watch.Watch.close(move w)
+
+    let view_dir = std.path.join(dir, "view")
+    let shared_dir = std.path.join(dir, "shared")
+    let _ = w.attach(view_dir)
+    let _ = w.attach(shared_dir)
+    std.sys.Stdio.write_out("watching '${dir}/view' and '${dir}/shared' (Ctrl+C to stop)...\n") catch { err => {
+        std.sys.Stdio.eprintln("error: failed to write watcher banner: ${err}")
+        return 1u8
+    } }
+
+    let batch: Vec<watch.Event> = []
+    let gen: u64 = 1u64
+    while true {
+        let n = w.next_batch(mut batch, 250u64) catch { err => {
+            std.sys.Stdio.eprintln("error: watcher failed: ${err}")
+            return 1u8
+        } }
+        if n == 0u64 {
+            continue
+        }
+        let saw_blood = false
+        let saw_shared = false
+        for ev in batch {
+            if is_blood_source_event(ev.path) {
+                saw_blood = true
+                if ev.path.contains("/shared/") || ev.path.starts_with("shared/") {
+                    saw_shared = true
+                }
+            }
+        }
+        batch.clear()
+        if !saw_blood {
+            continue
+        }
+        gen += 1u64
+        if saw_shared {
+            let hrc = build_host(dir)
+            if hrc != 0u8 {
+                continue
+            }
+        }
+        let rc = build_and_run_gen(dir, gen)
+        if rc == 3u8 {
+            // ABI mismatch detected: rebuild host and relaunch so snapshot restores cleanly
+            let hrc = build_host(dir)
+            if hrc == 0u8 {
+                let _ = build_and_run_gen(dir, gen)
+            }
+        }
+    }
+    0u8
+}
+
 fn run_doctor() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("Auro-Blood Doctor (v${auro_core.AURO_VERSION})\n")?
     std.sys.Stdio.write_out("  pinned Blood toolchain: ${auro_core.BLOOD_PIN}\n")?
@@ -232,14 +319,14 @@ fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("Usage:\n")?
     std.sys.Stdio.write_out("  blood run auro_cli.main -- <command>\n\n")?
     std.sys.Stdio.write_out("Commands:\n")?
-    std.sys.Stdio.write_out("  new <dir>  Scaffold a hot-reloadable Auro-Blood workspace (shared/view/host)\n")?
-    std.sys.Stdio.write_out("  dev [dir]  Build --export-rt host + --emit dylib guest and emit JSON reload trace\n")?
-    std.sys.Stdio.write_out("  doctor     Inspect pinned Blood toolchain and display/GPU environment variables\n")?
-    std.sys.Stdio.write_out("  version    Print Auro-Blood and pinned Blood versions\n")?
-    std.sys.Stdio.write_out("  help       Show this help message\n")?
+    std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/host)\n")?
+    std.sys.Stdio.write_out("  dev [dir] [--watch]    Build --export-rt host + --emit dylib guest (with live pkg/watch loop)\n")?
+    std.sys.Stdio.write_out("  doctor                 Inspect pinned Blood toolchain and display/GPU environment variables\n")?
+    std.sys.Stdio.write_out("  version                Print Auro-Blood and pinned Blood versions\n")?
+    std.sys.Stdio.write_out("  help                   Show this help message\n")?
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let args = std.os.args()
     match parse_command(args.view_of()) {
         .New { dir } => {
@@ -261,7 +348,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
                 }
             }
         }
-        .Dev { dir } => run_dev(dir)
+        .Dev { dir, watch_mode } => {
+            if watch_mode {
+                provide { std.os.Libc } { run_dev_watch(dir) }
+            } else {
+                run_dev(dir)
+            }
+        }
         .Doctor => {
             run_doctor() catch { err => {
                 std.sys.Stdio.eprintln("error: failed to write doctor output: ${err}")

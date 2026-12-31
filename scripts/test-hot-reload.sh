@@ -83,11 +83,19 @@ echo "=== 5. Mutate shared.AppState -> build gen4_mismatch dylib (host NOT rebui
 cat > "demo/shared/lib.blood" <<'EOF'
 namespace shared
 
+pub const SCHEMA_VERSION: u32 = 1u32
+
 @derive(std.Json, Eq)
 pub struct AppState {
     pub count: u64 = 0
     pub label: str = "boot"
     pub extra_field: u64 = 99
+}
+
+@derive(std.Json, Eq)
+pub struct SnapshotEnvelope {
+    pub schema_version: u32
+    pub payload_json: str
 }
 EOF
 (cd demo && blood build --dev --emit dylib --state-type shared.AppState view.step_view -o .auro-dev/libview_gen4_mismatch.so)
@@ -109,5 +117,13 @@ echo "$RUN_OUT" | grep -q 'gen=1 outcome=applied count=1 label=v1'
 echo "$RUN_OUT" | grep -q "gen=2 outcome=applied count=11 label=${LONG_RODATA}"
 echo "$RUN_OUT" | grep -q "gen=3 outcome=applied count=111 label=${LONG_RODATA}"
 echo "$RUN_OUT" | grep -q "gen=4 outcome=abi_mismatch count=111 label=${LONG_RODATA}"
+[ -f "demo/.auro-dev/snapshot.json" ] || { echo "Expected .auro-dev/snapshot.json after abi_mismatch" >&2; exit 1; }
 
-echo "=== PASS: REG-001 Tier-2 4-generation .so hot-reload & 60B .rodata test ==="
+echo "=== 7. Rebuild host for new AppState schema and verify labelled snapshot restore ==="
+(cd demo && blood build --dev --export-rt host.main -o .auro-dev/host)
+RESTART_OUT=$(cd demo && ./.auro-dev/host .auro-dev/libview_gen4_mismatch.so 2>&1)
+echo "$RESTART_OUT"
+echo "$RESTART_OUT" | grep -q 'restarted (state restored)'
+echo "$RESTART_OUT" | grep -q "gen=1 outcome=applied count=211 label=${LONG_RODATA}"
+
+echo "=== PASS: REG-001 Tier-2 4-gen .so hot-reload, 60B .rodata & snapshot restore test ==="

@@ -1,0 +1,21 @@
+namespace shared
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Increment,
+    ToggleDark,
+}
+
+@derive(Copy, Eq)
+pub struct State {
+    pub count: u64 = 0
+    pub dark: bool = true
+}
+
+/// Composite hot-reload session carrier holding BOTH `State` and `ui.Scene<Msg>`.
+/// Any layout mutation in `State` OR `enum Msg` changes `Session`'s structural ABI hash,
+/// causing `std.hot.try_with_box_mut<shared.Session, _>` to return `.None` cleanly.
+pub struct Session {
+    pub state: State
+    pub scene: ui.Scene<Msg>
+}

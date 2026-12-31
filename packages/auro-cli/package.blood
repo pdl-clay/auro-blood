@@ -5,6 +5,8 @@ Package {
     deps: [
         Dep { name: "auro_core" }
         Dep { name: "auro_hot" }
+        Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true }
     ]
-    caps: [.Env, .Fs, .Process, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    ffi: Ffi {}
 }
