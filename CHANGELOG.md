@@ -18,8 +18,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `README.md` and `README.pt-BR.md` with Brazilian open-source project highlight and measured Linux/Wayland baseline (`Blood 0.0.28` + `wgpu-native v29.0.1.1`).
   - `ROADMAP.md` and `ROADMAP.pt-BR.md` covering Phases 0–5 with objective exit criteria.
   - `CONTRIBUTING.md` / `CONTRIBUTING.pt-BR.md`, `CODE_OF_CONDUCT.md` / `CODE_OF_CONDUCT.pt-BR.md`, `SECURITY.md`, and verbatim dual `LICENSE-MIT` / `LICENSE-APACHE`.
-- **AI-Optimized Repository Context:**
+- **AI-Optimized Repository Context & Discoverability:**
   - `AGENTS.md`, `CLAUDE.md`, and `llms.txt` documenting architecture, Blood `0.0.28` native introspection tools (`blood map`, `blood show`, `blood pkg search`, `blood guide`), `0.0.x` upgrade sequence, testing tiers, and verification gates.
+  - `context7.json` for Context7 MCP documentation indexing (excluding non-English `.pt-BR.md` files and publishing Blood/hot-reload rules).
+  - `scripts/build-docs.py` and `.github/workflows/docs.yml` publishing GitHub Pages (`https://pdl-clay.github.io/auro-blood/`) with `/llms.txt`, `/llms-full.txt`, `robots.txt`, and `sitemap.xml`.
 - **GitHub Automation & Templates:**
   - Hardened `.github/workflows/ci.yml` (`contents: read`, SHA-pinned `actions/checkout` and `actions/cache`, single-stage `--version 0.0.28` install, `BLOOD_PIN` sync check, `blood check`/`test`/`lint`, and CLI smoke/negative tests).
   - `.github/dependabot.yml`, `.github/CODEOWNERS`, YAML issue forms, and PR template.

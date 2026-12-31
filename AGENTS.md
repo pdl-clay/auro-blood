@@ -21,6 +21,8 @@ Canonical instructions for AI coding agents and human contributors working in `p
 | `docs/architecture/` | Technical specs & invariants (`hot-reload.md`) — canonical English | — |
 | `docs/reference/` | Honest platform support matrix (`platform-support.md`) — canonical English | — |
 | `llms.txt` | Compact navigation index for AI agents | — |
+| `context7.json` | Context7 MCP indexing config (excludes `.pt-BR.md`, enforces Blood/hot-reload rules) | — |
+| `scripts/build-docs.py` | Static GitHub Pages generator (`index.html`, `/llms.txt`, `/llms-full.txt`, `robots.txt`, `sitemap.xml`) | — |
 
 ## Blood `0.0.28` Native Agent Tooling & Discovery
 

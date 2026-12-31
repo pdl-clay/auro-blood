@@ -8,6 +8,8 @@
 - [CHANGELOG.md](CHANGELOG.md): Chronological record of all changes under `[Unreleased]` and releases.
 - [workspace.blood](workspace.blood): Blood workspace root pinned to `toolchain: "0.0.28"`.
 - [blood-lint.json](blood-lint.json): Workspace linter configuration (`lexicon: true`).
+- [context7.json](context7.json): Context7 MCP library indexing configuration.
+- [scripts/build-docs.py](scripts/build-docs.py): GitHub Pages generator publishing `/llms.txt`, `/llms-full.txt`, `robots.txt`, and `sitemap.xml`.
 - Local Blood 0.0.28 introspection (use instead of blind grep): `blood map --sig`, `blood show --callers`, `blood pkg search`, `blood guide <topic>`, and `~/.blood/toolchains/v0.0.28/share/skill/SKILL.md`.
 
 ## Core Documentation (Root Bilingual EN & PT-BR; `docs/**` Canonical English)

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Auro-Blood",
+  "description": "Native desktop application framework for the Blood programming language: Tauri's app shell over Blood's GPU pkg/ui with view-level hot reload via --export-rt and --emit dylib.",
+  "branch": "main",
+  "excludeFolders": [
+    ".github",
+    "archive",
+    "tmp",
+    "_site"
+  ],
+  "excludeFiles": [
+    "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    "CODE_OF_CONDUCT.pt-BR.md",
+    "CONTRIBUTING.pt-BR.md",
+    "README.pt-BR.md",
+    "ROADMAP.pt-BR.md",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
+  ],
+  "rules": [
+    "Pin Blood toolchain 0.0.28 in workspace.blood and never fork upstream pkg/ui or std.",
+    "Never call dlclose on prior guest dylib generations during a dev session; retain handles via auro_hot.GenerationTable to keep .rodata string slices valid.",
+    "Use two-phase hot reload: stage_load -> std.hot.try_with_box_mut ABI probe -> commit_active, guarding both State and Msg/ui.Scene<Msg>.",
+    "Define Blood methods as pub fn Type.method(t: Type, ...) with named receivers instead of inherent impl blocks or self."
+  ]
+}
