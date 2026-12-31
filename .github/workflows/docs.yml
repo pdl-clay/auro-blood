@@ -9,11 +9,14 @@ on:
       - "AGENTS.md"
       - "CHANGELOG.md"
       - "CONTRIBUTING*.md"
+      - "CODE_OF_CONDUCT*.md"
       - "SECURITY.md"
       - "llms.txt"
       - "context7.json"
       - "docs/**"
+      - "examples/**/README.md"
       - "scripts/build-docs.py"
+      - "scripts/docs_portal.py"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
@@ -34,12 +37,18 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Build static docs and AI index
-        run: python3 scripts/build-docs.py
+        with:
+          fetch-depth: 0
 
       - name: Setup GitHub Pages
+        id: pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+
+      - name: Build static docs and AI index
+        env:
+          AURO_CUSTOM_DOMAIN: ${{ vars.AURO_CUSTOM_DOMAIN }}
+          AURO_SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: python3 scripts/build-docs.py
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
