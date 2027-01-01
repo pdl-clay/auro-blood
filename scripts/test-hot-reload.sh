@@ -7,9 +7,13 @@ set -euo pipefail
 # 3. Builds gen2 setting a 60-byte static string literal (> 23B SSO threshold, guaranteed .rodata!)
 # 4. Builds gen3 (valid Applied) that mutates count WITHOUT touching label (proves gen2 .rodata survives promotion)
 # 5. Builds gen4_mismatch (mutated AppState, host NOT rebuilt) and verifies exit code 3 + intact 60-byte label
-# 6. Verifies dev host/guest build failures escape control bytes in compiler diagnostics
+# 6. Runs a single host across generations and verifies exit 3 on ABI mismatch
+# 7. Rebuilds the host and verifies labelled snapshot restore
+# 8. Verifies dev host/guest build failures escape control bytes in compiler diagnostics
+# 9. Verifies examples/hot-ui uses staged auro_hot tokens across two generations
 
-REPO_ROOT="$(pwd)"
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$REPO_ROOT"
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/auro-hot-e2e.XXXXXX")
 trap 'rm -rf "$WORK_DIR"' EXIT
 
