@@ -16,18 +16,22 @@ fn windows_host_lib() -> str {
     "namespace host\n\npub fn main() -> u8 needs { std.sys.Stdio } {\n    let state = shared.AppState {}\n    view.step(mut state)\n    std.sys.Stdio.write_out(\"count=$${state.count} label=$${state.label}\\n\") catch { err => {\n        std.sys.Stdio.eprintln(\"error: $${err}\")\n        return 1u8\n    } }\n    0u8\n}\n"
 }
 
-fn build_windows_host(dir: str, output: str) -> bool needs { std.sys.Process, std.sys.Stdio } {
+fn build_windows_host(dir: str, exe_path: str) -> bool needs { std.sys.Process, std.sys.Stdio } {
     let cmd = std.sys.Command {
-        args: ["build", "--dev", "host.main", "-o", output.clone()]
+        args: ["build", "--dev", "host.main", "-o", exe_path.clone()]
         cwd: dir.clone()
-        stdout: .Inherit
-        stderr: .Inherit
         ..std.sys.command("blood")
     }
-    let _ = std.sys.Process.run(cmd) catch { _ => {
-        std.sys.Stdio.eprintln("error: Windows app build failed")
-        return false
-    } }
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => {
+            std.sys.Stdio.eprintln(format_tool_failure("Windows app build", output.stderr))
+            return false
+        }
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: Windows app build failed")
+            return false
+        }
+    }
     true
 }
 

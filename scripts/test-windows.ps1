@@ -30,8 +30,11 @@ try {
     }
     Wait-ForOutput $stdout 'count=1 label=v1'
     $valid = Get-Content -LiteralPath $view -Raw
-    Set-Content -LiteralPath $view -Encoding Ascii 'this cannot compile'
+    $invalid = [string][char]27 + '[31m this cannot compile'
+    Set-Content -LiteralPath $view -Encoding Ascii $invalid
     Wait-ForOutput $stderr 'Windows app build failed'
+    if (Select-String -LiteralPath $stderr -SimpleMatch ([string][char]27) -Quiet) { throw 'Windows build error leaked a raw ESC byte' }
+    if (-not (Select-String -LiteralPath $stderr -SimpleMatch '\u001b' -Quiet)) { throw 'Windows build error did not escape ESC' }
     Set-Content -LiteralPath $view -Encoding Ascii $valid.Replace('"v1"', '"v2"')
     Wait-ForOutput $stdout 'count=1 label=v2'
     Wait-ForOutput $stderr 'restarted \(Windows rebuild; in-memory state reset\)'
