@@ -11,6 +11,7 @@ pub enum Command {
         app_version: str,
         out_dir: str,
         include_wgpu: bool,
+        include_deb: bool,
     },
     Doctor { setup_gpu: bool },
     Version,
@@ -75,12 +76,16 @@ fn parse_bundle_args(args: [str]) -> Command {
     let app_version: str = auro_core.AURO_VERSION
     let out_dir: str = "dist"
     let include_wgpu: bool = false
+    let include_deb: bool = false
 
     let i: u64 = 1u64
     while i < args.len() {
         let arg = args[i]
         if arg == "--wgpu" {
             include_wgpu = true
+            i += 1u64
+        } else if arg == "--deb" {
+            include_deb = true
             i += 1u64
         } else if arg == "--entry" {
             if i + 1u64 >= args.len() || args[i + 1u64].is_empty() {
@@ -116,7 +121,7 @@ fn parse_bundle_args(args: [str]) -> Command {
             return .Unknown { arg: arg.clone() }
         }
     }
-    .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu }
+    .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb }
 }
 
 fn format_env_status(name: str, val: Option<str>) -> str {
@@ -546,10 +551,34 @@ struct BundleCliRequest {
     app_version: str
     out_dir: str
     include_wgpu: bool
+    include_deb: bool
+}
+
+fn bundle_error_reason(err: auro_bundle.BundleError, windows: bool) -> str {
+    match err {
+        .InvalidAppName => "invalid app name"
+        .InvalidDisplayName => "invalid display name"
+        .InvalidVersion => "invalid version"
+        .InvalidEntry => "invalid entry symbol"
+        .InvalidCategory => "invalid desktop category"
+        .UnsafePrefixPath => "unsafe wgpu prefix path"
+        .EmptyBinary => "built binary is empty"
+        .MalformedManifest => "malformed bundle manifest"
+        .BuildFailed => "release build failed"
+        .MissingWgpuSdk => if windows { "--wgpu is Linux-only; Windows builds use their native renderer" } else { "wgpu-native SDK required" }
+        .InspectFailed => "could not inspect the GPU binary; check that readelf from binutils is available"
+        .MissingWgpuLink => "binary does not link libwgpu_native.so; check the app's native UI entry and Linux window development headers"
+        .ArchiveFailed => "archive creation failed"
+        .IoFailed => "filesystem or process I/O failed"
+    }
 }
 
 fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let windows = platform is .Windows
+    if windows && req.include_deb {
+        std.sys.Stdio.eprintln("error: --deb is Linux-only; build Debian packages on Linux")
+        return 1u8
+    }
     if windows && !(std.os.host_arch_raw() is .Some(.X86_64)) {
         std.sys.Stdio.eprintln("error: Windows bundling supports x86_64 only")
         return 1u8
@@ -576,12 +605,34 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
     }
     let spec = auro_bundle.BundleSpec {
         display_name: req.app_name.clone()
-        app_name: req.app_name
-        version: req.app_version
-        entry: req.entry
+        app_name: req.app_name.clone()
+        version: req.app_version.clone()
+        entry: req.entry.clone()
         category: "Utility"
         include_wgpu: req.include_wgpu
     }
+    if req.include_deb {
+        match auro_bundle.validate_deb_spec(spec) {
+            .Ok(()) => {}
+            .Err(err) => {
+                std.sys.Stdio.eprintln("error: bundle failed (${bundle_error_reason(err, false)})")
+                return 1u8
+            }
+        }
+    }
+    let deb_spec: Option<auro_bundle.BundleSpec> = if req.include_deb {
+        .Some(auro_bundle.BundleSpec {
+            display_name: req.app_name.clone()
+            app_name: req.app_name.clone()
+            version: req.app_version.clone()
+            entry: req.entry.clone()
+            category: "Utility"
+            include_wgpu: req.include_wgpu
+        })
+    } else {
+        .None
+    }
+    let deb_out_dir = req.out_dir.clone()
     let result = if windows {
         auro_bundle.build_windows_bundle(req.dir, req.out_dir, spec)
     } else {
@@ -589,6 +640,18 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
     }
     match result {
         .Ok(out) => {
+            let deb: Option<auro_bundle.DebOutput> = match deb_spec {
+                .Some(dspec) => {
+                    match auro_bundle.build_linux_deb(deb_out_dir, out.appdir_path, dspec) {
+                        .Ok(d) => .Some(d)
+                        .Err(err) => {
+                            std.sys.Stdio.eprintln("error: bundle failed (${bundle_error_reason(err, false)})")
+                            return 1u8
+                        }
+                    }
+                }
+                .None => .None
+            }
             std.sys.Stdio.write_out("bundled ${out.manifest.app_name} (${out.manifest.target})\n") catch { err => {
                 std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
                 return 1u8
@@ -611,26 +674,23 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
                 std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
                 return 1u8
             } }
+            match deb {
+                .Some(d) => {
+                    std.sys.Stdio.write_out("  deb:      ${d.deb_path}\n") catch { err => {
+                        std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                        return 1u8
+                    } }
+                    std.sys.Stdio.write_out("  deb-sum:  ${d.checksum_path}\n") catch { err => {
+                        std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                        return 1u8
+                    } }
+                }
+                .None => {}
+            }
             0u8
         }
         .Err(err) => {
-            let reason = match err {
-                .InvalidAppName => "invalid app name"
-                .InvalidDisplayName => "invalid display name"
-                .InvalidVersion => "invalid version"
-                .InvalidEntry => "invalid entry symbol"
-                .InvalidCategory => "invalid desktop category"
-                .UnsafePrefixPath => "unsafe wgpu prefix path"
-                .EmptyBinary => "built binary is empty"
-                .MalformedManifest => "malformed bundle manifest"
-                .BuildFailed => "release build failed"
-                .MissingWgpuSdk => if windows { "--wgpu is Linux-only; Windows builds use their native renderer" } else { "wgpu-native SDK required" }
-                .InspectFailed => "could not inspect the GPU binary; check that readelf from binutils is available"
-                .MissingWgpuLink => "binary does not link libwgpu_native.so; check the app's native UI entry and Linux window development headers"
-                .ArchiveFailed => "archive creation failed"
-                .IoFailed => "filesystem or process I/O failed"
-            }
-            std.sys.Stdio.eprintln("error: bundle failed (${reason})")
+            std.sys.Stdio.eprintln("error: bundle failed (${bundle_error_reason(err, windows)})")
             1u8
         }
     }
@@ -643,7 +703,7 @@ fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("Commands:\n")?
     std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/host)\n")?
     std.sys.Stdio.write_out("  dev [dir] [--watch]    Reload the native view on Linux; rebuild and restart on Windows\n")?
-    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz or Windows x86_64 .zip and .blake3 (--entry, --name, --app-version, --out, --wgpu [Linux only])\n")?
+    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz/.deb or Windows x86_64 .zip and .blake3 (--entry, --name, --app-version, --out, --wgpu, --deb [Linux only])\n")?
     std.sys.Stdio.write_out("  doctor [--setup-gpu]   Inspect environment or install Linux wgpu-native v29 + wgpu-clang\n")?
     std.sys.Stdio.write_out("  version                Print Auro-Blood and pinned Blood versions\n")?
     std.sys.Stdio.write_out("  help                   Show this help message\n")?
@@ -680,8 +740,8 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
                 run_dev(dir)
             }
         }
-        .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu } => {
-            let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu }
+        .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb } => {
+            let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb }
             run_bundle(move req, std.os.target())
         }
         .Doctor { setup_gpu } => {

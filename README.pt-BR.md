@@ -106,7 +106,7 @@ blood lint
 blood run auro_cli.main -- doctor
 ```
 
-Para distribuir um app GPU no Linux x86_64, siga o [guia de empacotamento GPU](docs/reference/platform-support.md#bundle-a-linux-gpu-app). O destino precisa das bibliotecas gráficas e do driver do sistema, mas não do Blood nem de uma instalação separada do wgpu-native.
+Para distribuir um app GPU no Linux x86_64, siga o [guia de empacotamento GPU](docs/reference/platform-support.md#bundle-a-linux-gpu-app). O destino precisa das bibliotecas gráficas e do driver do sistema, mas não do Blood nem de uma instalação separada do wgpu-native. Adicione `--deb` ao `auro bundle` para também gerar um pacote Debian instalável (`.deb` + `.blake3`).
 
 No Windows x86_64, veja [desenvolvimento e ZIPs portáteis](docs/reference/platform-support.md#develop-and-bundle-on-windows). O `auro dev --watch` recompila e reinicia o processo em vez de recarregá-lo no mesmo processo.
 

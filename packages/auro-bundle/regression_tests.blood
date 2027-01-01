@@ -158,3 +158,30 @@ test "REG-033: Windows bundle rejects reserved filenames and Linux SDK flags bef
         assert !std.sys.Fs.exists("/dist")?
     }
 }
+
+// REG-037: Debian packages validate Debian names/versions and render control metadata.
+test "REG-037: Debian package metadata validates names, versions, and renders control" {
+    let spec = base_spec()
+    let control = render_deb_control(spec, 24u64)
+    assert control is .Ok(_)
+    match control {
+        .Ok(text) => {
+            assert text.contains("Package: demo-app\n")
+            assert text.contains("Version: 0.1.0-alpha.1\n")
+            assert text.contains("Section: utils\n")
+            assert text.contains("Priority: optional\n")
+            assert text.contains("Architecture: amd64\n")
+            assert text.contains("Installed-Size: 24\n")
+            assert text.contains("Maintainer: Auro-Blood <noreply@auro.bloodpkgs.org>\n")
+            assert text.contains("Description: Demo App\n")
+            assert text.ends_with("\n")
+        }
+        .Err(_) => assert false
+    }
+    assert deb_archive_filename(spec) == .Ok("demo-app_0.1.0-alpha.1_amd64.deb")
+    assert validate_deb_spec(BundleSpec { app_name: "Demo_App", ..base_spec() }) is .Err(.InvalidAppName)
+    assert validate_deb_spec(BundleSpec { app_name: "a", ..base_spec() }) is .Err(.InvalidAppName)
+    assert validate_deb_spec(BundleSpec { version: "v1.0", ..base_spec() }) is .Err(.InvalidVersion)
+    assert validate_deb_spec(BundleSpec { version: "1.0_beta", ..base_spec() }) is .Err(.InvalidVersion)
+    assert validate_deb_spec(BundleSpec { display_name: "Bad\nDesc", ..base_spec() }) is .Err(.InvalidDisplayName)
+}

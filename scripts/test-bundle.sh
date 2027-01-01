@@ -87,4 +87,90 @@ fi
 printf '%s\n' "$ERROR" | grep -F 'invalid version'
 test ! -e "$WORK_DIR/invalid-version"
 
+echo "=== 8. Build Debian package with --deb and verify ar/control/data layout ==="
+DEB_OUT="$WORK_DIR/deb"
+(
+    cd "$ROOT"
+    blood run auro_cli.main -- bundle . \
+        --entry log_viewer.main --name log-viewer \
+        --app-version "$APP_VERSION" --deb --out "$DEB_OUT"
+)
+DEB="$DEB_OUT/log-viewer_${APP_VERSION}_amd64.deb"
+test -f "$DEB"
+test -f "$DEB.blake3"
+if find "$DEB_OUT" -maxdepth 1 -name '.auro-deb-stage-*' | grep -q .; then
+    echo 'Debian staging directory was not cleaned up' >&2
+    exit 1
+fi
+python3 - "$DEB" "$WORK_DIR/deb-run" "$APP_VERSION" <<'PY'
+import io
+import os
+import re
+import subprocess
+import sys
+import tarfile
+
+deb_path, run_dir, version = sys.argv[1:]
+sidecar = open(deb_path + ".blake3", encoding="utf-8").read()
+match = re.fullmatch(r"([0-9a-f]{64})  " + re.escape(os.path.basename(deb_path)) + r"\n", sidecar)
+assert match, sidecar
+data = open(deb_path, "rb").read()
+assert data.startswith(b"!<arch>\n")
+off = 8
+members = {}
+order = []
+while off < len(data):
+    header = data[off:off + 60]
+    assert len(header) == 60 and header[58:60] == b"`\n", header
+    name = header[:16].decode("ascii").strip()
+    assert name.endswith("/")
+    size = int(header[48:58].decode("ascii").strip())
+    body = data[off + 60:off + 60 + size]
+    assert len(body) == size
+    members[name[:-1]] = body
+    order.append(name[:-1])
+    off += 60 + size + (size & 1)
+assert off == len(data)
+assert order == ["debian-binary", "control.tar.gz", "data.tar.gz"], order
+assert members["debian-binary"] == b"2.0\n"
+
+control_tar = tarfile.open(fileobj=io.BytesIO(members["control.tar.gz"]), mode="r:gz")
+control_names = control_tar.getnames()
+control_member = next(n for n in control_names if n.lstrip("./") == "control")
+control = control_tar.extractfile(control_member).read().decode("utf-8")
+assert "Package: log-viewer\n" in control, control
+assert f"Version: {version}\n" in control, control
+assert "Section: utils\n" in control, control
+assert "Priority: optional\n" in control, control
+assert "Architecture: amd64\n" in control, control
+assert "Maintainer: Auro-Blood <noreply@auro.bloodpkgs.org>\n" in control, control
+assert "Description: log-viewer\n" in control, control
+assert re.search(r"^Installed-Size: [1-9][0-9]*$", control, re.M), control
+
+data_tar = tarfile.open(fileobj=io.BytesIO(members["data.tar.gz"]), mode="r:gz")
+binary_name = next(n for n in data_tar.getnames() if n.lstrip("./") == "usr/bin/log-viewer")
+desktop_name = next(n for n in data_tar.getnames() if n.lstrip("./") == "usr/share/applications/log-viewer.desktop")
+assert data_tar.getmember(binary_name).mode & 0o111
+assert data_tar.getmember(desktop_name).mode & 0o111 == 0
+desktop = data_tar.extractfile(desktop_name).read().decode("utf-8")
+assert "Exec=log-viewer" in desktop, desktop
+binary = data_tar.extractfile(binary_name).read()
+target = os.path.join(run_dir, "usr", "bin", "log-viewer")
+os.makedirs(os.path.dirname(target), exist_ok=True)
+with open(target, "wb") as f:
+    f.write(binary)
+os.chmod(target, 0o755)
+output = subprocess.check_output([target], env={"PATH": "/usr/bin:/bin"}, text=True)
+assert "log-viewer:" in output, output
+PY
+
+echo "=== 9. Reject a non-Debian package name before creating output ==="
+if ERROR="$(cd "$ROOT" && blood run auro_cli.main -- bundle . \
+    --entry log_viewer.main --name Demo_App --deb --out "$WORK_DIR/bad-deb" 2>&1)"; then
+    echo "Expected a non-Debian package name to fail" >&2
+    exit 1
+fi
+printf '%s\n' "$ERROR" | grep -F 'invalid app name'
+test ! -e "$WORK_DIR/bad-deb"
+
 echo "PASS: REG-023 relocatable Linux bundle E2E verified"

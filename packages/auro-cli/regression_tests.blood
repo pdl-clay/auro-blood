@@ -107,6 +107,7 @@ test "REG-022: parse_command handles bundle flags and rejects missing values or 
         app_version: auro_core.AURO_VERSION
         out_dir: "dist"
         include_wgpu: false
+        include_deb: false
     }
     assert parse_command(["bundle", "demo", "--entry", "log_viewer.main", "--name", "log-viewer", "--out", "/tmp/out", "--wgpu"]) == .Bundle {
         dir: "demo"
@@ -115,6 +116,7 @@ test "REG-022: parse_command handles bundle flags and rejects missing values or 
         app_version: auro_core.AURO_VERSION
         out_dir: "/tmp/out"
         include_wgpu: true
+        include_deb: false
     }
     assert parse_command(["bundle", "--entry"]) is .Unknown { .. }
     assert parse_command(["bundle", "--name", ""]) is .Unknown { .. }
@@ -147,6 +149,7 @@ test "REG-024: cached wgpu headers alone do not make doctor or GPU bundling read
             app_version: auro_core.AURO_VERSION
             out_dir: "/dist"
             include_wgpu: true
+            include_deb: false
         }
         let code = run_bundle(move req, .Linux)
         assert code == 1u8
@@ -187,5 +190,32 @@ test "REG-032: Windows scaffold has a standalone host and no POSIX loader" {
         assert !pkg.contains("dlopen")
         assert source.contains("view.step")
         assert !source.contains("dlsym")
+    }
+}
+
+// REG-038: bundle --deb parses the flag and is rejected on Windows before creating output.
+test "REG-038: parse_command accepts --deb and Windows rejects it before output" {
+    match parse_command(["bundle", "demo", "--deb"]) {
+        .Bundle { dir, include_deb, .. } => {
+            assert dir == "demo"
+            assert include_deb
+        }
+        _ => assert false
+    }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        let req = BundleCliRequest {
+            dir: "."
+            entry: "demo.main"
+            app_name: "demo"
+            app_version: auro_core.AURO_VERSION
+            out_dir: "/dist"
+            include_wgpu: false
+            include_deb: true
+        }
+        let code = run_bundle(move req, .Windows)
+        assert code == 1u8
+        assert !std.sys.Fs.exists("/dist")?
+        let diagnostics = std.sys.Stdio.Capture.stderr_text()?
+        assert diagnostics.contains("--deb is Linux-only")
     }
 }

@@ -1,0 +1,273 @@
+namespace auro_bundle
+
+pub struct DebOutput {
+    pub deb_path: str
+    pub checksum_path: str
+    pub archive_blake3: str
+}
+
+fn is_valid_deb_package_name(name: str) -> bool {
+    let n = name.len()
+    if n < 2u64 || n > 64u64 {
+        return false
+    }
+    let first = name.byte(0u64)
+    let first_ok = (first >= 0x61u8 && first <= 0x7au8)
+        || (first >= 0x30u8 && first <= 0x39u8)
+    if !first_ok {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b = name.byte(i)
+        let ok = (b >= 0x61u8 && b <= 0x7au8)
+            || (b >= 0x30u8 && b <= 0x39u8)
+            || b == 0x2bu8
+            || b == 0x2du8
+            || b == 0x2eu8
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn is_valid_deb_version(version: str) -> bool {
+    let n = version.len()
+    if n == 0u64 || n > 48u64 {
+        return false
+    }
+    let first = version.byte(0u64)
+    if first < 0x30u8 || first > 0x39u8 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b = version.byte(i)
+        let ok = (b >= 0x61u8 && b <= 0x7au8)
+            || (b >= 0x41u8 && b <= 0x5au8)
+            || (b >= 0x30u8 && b <= 0x39u8)
+            || b == 0x2eu8
+            || b == 0x2du8
+            || b == 0x2bu8
+            || b == 0x7eu8
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+pub fn validate_deb_spec(spec: BundleSpec) -> Result<(), BundleError> {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    if !is_valid_deb_package_name(spec.app_name) {
+        return .Err(.InvalidAppName)
+    }
+    if !is_valid_deb_version(spec.version) {
+        return .Err(.InvalidVersion)
+    }
+    .Ok(())
+}
+
+pub fn render_deb_control(spec: BundleSpec, installed_size_kib: u64) -> Result<str, BundleError> {
+    match validate_deb_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    .Ok("Package: ${spec.app_name}\nVersion: ${spec.version}\nSection: utils\nPriority: optional\nArchitecture: amd64\nInstalled-Size: ${installed_size_kib}\nMaintainer: Auro-Blood <noreply@auro.bloodpkgs.org>\nDescription: ${spec.display_name}\n")
+}
+
+pub fn deb_archive_filename(spec: BundleSpec) -> Result<str, BundleError> {
+    match validate_deb_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    .Ok("${spec.app_name}_${spec.version}_amd64.deb")
+}
+
+fn append_ar_field(mut out: std.bytes.Bytes, value: str, width: u64) {
+    out.push_str(value)
+    let n = value.len()
+    let i = n
+    while i < width {
+        out.push_byte(32u8)
+        i += 1u64
+    }
+}
+
+fn append_ar_member(mut out: std.bytes.Bytes, name: str, bytes: [u8]) {
+    let member = "${name}/"
+    append_ar_field(mut out, member, 16u64)
+    append_ar_field(mut out, "0", 12u64)
+    append_ar_field(mut out, "0", 6u64)
+    append_ar_field(mut out, "0", 6u64)
+    append_ar_field(mut out, "644", 8u64)
+    let size = bytes.len()
+    append_ar_field(mut out, "${size}", 10u64)
+    out.push_str("`\n")
+    out.push_bytes(bytes)
+    if (size & 1u64) == 1u64 {
+        out.push_byte(10u8)
+    }
+}
+
+fn set_deb_mode(path: str, mode: str) -> Result<(), BundleError> needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        args: [mode.clone(), path.clone()]
+        ..std.sys.command("chmod")
+    }
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+        std.sys.Nonzero { .. } => return .Err(.IoFailed)
+    }
+    .Ok(())
+}
+
+fn create_deb_tar(archive: str, dir: str) -> Result<(), BundleError> needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        args: ["-czf", archive.clone(), "--owner=0", "--group=0", "--numeric-owner", "-C", dir.clone(), "."]
+        ..std.sys.command("tar")
+    }
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed)
+        std.sys.Nonzero { .. } => return .Err(.ArchiveFailed)
+    }
+    .Ok(())
+}
+
+fn build_deb_staged(out: str, stage: str, appdir: str, spec: BundleSpec) -> Result<DebOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
+    let bin_src = std.path.join(appdir, "usr/bin/${spec.app_name}")
+    let bin_bytes = std.sys.Fs.read(bin_src) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    if bin_bytes.len() == 0u64 {
+        return .Err(.EmptyBinary)
+    }
+    let desktop_src = std.path.join(appdir, "${spec.app_name}.desktop")
+    let desktop = std.sys.Fs.read_text(desktop_src) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+        std.Malformed { .. } => return .Err(.IoFailed)
+    }
+    let wgpu_bytes: Option<Vec<u8>> = .None
+    let wgpu_len: u64 = 0u64
+    if spec.include_wgpu {
+        let lib_src = std.path.join(appdir, "usr/lib/libwgpu_native.so")
+        let bytes = std.sys.Fs.read(lib_src) catch {
+            std.sys.IoError { .. } => return .Err(.IoFailed)
+        }
+        if bytes.len() == 0u64 {
+            return .Err(.EmptyBinary)
+        }
+        wgpu_len = bytes.len()
+        wgpu_bytes = .Some(bytes)
+    }
+    let total_bytes = bin_bytes.len() + desktop.len() + wgpu_len
+    let installed_size_kib = (total_bytes + 1023u64) / 1024u64
+
+    let control_dir = std.path.join(stage, "control")
+    let data_dir = std.path.join(stage, "data")
+    let data_bin_dir = std.path.join(data_dir, "usr/bin")
+    let data_apps_dir = std.path.join(data_dir, "usr/share/applications")
+    std.sys.Fs.make_dir_all(control_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.Fs.make_dir_all(data_bin_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.Fs.make_dir_all(data_apps_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+
+    let data_bin = std.path.join(data_bin_dir, spec.app_name)
+    std.sys.Fs.write(data_bin, bin_bytes) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    match set_deb_mode(data_bin, "755") {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+
+    let data_desktop = std.path.join(data_apps_dir, "${spec.app_name}.desktop")
+    std.sys.write_text(data_desktop, desktop) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    match set_deb_mode(data_desktop, "644") {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+
+    match wgpu_bytes {
+        .Some(bytes) => {
+            let lib_dir = std.path.join(data_dir, "usr/lib")
+            std.sys.Fs.make_dir_all(lib_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+            let lib_path = std.path.join(lib_dir, "libwgpu_native.so")
+            std.sys.Fs.write(lib_path, bytes) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+            match set_deb_mode(lib_path, "644") {
+                .Ok(()) => {}
+                .Err(err) => return .Err(err)
+            }
+        }
+        .None => {}
+    }
+
+    let control_text = match render_deb_control(spec, installed_size_kib) {
+        .Ok(text) => text
+        .Err(err) => return .Err(err)
+    }
+    let control_path = std.path.join(control_dir, "control")
+    std.sys.write_text(control_path, control_text) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    match set_deb_mode(control_path, "644") {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+
+    let control_tar = std.path.join(stage, "control.tar.gz")
+    match create_deb_tar(control_tar, control_dir) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    let data_tar = std.path.join(stage, "data.tar.gz")
+    match create_deb_tar(data_tar, data_dir) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+
+    let control_bytes = std.sys.Fs.read(control_tar) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let data_bytes = std.sys.Fs.read(data_tar) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let debian_binary = std.bytes.of_str("2.0\n")
+    let ar = std.bytes.Bytes.new()
+    ar.push_str("!<arch>\n")
+    append_ar_member(mut ar, "debian-binary", debian_binary.view_of())
+    append_ar_member(mut ar, "control.tar.gz", control_bytes.view_of())
+    append_ar_member(mut ar, "data.tar.gz", data_bytes.view_of())
+    let deb_vec = ar.into_vec()
+
+    let deb_name = match deb_archive_filename(spec) {
+        .Ok(name) => name
+        .Err(err) => return .Err(err)
+    }
+    let deb_path = std.path.join(out, deb_name)
+    let archive_blake3 = hash_bytes_blake3_hex(deb_vec.view_of())
+    std.sys.Fs.write(deb_path, deb_vec) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let checksum_path = "${deb_path}.blake3"
+    std.sys.write_text(checksum_path, "${archive_blake3}  ${deb_name}\n") catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(DebOutput { deb_path, checksum_path, archive_blake3 })
+}
+
+/// Builds a Debian binary package and BLAKE3 sidecar from an already staged AppDir.
+pub fn build_linux_deb(out_dir: str, appdir: str, spec: BundleSpec) -> Result<DebOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
+    match validate_deb_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let out = std.sys.Fs.resolve(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let appdir_abs = std.sys.Fs.resolve(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let nonce = std.perf.now_ns()
+    let stage = std.path.join(out, ".auro-deb-stage-${nonce}")
+    std.sys.Fs.create_dir(stage) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let result = build_deb_staged(out, stage, appdir_abs, spec)
+    std.sys.Fs.remove_tree(stage) catch { std.sys.IoError { .. } => {
+        if result is .Ok(_) {
+            return .Err(.IoFailed)
+        }
+    } }
+    result
+}

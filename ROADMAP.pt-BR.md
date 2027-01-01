@@ -65,7 +65,7 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 
 #### Trabalho de distribuição adiado
 
-- Formatos nativos: AppImage/DEB/RPM para Linux, `.app`/`.dmg` para macOS e MSI/NSIS para Windows.
+- Formatos nativos: pacotes `.deb` para Linux estão disponíveis via `auro bundle --deb`; AppImage/RPM para Linux, `.app`/`.dmg` para macOS e MSI/NSIS para Windows continuam adiados.
 - Validação em instalação limpa do Windows e hot reload no mesmo processo quando o Blood suportar a ligação da DLL convidada ao runtime do host.
 - `auro-update`: manifestos de release assinados e rollback atômico, condicionados a uma base de cripto/TLS auditada.
 
