@@ -43,6 +43,15 @@ try {
     $watcher = $null
     Write-Host 'PASS: REG-034 Windows dev rebuilds after edits and recovers from a failed edit'
 
+    Set-Content -LiteralPath $view -Encoding Ascii $invalid
+    $badOut = Join-Path $work 'bad-bundle.out'
+    $badErr = Join-Path $work 'bad-bundle.err'
+    $bad = Start-Process -FilePath $Auro -ArgumentList 'bundle', 'demo', '--name', 'demo', '--out', 'dist-bad' -WorkingDirectory $work -Wait -PassThru -RedirectStandardOutput $badOut -RedirectStandardError $badErr
+    if ($bad.ExitCode -eq 0) { throw 'Expected the invalid source bundle to fail' }
+    if (Select-String -LiteralPath $badErr -SimpleMatch ([string][char]27) -Quiet) { throw 'Windows bundle error leaked a raw ESC byte' }
+    if (-not (Select-String -LiteralPath $badErr -SimpleMatch '\u001b' -Quiet)) { throw 'Windows bundle error did not escape ESC' }
+    Set-Content -LiteralPath $view -Encoding Ascii $valid.Replace('"v1"', '"v2"')
+
     & $Auro bundle demo --name demo --app-version 2.4.1 --out dist
     if ($LASTEXITCODE -ne 0) { throw 'Windows bundle failed' }
     $archive = Join-Path $work 'dist/demo-2.4.1-windows-x86_64.zip'

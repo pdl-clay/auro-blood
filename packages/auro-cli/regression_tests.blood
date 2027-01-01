@@ -350,3 +350,13 @@ test "REG-051: CLI unknown argument escapes control characters" {
         assert !diagnostics.contains(env_marked_text("", 0x1bu32, ""))
     }
 }
+
+// REG-052: bundle compiler diagnostics are escaped before printing.
+test "REG-052: bundle error reporting escapes compiler diagnostics" {
+    provide { std.sys.Stdio.Capture } {
+        report_bundle_error(.BuildFailed { detail: env_marked_text("line", 0x1bu32, "[31m\nspoof") }, false)
+        let diagnostics = std.sys.Stdio.Capture.stderr_text()?
+        assert diagnostics.contains("error: bundle failed (release build failed)\nline\\u001b[31m\\u000aspoof\n")
+        assert !diagnostics.contains(env_marked_text("", 0x1bu32, ""))
+    }
+}

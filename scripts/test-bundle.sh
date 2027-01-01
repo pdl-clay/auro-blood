@@ -70,6 +70,26 @@ fi
 printf '%s\n' "$ERROR" | grep -F 'missing_bundle_entry.main'
 test ! -e "$WORK_DIR/bad-output/auro-app.AppDir"
 
+echo "=== 5b. Bundle compiler diagnostics escape control bytes ==="
+mkdir -p "$WORK_DIR/diag"
+cat > "$WORK_DIR/diag/package.blood" <<'EOF'
+Package { name: "diag", entry: "diag.main" }
+EOF
+printf 'namespace diag\n\npub fn main() -> u8 {\n    let x = "\033[31mbad\n}\n' > "$WORK_DIR/diag/main.blood"
+set +e
+(cd "$ROOT" && blood run auro_cli.main -- bundle "$WORK_DIR/diag" \
+    --entry diag.main --name diag --out "$WORK_DIR/diag-out") \
+    >"$WORK_DIR/diag.out" 2>"$WORK_DIR/diag.err"
+DIAG_RC=$?
+set -e
+[ "$DIAG_RC" -ne 0 ] || { echo "Expected the invalid source bundle to fail" >&2; exit 1; }
+grep -q 'bundle failed (release build failed)' "$WORK_DIR/diag.err"
+grep -qF '\u001b' "$WORK_DIR/diag.err"
+if grep -q $'\033' "$WORK_DIR/diag.err"; then
+    echo 'Bundle compiler diagnostics leaked a raw ESC byte' >&2
+    exit 1
+fi
+
 echo "=== 6. Use the app version for the archive, checksum and manifest ==="
 APP_VERSION="2.4.1-rc.1+build.7"
 (

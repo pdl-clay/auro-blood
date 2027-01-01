@@ -840,13 +840,25 @@ fn bundle_error_reason(err: auro_bundle.BundleError, windows: bool) -> str {
         .UnsafePrefixPath => "unsafe wgpu prefix path"
         .EmptyBinary => "built binary is empty"
         .MalformedManifest => "malformed bundle manifest"
-        .BuildFailed => "release build failed"
+        .BuildFailed { .. } => "release build failed"
         .MissingWgpuSdk => if windows { "--wgpu is Linux-only; Windows builds use their native renderer" } else { "wgpu-native SDK required" }
         .InspectFailed => "could not inspect the GPU binary; check that readelf from binutils is available"
         .MissingWgpuLink => "binary does not link libwgpu_native.so; check the app's native UI entry and Linux window development headers"
         .UnsupportedTarget => "unsupported bundle target"
         .ArchiveFailed => "archive creation failed"
         .IoFailed => "filesystem or process I/O failed"
+    }
+}
+
+fn report_bundle_error(err: auro_bundle.BundleError, windows: bool) needs { std.sys.Stdio } {
+    match err {
+        .BuildFailed { detail } => {
+            std.sys.Stdio.eprintln("error: bundle failed (release build failed)")
+            if !detail.is_empty() {
+                std.sys.Stdio.eprintln(escape_env_value(detail))
+            }
+        }
+        other => std.sys.Stdio.eprintln("error: bundle failed (${bundle_error_reason(other, windows)})")
     }
 }
 
@@ -898,7 +910,7 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
         match auro_bundle.validate_deb_spec(spec) {
             .Ok(()) => {}
             .Err(err) => {
-                std.sys.Stdio.eprintln("error: bundle failed (${bundle_error_reason(err, false)})")
+                report_bundle_error(err, false)
                 return 1u8
             }
         }
@@ -928,7 +940,7 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
                     match auro_bundle.build_linux_deb(deb_out_dir, out.appdir_path, dspec) {
                         .Ok(d) => .Some(d)
                         .Err(err) => {
-                            std.sys.Stdio.eprintln("error: bundle failed (${bundle_error_reason(err, false)})")
+                            report_bundle_error(err, false)
                             return 1u8
                         }
                     }
@@ -973,7 +985,7 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
             0u8
         }
         .Err(err) => {
-            std.sys.Stdio.eprintln("error: bundle failed (${bundle_error_reason(err, windows)})")
+            report_bundle_error(err, windows)
             1u8
         }
     }
