@@ -175,3 +175,20 @@ test "REG-041: format_linux_desktop_entry quotes and escapes Exec and Name value
         .Err(_) => assert false
     }
 }
+
+// REG-044: reveal_path rejects dash-prefixed paths so launchers cannot parse options from them.
+test "REG-044: reveal_path rejects dash-prefixed paths before invoking the launcher" {
+    provide { DesktopHost.Memory } {
+        assert DesktopHost.reveal_path("-h") is .Err(.InvalidArgument)
+        assert DesktopHost.reveal_path("--help") is .Err(.InvalidArgument)
+        assert DesktopHost.reveal_path("--version") is .Err(.InvalidArgument)
+        assert DesktopHost.reveal_path("/var/log/app.log") is .Ok(())
+    }
+}
+
+test "REG-044b: Linux reveal_path rejects dash-prefixed paths before xdg-open" {
+    provide { std.sys.Process.Test, DesktopHost.LinuxFreedesktop } {
+        assert DesktopHost.reveal_path("-h") is .Err(.InvalidArgument)
+        assert DesktopHost.reveal_path("--help") is .Err(.InvalidArgument)
+    }
+}

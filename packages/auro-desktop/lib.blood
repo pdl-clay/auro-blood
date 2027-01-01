@@ -51,7 +51,7 @@ pub fn validate_external_url(url: str) -> Result<(), DesktopError> {
 }
 
 fn validate_safe_path(path: str) -> Result<(), DesktopError> {
-    if path.is_empty() || has_control_bytes(path) {
+    if path.is_empty() || path.starts_with("-") || has_control_bytes(path) {
         return .Err(.InvalidArgument)
     }
     .Ok(())

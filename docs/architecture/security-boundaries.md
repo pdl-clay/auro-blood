@@ -1,6 +1,6 @@
 # Security Boundaries
 
-Initial Phase 5 boundary review (2027-01-01), including the adjacent desktop autostart formatter, CLI diagnostic output, and bundle manifest decoding. This is not a full security audit, sandbox certification, or resource-confinement guarantee; report vulnerabilities through [SECURITY.md](../../SECURITY.md). The updater (`auro-update`) is deferred pending an audited crypto/TLS foundation and has no code to audit yet.
+Initial Phase 5 boundary review (2027-01-01), including the adjacent desktop autostart formatter, desktop path launching, CLI diagnostic output, and bundle manifest decoding. This is not a full security audit, sandbox certification, or resource-confinement guarantee; report vulnerabilities through [SECURITY.md](../../SECURITY.md). The updater (`auro-update`) is deferred pending an audited crypto/TLS foundation and has no code to audit yet.
 
 ## Hot reload and snapshots
 
@@ -30,6 +30,12 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 
 **2027-01-01 finding fixed:** `Exec` was written unquoted with raw `%` characters, so paths containing spaces or reserved characters could split into multiple arguments and `%` field codes could be expanded by the desktop launcher; literal backslashes in `Name`/`Exec` were not escaped. `Exec` is now quoted/escaped per the Desktop Entry specification with `%` doubled to `%%`, and `Name` doubles literal backslashes; `REG-041` locks the behavior.
 
+## Desktop path launching
+
+`DesktopHost.reveal_path` validates paths before passing a parent directory to `xdg-open` on Linux; empty paths and control bytes were already rejected.
+
+**2027-01-01 finding fixed:** Paths starting with `-` were accepted, and `xdg-open` scans arguments for options such as `--help`, `--manual`, and `--version`. `validate_safe_path` now rejects leading `-`, so a path cannot select launcher options; `REG-044` and `REG-044b` lock the behavior.
+
 ## CLI diagnostic output
 
 `auro doctor` prints the pinned toolchain, selected environment variables (`BLOOD_CC`, `WAYLAND_DISPLAY`, `DISPLAY`), and managed GPU SDK status to stdout.
@@ -53,6 +59,7 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 - `blood test -k REG-041`
 - `blood test -k REG-042`
 - `blood test -k REG-043`
+- `blood test -k REG-044`
 - `scripts/test-hot-reload.sh`
 - `scripts/test-plugin-rpc.sh`
 - `scripts/test-plugin-native.sh`
