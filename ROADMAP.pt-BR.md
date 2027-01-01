@@ -56,13 +56,18 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 - Dublês de teste determinísticos (`Host.Memory`) para cada serviço de plataforma.
 - **Critério de saída:** um app de referência com duas janelas (visualizador de logs + configurações) roda no Linux e macOS com abrir/salvar arquivos, notificações e config persistida.
 
-### Fase 3 — Ship It *(em andamento)*
+### Fase 3 — Ship It *(concluída)*
 
-- Marco Linux x86_64: `.tar.gz` relocável com GPU, diagnóstico do SDK e teste automatizado da janela. Antes de uma prévia para Linux, validar o artefato em um sistema limpo, sem Blood nem wgpu-native instalado no sistema.
+- **Escopo:** distribuição portátil para Linux e Windows x86_64.
+- **Linux:** `.tar.gz` relocável com a biblioteca de renderização incluída, diagnóstico do SDK e teste automatizado de janela. O [app de gorjetas do Lovablood](https://github.com/adirbenyossef/lovablood/pull/115) rodou em uma VM Ubuntu limpa, sem Blood nem wgpu-native no sistema, com confirmação independente em Debian 13 e Fedora 45.
+- **Windows:** [`.zip` portátil](https://github.com/pdl-clay/auro-blood/pull/6) com executável, manifesto e arquivo de checksum BLAKE3. A demo Direct3D extraída abriu e fechou na WinBoat sem Blood no `PATH`. Não foi testada em uma instalação limpa do Windows. O ZIP não inclui DLLs de terceiros. No Windows, `auro dev --watch` recompila e reinicia o processo.
+- **Critério de saída atingido:** executar os artefatos portáteis extraídos nas duas plataformas. Linux foi verificado em VM limpa; Windows, na VM disponível com `PATH` restrito. Veja a [matriz de suporte](docs/reference/platform-support.md).
 
-- `auro-bundle`: empacota binários nativos + bibliotecas compartilhadas necessárias (`libwgpu_native.so` com `$ORIGIN`/sibling `rpath` aplicado via `patchelf`/`install_name_tool` ou `BLOOD_CC`, já que o manifesto do Blood restringe `ld_flags` `-rpath` a diretórios de sistema) em AppImage/deb/rpm (Linux), `.app`/`.dmg` (macOS) e MSI/NSIS (Windows assim que o alvo sair de experimental no Blood).
-- `auro-update`: manifestos de release assinados e rollback atômico (condicionado a cripto/TLS auditados ou `tls.awslc` / `crypto.awslc`).
-- **Critério de saída:** `auro bundle` gera um artefato relocável testado em container/VM limpa sem Blood ou `wgpu-native` pré-instalados.
+#### Trabalho de distribuição adiado
+
+- Formatos nativos: AppImage/DEB/RPM para Linux, `.app`/`.dmg` para macOS e MSI/NSIS para Windows.
+- Validação em instalação limpa do Windows e hot reload no mesmo processo quando o Blood suportar a ligação da DLL convidada ao runtime do host.
+- `auro-update`: manifestos de release assinados e rollback atômico, condicionados a uma base de cripto/TLS auditada.
 
 ### Fase 4 — Extensible
 

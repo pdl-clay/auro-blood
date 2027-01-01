@@ -11,6 +11,8 @@
 
 [English](README.md) · **Português (Brasil)**
 
+[Site oficial](http://auro.bloodpkgs.org/) · [Documentação online](http://auro.bloodpkgs.org/docs/)
+
 **O modelo de app do Tauri. A UI nativa em GPU do Blood. Hot reload de view de verdade. Zero webview.**
 
 Auro-Blood é um framework de aplicações desktop nativas para a linguagem [Blood](https://blood-lang.org) — projeto irmão do [Auro (Rust + GPUI)](https://github.com/pdl-clay/auro). Ele constrói a camada de aplicação que falta em cima do `pkg/ui` oficial do Blood: hot reload ao vivo no nível da view (`auro dev`), diagnóstico da toolchain GPU (`auro doctor`), pacotes relocáveis para Linux (`auro bundle`), gerenciamento de ciclo de vida e single-instance, snapshots de estado e integração nativa de desktop onde o `ui.desktop` ainda é incompleto (começando pelos XDG Desktop Portals no Linux).
@@ -32,7 +34,7 @@ Como o próprio Blood está em pré-alpha acelerado (`0.0.x`), o Auro-Blood fixa
 | 0 | Foundations | **concluída** |
 | 1 | Hot Native | **concluída** |
 | 2 | Desktop Parity | **concluída** |
-| 3 | Ship It | **em andamento** *(`auro-bundle` Linux pronto; `auro-update` aguarda TLS auditado no Blood)* |
+| 3 | Ship It | **concluída** *(pacotes portáteis para Linux e Windows)* |
 | 4 | Extensible | planejada |
 | 5 | 1.0 | planejada |
 
@@ -112,7 +114,8 @@ No Windows x86_64, veja [desenvolvimento e ZIPs portáteis](docs/reference/platf
 
 ## Documentação
 
-- [Índice de Documentação](docs/README.md)
+- [Documentação online](http://auro.bloodpkgs.org/docs/)
+- [Documentação neste repositório](docs/README.md)
 - [Roadmap (PT-BR)](ROADMAP.pt-BR.md) · [Roadmap (EN)](ROADMAP.md)
 - [Arquitetura de Hot Reload](docs/architecture/hot-reload.md)
 - [Matriz de Suporte por Plataforma](docs/reference/platform-support.md)
