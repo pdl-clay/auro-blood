@@ -35,6 +35,7 @@
 - [scripts/test-hot-reload.sh](scripts/test-hot-reload.sh): Tier-2a `REG-001` 4-generation `.so` hot-reload & 60B `.rodata` integration test wired into CI.
 - [scripts/test-bundle.sh](scripts/test-bundle.sh): Tier-2b `REG-023` relocatable Linux bundle E2E test (`$ORIGIN/../lib` `RUNPATH` + clean `env -i` execution).
 - [scripts/test-gpu-bundle.sh](scripts/test-gpu-bundle.sh): Tier-2c `REG-026` opens an extracted Vulkan window under Xvfb and checks the loaded wgpu-native path.
+- [scripts/test-windows.ps1](scripts/test-windows.ps1): `REG-034` rebuild and restart after a Windows source edit; `REG-035` extract and run the portable Windows ZIP.
 - [.agents/skills/auro-blood-regression-testing/SKILL.md](.agents/skills/auro-blood-regression-testing/SKILL.md): Project-local Agent Skill for `RED -> GREEN -> LOCK` regression testing in Blood `0.0.28`.
 
 ## Governance

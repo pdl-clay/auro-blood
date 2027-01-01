@@ -148,3 +148,13 @@ test "REG-025: GPU bundling without an SDK must not start a plain build" {
         assert !std.sys.Fs.exists("/dist/.auro-bundle-stage")?
     }
 }
+
+test "REG-033: Windows bundle rejects reserved filenames and Linux SDK flags before creating output" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let device = BundleSpec { app_name: "NuL", ..base_spec() }
+        let gpu = BundleSpec { include_wgpu: true, ..base_spec() }
+        assert build_windows_bundle(".", "/dist", device) is .Err(.InvalidAppName)
+        assert build_windows_bundle(".", "/dist", gpu) is .Err(.MissingWgpuSdk)
+        assert !std.sys.Fs.exists("/dist")?
+    }
+}

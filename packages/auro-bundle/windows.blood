@@ -1,0 +1,71 @@
+namespace auro_bundle
+
+const WINDOWS_X64_TARGET: str = "windows-x86_64"
+
+fn is_windows_device_name(name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    match lower {
+        "con" | "prn" | "aux" | "nul" => true
+        _ => lower.len() == 4u64 && (lower.starts_with("com") || lower.starts_with("lpt"))
+            && lower.byte(3u64) >= 0x30u8 && lower.byte(3u64) <= 0x39u8
+    }
+}
+
+
+fn write_windows_archive(out: str, stage: str, spec: BundleSpec, binary: str) -> Result<BundleOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
+    let executable = std.path.join(stage, binary)
+    let bytes = std.sys.Fs.read(executable) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    if bytes.len() == 0u64 { return .Err(.EmptyBinary) }
+    let manifest = BundleManifest {
+        app_name: spec.app_name.clone(), version: spec.version.clone(), target: WINDOWS_X64_TARGET,
+        entry: spec.entry.clone(), rpath: "", binary_rel: binary.clone(), includes_wgpu: false,
+        binary_blake3: hash_bytes_blake3_hex(bytes.view_of()),
+    }
+    std.sys.write_text(std.path.join(stage, "bundle-manifest.json"), encode_manifest(manifest)) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let name = "${spec.app_name}-${spec.version}-${WINDOWS_X64_TARGET}.zip"
+    let temp_zip = std.path.join(stage, name)
+    let tar = std.sys.Command {
+        args: ["-a", "-cf", temp_zip.clone(), "--", binary.clone(), "bundle-manifest.json"]
+        cwd: stage.clone()
+        stderr: .Inherit
+        ..std.sys.command("tar.exe")
+    }
+    let _ = std.sys.Process.run(tar) catch { err => return .Err(.ArchiveFailed) }
+    let zip_bytes = std.sys.Fs.read(temp_zip) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let archive_blake3 = hash_bytes_blake3_hex(zip_bytes.view_of())
+    let archive_path = std.path.join(out, name)
+    let checksum_path = "${archive_path}.blake3"
+    std.sys.Fs.rename(temp_zip, archive_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.write_text(checksum_path, "${archive_blake3}  ${name}\n") catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    .Ok(BundleOutput { archive_path, checksum_path, archive_blake3, manifest, appdir_path: "" })
+}
+
+/// Builds a portable Windows archive for an executable using system DLLs only.
+pub fn build_windows_bundle(project_dir: str, out_dir: str, spec: BundleSpec) -> Result<BundleOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
+    validate_spec(spec)?
+    if is_windows_device_name(spec.app_name) { return .Err(.InvalidAppName) }
+    if spec.include_wgpu { return .Err(.MissingWgpuSdk) }
+    std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let out = std.sys.Fs.resolve(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let nonce = std.perf.now_ns()
+    let stage = std.path.join(out, ".auro-windows-${nonce}")
+    std.sys.Fs.create_dir(stage) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let result = build_windows_stage(project_dir, out, stage, spec)
+    std.sys.Fs.remove_tree(stage) catch { std.sys.IoError { .. } => {
+        if result is .Ok(_) { return .Err(.IoFailed) }
+    } }
+    result
+}
+
+fn build_windows_stage(project_dir: str, out: str, stage: str, spec: BundleSpec) -> Result<BundleOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
+    let binary = "${spec.app_name}.exe"
+    let cmd = std.sys.Command {
+        args: ["build", "--release", spec.entry.clone(), "-o", std.path.join(stage, binary)]
+        cwd: project_dir.clone()
+        stdout: .Inherit
+        stderr: .Inherit
+        ..std.sys.command("blood")
+    }
+    let _ = std.sys.Process.run(cmd) catch { err => return .Err(.BuildFailed) }
+    write_windows_archive(out, stage, spec, binary)
+}

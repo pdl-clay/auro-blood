@@ -161,6 +161,10 @@ pub enum ScaffoldError {
 }
 
 pub fn scaffold_project(dir: str) -> Result<(), ScaffoldError> needs { std.sys.Fs } {
+    scaffold_for(dir, std.os.target())
+}
+
+fn scaffold_for(dir: str, platform: std.os.Os) -> Result<(), ScaffoldError> needs { std.sys.Fs } {
     let ws_path = std.path.join(dir, "workspace.blood")
     let already_exists = std.sys.Fs.exists(ws_path) catch { std.sys.IoError { .. } => false }
     if already_exists {
@@ -174,10 +178,11 @@ pub fn scaffold_project(dir: str) -> Result<(), ScaffoldError> needs { std.sys.F
     std.sys.write_text(ws_path, template_workspace()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     std.sys.write_text(std.path.join(dir, "shared/package.blood"), template_shared_pkg()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     std.sys.write_text(std.path.join(dir, "shared/lib.blood"), template_shared_lib()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
-    std.sys.write_text(std.path.join(dir, "view/package.blood"), template_view_pkg()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
-    std.sys.write_text(std.path.join(dir, "view/lib.blood"), template_view_lib()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
-    std.sys.write_text(std.path.join(dir, "host/package.blood"), template_host_pkg()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
-    std.sys.write_text(std.path.join(dir, "host/main.blood"), template_host_lib()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let windows = platform is .Windows
+    std.sys.write_text(std.path.join(dir, "view/package.blood"), if windows { windows_view_pkg() } else { template_view_pkg() }) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.write_text(std.path.join(dir, "view/lib.blood"), if windows { windows_view_lib() } else { template_view_lib() }) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.write_text(std.path.join(dir, "host/package.blood"), if windows { windows_host_pkg() } else { template_host_pkg() }) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.write_text(std.path.join(dir, "host/main.blood"), if windows { windows_host_lib() } else { template_host_lib() }) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     .Ok(())
 }
 
@@ -285,6 +290,10 @@ fn build_and_run_gen(dir: str, gen: u64) -> u8 needs { std.sys.Process, std.sys.
 }
 
 pub fn run_dev(dir: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    run_dev_for(dir, std.os.target())
+}
+
+fn run_dev_for(dir: str, platform: std.os.Os) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let ws_path = std.path.join(dir, "workspace.blood")
     let exists = std.sys.Fs.exists(ws_path) catch { std.sys.IoError { .. } => false }
     if !exists {
@@ -297,6 +306,9 @@ pub fn run_dev(dir: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdi
         return 1u8
     } }
 
+    if platform is .Windows {
+        return run_windows_dev(dir)
+    }
     let host_rc = build_host(dir)
     if host_rc != 0u8 {
         return host_rc
@@ -536,8 +548,13 @@ struct BundleCliRequest {
     include_wgpu: bool
 }
 
-fn run_bundle(move req: BundleCliRequest) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let wgpu_prefix: Option<str> = if req.include_wgpu {
+fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let windows = platform is .Windows
+    if windows && !(std.os.host_arch_raw() is .Some(.X86_64)) {
+        std.sys.Stdio.eprintln("error: Windows bundling supports x86_64 only")
+        return 1u8
+    }
+    let wgpu_prefix: Option<str> = if req.include_wgpu && !windows {
         let prefix = match default_wgpu_prefix() {
             .Some(path) => path
             .None => {
@@ -565,16 +582,23 @@ fn run_bundle(move req: BundleCliRequest) -> u8 needs { std.sys.Env, std.sys.Fs,
         category: "Utility"
         include_wgpu: req.include_wgpu
     }
-    match auro_bundle.build_linux_bundle(req.dir, req.out_dir, spec, wgpu_prefix) {
+    let result = if windows {
+        auro_bundle.build_windows_bundle(req.dir, req.out_dir, spec)
+    } else {
+        auro_bundle.build_linux_bundle(req.dir, req.out_dir, spec, wgpu_prefix)
+    }
+    match result {
         .Ok(out) => {
             std.sys.Stdio.write_out("bundled ${out.manifest.app_name} (${out.manifest.target})\n") catch { err => {
                 std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
                 return 1u8
             } }
-            std.sys.Stdio.write_out("  appdir:   ${out.appdir_path}\n") catch { err => {
-                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
-                return 1u8
-            } }
+            if !out.appdir_path.is_empty() {
+                std.sys.Stdio.write_out("  appdir:   ${out.appdir_path}\n") catch { err => {
+                    std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                    return 1u8
+                } }
+            }
             std.sys.Stdio.write_out("  archive:  ${out.archive_path}\n") catch { err => {
                 std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
                 return 1u8
@@ -600,10 +624,10 @@ fn run_bundle(move req: BundleCliRequest) -> u8 needs { std.sys.Env, std.sys.Fs,
                 .EmptyBinary => "built binary is empty"
                 .MalformedManifest => "malformed bundle manifest"
                 .BuildFailed => "release build failed"
-                .MissingWgpuSdk => "wgpu-native SDK required"
+                .MissingWgpuSdk => if windows { "--wgpu is Linux-only; Windows builds use their native renderer" } else { "wgpu-native SDK required" }
                 .InspectFailed => "could not inspect the GPU binary; check that readelf from binutils is available"
                 .MissingWgpuLink => "binary does not link libwgpu_native.so; check the app's native UI entry and Linux window development headers"
-                .ArchiveFailed => "tar archive creation failed"
+                .ArchiveFailed => "archive creation failed"
                 .IoFailed => "filesystem or process I/O failed"
             }
             std.sys.Stdio.eprintln("error: bundle failed (${reason})")
@@ -618,8 +642,8 @@ fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("  blood run auro_cli.main -- <command>\n\n")?
     std.sys.Stdio.write_out("Commands:\n")?
     std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/host)\n")?
-    std.sys.Stdio.write_out("  dev [dir] [--watch]    Build --export-rt host + --emit dylib guest (with live pkg/watch loop)\n")?
-    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build relocatable Linux AppDir + .tar.gz + .blake3 (--entry, --name, --app-version, --out, --wgpu)\n")?
+    std.sys.Stdio.write_out("  dev [dir] [--watch]    Reload the native view on Linux; rebuild and restart on Windows\n")?
+    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz or Windows x86_64 .zip and .blake3 (--entry, --name, --app-version, --out, --wgpu [Linux only])\n")?
     std.sys.Stdio.write_out("  doctor [--setup-gpu]   Inspect environment or install Linux wgpu-native v29 + wgpu-clang\n")?
     std.sys.Stdio.write_out("  version                Print Auro-Blood and pinned Blood versions\n")?
     std.sys.Stdio.write_out("  help                   Show this help message\n")?
@@ -649,14 +673,16 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
         }
         .Dev { dir, watch_mode } => {
             if watch_mode {
-                provide { std.os.Libc } { run_dev_watch(dir) }
+                provide { std.os.Libc } {
+                    if std.os.target() is .Windows { run_windows_watch(dir) } else { run_dev_watch(dir) }
+                }
             } else {
                 run_dev(dir)
             }
         }
         .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu } => {
             let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu }
-            run_bundle(move req)
+            run_bundle(move req, std.os.target())
         }
         .Doctor { setup_gpu } => {
             if setup_gpu {
