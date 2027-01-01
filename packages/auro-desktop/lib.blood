@@ -75,8 +75,63 @@ pub struct AutostartEntry {
     pub exec_path: str
 }
 
+fn is_desktop_exec_reserved(scalar: u32) -> bool {
+    scalar == 9u32 || scalar == 32u32
+        || scalar == 34u32 || scalar == 39u32 || scalar == 92u32
+        || scalar == 60u32 || scalar == 62u32 || scalar == 126u32
+        || scalar == 124u32 || scalar == 38u32 || scalar == 59u32
+        || scalar == 36u32 || scalar == 42u32 || scalar == 63u32
+        || scalar == 35u32 || scalar == 40u32 || scalar == 41u32
+        || scalar == 96u32
+}
+
+fn escape_desktop_name(value: str) -> str {
+    let out = std.text.Builder.with_capacity(value.len() + 8u64)
+    for c in value.chars() {
+        let scalar: u32 = c
+        if scalar == 92u32 {
+            out.push_byte(92u8)
+            out.push_byte(92u8)
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.finish()
+}
+
+fn format_desktop_exec(path: str) -> str {
+    let needs_quotes = false
+    for c in path.chars() {
+        let scalar: u32 = c
+        if is_desktop_exec_reserved(scalar) {
+            needs_quotes = true
+        }
+    }
+    let out = std.text.Builder.with_capacity(path.len() + 16u64)
+    if needs_quotes {
+        out.push_byte(34u8)
+    }
+    for c in path.chars() {
+        let scalar: u32 = c
+        if scalar == 37u32 {
+            out.push_byte(37u8)
+            out.push_byte(37u8)
+        } else if needs_quotes && (scalar == 34u32 || scalar == 96u32 || scalar == 36u32 || scalar == 92u32) {
+            out.push_byte(92u8)
+            out.push_char(c)
+        } else {
+            out.push_char(c)
+        }
+    }
+    if needs_quotes {
+        out.push_byte(34u8)
+    }
+    out.finish()
+}
+
 /// Formats an XDG `.desktop` autostart entry, rejecting INI injection (control/newline bytes)
-/// and path traversal in `entry.app_id`.
+/// and path traversal in `entry.app_id`. Exec paths are quoted/escaped per the Desktop Entry
+/// specification and field codes in `%` are doubled.
 pub fn format_linux_desktop_entry(entry: AutostartEntry) -> Result<str, DesktopError> {
     match validate_app_id(entry.app_id) {
         .Ok(()) => {}
@@ -88,7 +143,9 @@ pub fn format_linux_desktop_entry(entry: AutostartEntry) -> Result<str, DesktopE
     if entry.exec_path.is_empty() || has_control_bytes(entry.exec_path) {
         return .Err(.InvalidArgument)
     }
-    .Ok("[Desktop Entry]\nType=Application\nName=${entry.name}\nExec=${entry.exec_path}\nX-GNOME-Autostart-enabled=true\n")
+    let name = escape_desktop_name(entry.name)
+    let exec = format_desktop_exec(entry.exec_path)
+    .Ok("[Desktop Entry]\nType=Application\nName=${name}\nExec=${exec}\nX-GNOME-Autostart-enabled=true\n")
 }
 
 fn linux_autostart_path(config_dir: str, app_id: str) -> Result<str, DesktopError> {

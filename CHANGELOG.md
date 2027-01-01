@@ -58,6 +58,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `.github/dependabot.yml`, `.github/CODEOWNERS`, YAML issue forms, and PR template.
 
 ### Fixed
+- XDG autostart `.desktop` entries now quote and escape `Exec` paths, double `%` field codes, and escape literal backslashes in `Name`, preventing argument splitting, field-code expansion, or value corruption from crafted paths.
 - Hot-reload `GenerationTable` now requires the exact staged generation/handle token and refuses stale or regressing commits, preventing forged or replayed tokens from changing the active generation.
 - Linux plugin RPC results now reject Unicode line and paragraph separators (`U+2028`, `U+2029`) in addition to control and bidi characters, preventing forged output lines.
 - Linux GPU bundles now use matching wgpu-native headers from system include paths and report missing SDK pieces before building. Compiler errors remain visible, and `--wgpu` rejects binaries that do not link the renderer.

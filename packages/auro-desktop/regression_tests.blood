@@ -149,3 +149,29 @@ test "REG-017: KeychainHost.Memory enforces key validation and deterministic loo
         assert KeychainHost.delete_secret("auro-app", "bad\nacc") is .Err(.InvalidArgument)
     }
 }
+
+// REG-041: XDG autostart desktop entries quote and escape Exec paths and Name values.
+test "REG-041: format_linux_desktop_entry quotes and escapes Exec and Name values" {
+    match format_linux_desktop_entry(AutostartEntry {
+        app_id: "com.auro.demo"
+        name: "Auro Demo"
+        exec_path: "/opt/My App/run"
+    }) {
+        .Ok(text) => {
+            assert text.contains("Name=Auro Demo\n")
+            assert text.contains("Exec=\"/opt/My App/run\"\n")
+        }
+        .Err(_) => assert false
+    }
+    match format_linux_desktop_entry(AutostartEntry {
+        app_id: "com.auro.demo"
+        name: "Auro\\Demo"
+        exec_path: "/opt/a\"b$$c%d/run"
+    }) {
+        .Ok(text) => {
+            assert text.contains("Name=Auro\\\\Demo\n")
+            assert text.contains("Exec=\"/opt/a\\\"b\\$$c%%d/run\"\n")
+        }
+        .Err(_) => assert false
+    }
+}

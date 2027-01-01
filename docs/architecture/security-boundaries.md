@@ -1,6 +1,6 @@
 # Security Boundaries
 
-Initial Phase 5 boundary review (2027-01-01). This is not a full security audit, sandbox certification, or resource-confinement guarantee; report vulnerabilities through [SECURITY.md](../../SECURITY.md). The updater (`auro-update`) is deferred pending an audited crypto/TLS foundation and has no code to audit yet.
+Initial Phase 5 boundary review (2027-01-01), including the adjacent desktop autostart formatter. This is not a full security audit, sandbox certification, or resource-confinement guarantee; report vulnerabilities through [SECURITY.md](../../SECURITY.md). The updater (`auro-update`) is deferred pending an audited crypto/TLS foundation and has no code to audit yet.
 
 ## Hot reload and snapshots
 
@@ -24,6 +24,12 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 
 `auro-webview` launches a separate trusted GTK 4 / WebKitGTK 6 helper and streams one UTF-8 document of 1–256 KiB over stdin. The helper serves only `auro-docs://local/index.html` with a response CSP of `default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; sandbox`, uses an ephemeral WebKit network session, disables JavaScript and developer extras, allows navigation and response decisions only for that exact URI, denies permission requests, cancels downloads, and suppresses the context menu. There is no web-to-host bridge, local-file or remote-page loading, or OAuth flow; the policy is not an OS sandbox for untrusted content.
 
+## Desktop autostart formatting
+
+`auro_desktop.format_linux_desktop_entry` writes an XDG autostart `.desktop` file from a validated `app_id`, display name, and executable path. Control bytes/newlines and path traversal in `app_id` are rejected so the file cannot inject new keys or escape the autostart directory.
+
+**2027-01-01 finding fixed:** `Exec` was written unquoted with raw `%` characters, so paths containing spaces or reserved characters could split into multiple arguments and `%` field codes could be expanded by the desktop launcher; literal backslashes in `Name`/`Exec` were not escaped. `Exec` is now quoted/escaped per the Desktop Entry specification with `%` doubled to `%%`, and `Name` doubles literal backslashes; `REG-041` locks the behavior.
+
 ## GPU SDK download and updater
 
 `auro doctor --setup-gpu` downloads the pinned wgpu-native release over HTTPS and verifies its fixed SHA-256 before extracting with `unzip`. The signed updater and atomic rollback remain deferred; no update verification or rollback code exists yet.
@@ -32,6 +38,7 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 
 - `blood test -k REG-039`
 - `blood test -k REG-040`
+- `blood test -k REG-041`
 - `scripts/test-hot-reload.sh`
 - `scripts/test-plugin-rpc.sh`
 - `scripts/test-plugin-native.sh`
