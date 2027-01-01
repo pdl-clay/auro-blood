@@ -9,7 +9,9 @@ Workspace {
         "packages/auro-cli",
         "packages/auro-plugin",
         "packages/auro-plugin-native",
+        "packages/auro-webview",
         "examples/log-viewer",
+        "examples/offline-docs",
     ]
     grants: [
         Grant { via: ["watch", "walk"], source: .Blood, caps: [.Env, .Fs], allow_ffi: true }

@@ -29,6 +29,9 @@ Canonical instructions for AI coding agents and human contributors working in `p
 | `packages/auro-plugin-native/` | glibc Linux loader for explicitly trusted `cdylib` plugins with a versioned C ABI | `[.Env, .Stdio]` + FFI loader |
 | `examples/native-log-format-plugin/` | Standalone Blood `cdylib` log formatter for the trusted loader | `[]` + FFI exports |
 | `scripts/test-plugin-native.sh` | Linux E2E checks for the native formatter and rejection of incompatible libraries and results | — |
+| `packages/auro-webview/` | Opt-in Linux launcher for offline documentation; no GTK/WebKit link | `[.Process]` |
+| `examples/offline-docs/` | Offline help reference app and separately built WebKitGTK 6 helper | `[.Env, .Process, .Stdio]` in Blood |
+| `scripts/test-webview-docs.sh` | Real WebKit checks for rendering and enforced offline document policy | — |
 | `scripts/check-policy.py` | Tier-0 CI policy, 3-way pin, AI-index integrity, and append-only `regression_tests.blood` tamper guard | — |
 | `scripts/test-hot-reload.sh` | Tier-2a CI integration test (`REG-001`: relative `auro new`/`dev` + 4-gen `.so` swap + 60B `.rodata` + `abi_mismatch`) | — |
 | `scripts/test-bundle.sh` | Tier-2b CI integration test (`REG-023`: `auro bundle` `$ORIGIN/../lib` `RUNPATH`, `.tar.gz` + `.blake3`, clean `env -i PATH=/usr/bin:/bin` execution) | — |

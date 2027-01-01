@@ -1,0 +1,4 @@
+Package {
+    name: "auro_webview"
+    caps: [.Process]
+}

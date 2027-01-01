@@ -42,6 +42,7 @@ PUBLISHED_MD = [
     "docs/reference/platform-support.md",
     "examples/hot-ui/README.md",
     "examples/log-viewer/README.md",
+    "examples/offline-docs/README.md",
 ]
 
 LLMS_FULL_SOURCES = [

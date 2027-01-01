@@ -73,7 +73,7 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 
 - Capability-scoped plugin host leveraging Blood's `caps`/`grants` and `--emit cdylib`/`dylib` boundaries.
 - Out-of-process RPC plugin bridge for untrusted extensions.
-- Optional scoped webview escape hatch (OAuth / embedded docs only).
+- [Optional Linux webview](examples/offline-docs/README.md) for bundled offline documentation. OAuth stays in the system browser.
 - **Exit criterion:** one external plugin runs under restricted capabilities without access to ungranted host services.
 
 ### Phase 5 — 1.0

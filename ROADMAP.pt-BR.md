@@ -73,7 +73,7 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 
 - Host de plugins com capabilities aproveitando `caps`/`grants` do Blood e fronteiras `--emit cdylib`/`dylib`.
 - Ponte RPC fora de processo para extensões não confiáveis.
-- Escape hatch opcional e isolado de webview (apenas OAuth / documentação embutida).
+- [Webview opcional no Linux](examples/offline-docs/README.md) para documentação offline empacotada. OAuth fica no navegador do sistema.
 - **Critério de saída:** um plugin externo executa sob capabilities restritas sem acesso a serviços de host não concedidos.
 
 ### Fase 5 — 1.0
