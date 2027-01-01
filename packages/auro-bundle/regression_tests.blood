@@ -277,3 +277,17 @@ test "REG-048c: build_linux_deb rejects non-x86_64 ELF payloads" {
         assert !std.sys.Fs.exists("/out/demo-app_0.1.0-alpha.1_amd64.deb")?
     }
 }
+
+// REG-053: Debian pre-release versions may use '~', as documented and validated by deb.blood.
+test "REG-053: Debian and bundle versions accept tilde pre-release markers" {
+    let spec = BundleSpec { version: "1.0~rc1", ..base_spec() }
+    assert validate_spec(spec) is .Ok(())
+    assert validate_deb_spec(spec) is .Ok(())
+    assert validate_deb_spec(BundleSpec { version: "1.0~", ..base_spec() }) is .Ok(())
+    assert validate_deb_spec(BundleSpec { version: "1..0~rc1", ..base_spec() }) is .Err(.InvalidVersion)
+    assert deb_archive_filename(spec) == .Ok("demo-app_1.0~rc1_amd64.deb")
+    match render_deb_control(spec, 16u64) {
+        .Ok(text) => assert text.contains("Version: 1.0~rc1\n")
+        .Err(_) => assert false
+    }
+}

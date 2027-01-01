@@ -105,6 +105,7 @@ fn is_valid_version(version: str) -> bool {
             || b == 0x2du8
             || b == 0x2bu8
             || b == 0x5fu8
+            || b == 0x7eu8
         if !ok {
             return false
         }
