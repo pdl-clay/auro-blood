@@ -1,0 +1,43 @@
+namespace auro_plugin_native
+
+const OUTPUT_BYTES: u64 = 4096
+
+extern service NativeLoader {
+    fn format(path: std.ffi.CStr, input: [u8], mut out: [u8]) -> i32 = "auro_native_format"
+}
+
+fn report(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    1
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.mem.Arena, NativeLoader } {
+        let args = std.os.args()
+        if args.len() != 2 || !args[0].starts_with("/") {
+            return report("Usage: auro-plugin-native <absolute-plugin-path> <line>")
+        }
+        let path = std.ffi.CStr.from_str(args[0]) catch {
+            std.Malformed { .. } => { return report("Invalid plugin path.") },
+        }
+        let out = std.bytes.Bytes.zeroed(OUTPUT_BYTES)
+        let buffer = out.slice_mut(0, OUTPUT_BYTES)
+        let written = NativeLoader.format(path, args[1], mut buffer)
+        if written <= 0 {
+            return report(match written {
+                -1 => "Could not load native plugin.",
+                -2 => "Missing native plugin export.",
+                -3 => "Incompatible native plugin ABI.",
+                -5 => "The native plugin host requires Linux with glibc.",
+                _ => "Invalid native plugin result.",
+            })
+        }
+        let text = out.to_str_range(0, written.to_u64()) catch {
+            std.Malformed { .. } => { return report("Invalid native plugin result: expected UTF-8.") },
+        }
+        let printed = std.sys.Stdio.write_out_or_broken_pipe("$text\n") catch {
+            std.sys.IoError { .. } => { return report("Could not write native plugin result.") },
+        }
+        if printed { 0 } else { 1 }
+    }
+}

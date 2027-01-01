@@ -8,6 +8,7 @@ Workspace {
         "packages/auro-bundle",
         "packages/auro-cli",
         "packages/auro-plugin",
+        "packages/auro-plugin-native",
         "examples/log-viewer",
     ]
     grants: [

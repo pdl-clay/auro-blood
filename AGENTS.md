@@ -26,6 +26,9 @@ Canonical instructions for AI coding agents and human contributors working in `p
 | `packages/auro-plugin/` | Linux Bubblewrap launcher and bounded stdio RPC; grants only `log.input` | `[.Env, .Process, .Stdio]` + FFI descriptor fence |
 | `examples/log-format-plugin/` | Standalone external log formatter for the Linux RPC host | `[.Stdio]` |
 | `scripts/test-plugin-rpc.sh` | Linux E2E checks for plugin RPC authorization, sandbox isolation, and invalid sessions | — |
+| `packages/auro-plugin-native/` | glibc Linux loader for explicitly trusted `cdylib` plugins with a versioned C ABI | `[.Env, .Stdio]` + FFI loader |
+| `examples/native-log-format-plugin/` | Standalone Blood `cdylib` log formatter for the trusted loader | `[]` + FFI exports |
+| `scripts/test-plugin-native.sh` | Linux E2E checks for the native formatter and rejection of incompatible libraries and results | — |
 | `scripts/check-policy.py` | Tier-0 CI policy, 3-way pin, AI-index integrity, and append-only `regression_tests.blood` tamper guard | — |
 | `scripts/test-hot-reload.sh` | Tier-2a CI integration test (`REG-001`: relative `auro new`/`dev` + 4-gen `.so` swap + 60B `.rodata` + `abi_mismatch`) | — |
 | `scripts/test-bundle.sh` | Tier-2b CI integration test (`REG-023`: `auro bundle` `$ORIGIN/../lib` `RUNPATH`, `.tar.gz` + `.blake3`, clean `env -i PATH=/usr/bin:/bin` execution) | — |
