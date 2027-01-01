@@ -64,4 +64,6 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Updated `auro_cli.main` to exit with status `2` on unknown subcommands or extra arguments.
 
 ### Docs
+- Link to the official website and online documentation from both READMEs.
+- Close Phase 3 for portable Linux and Windows x86_64 distribution, with separate validation notes and the remaining distribution work listed in the roadmap.
 - Added `docs/README.md`, `docs/architecture/hot-reload.md` (covering composite `State`/`Msg` ABI guarding and `AbiMismatch` vs `SnapshotRestoreOutcome`), and `docs/reference/platform-support.md`.

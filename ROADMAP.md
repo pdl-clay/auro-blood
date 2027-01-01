@@ -56,13 +56,18 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 - Deterministic `Host.Memory` test doubles for every platform service.
 - **Exit criterion:** a two-window reference app (log viewer + settings) runs on Linux and macOS with file open/save, notifications, and persisted config.
 
-### Phase 3 — Ship It *(in progress)*
+### Phase 3 — Ship It *(complete)*
 
-- Linux x86_64 milestone: relocatable GPU `.tar.gz`, with SDK diagnostics and an automated window smoke test. Validate the artifact on clean Linux without Blood or a system wgpu-native installation before a Linux preview.
+- **Scope:** portable distribution for Linux and Windows x86_64.
+- **Linux:** a relocatable GPU `.tar.gz` with a bundled renderer, SDK diagnostics, and an automated window test. The [Lovablood tip splitter](https://github.com/adirbenyossef/lovablood/pull/115) ran in a clean Ubuntu VM without Blood or system wgpu-native, with independent confirmation on Debian 13 and Fedora 45.
+- **Windows:** a [portable `.zip`](https://github.com/pdl-clay/auro-blood/pull/6) with the executable, manifest and BLAKE3 sidecar. The extracted Direct3D demo opened and closed in WinBoat with Blood off `PATH`. A clean Windows installation was not tested. The ZIP does not bundle third-party DLLs. `auro dev --watch` rebuilds and restarts on Windows; it does not reload in place.
+- **Exit criterion met:** run the extracted portable artifacts on both platforms; Linux was verified in a clean guest, and Windows was verified in the available VM with a restricted `PATH`. See the [platform support matrix](docs/reference/platform-support.md).
 
-- `auro-bundle`: package native binaries + required shared libraries (`libwgpu_native.so` with `$ORIGIN`/sibling `rpath` applied via `patchelf`/`install_name_tool` or `BLOOD_CC`, since Blood manifests restrict `ld_flags` `-rpath` to system paths) into AppImage/deb/rpm (Linux), `.app`/`.dmg` (macOS), and MSI/NSIS (Windows once Blood Windows exits experimental).
-- `auro-update`: signed release manifests and atomic rollback (blocked on audited crypto/TLS or `tls.awslc` / `crypto.awslc`).
-- **Exit criterion:** `auro bundle` produces a clean, relocatable artifact tested on a fresh container/VM without Blood or `wgpu-native` preinstalled.
+#### Deferred distribution work
+
+- Native package formats: AppImage/DEB/RPM for Linux, `.app`/`.dmg` for macOS, and MSI/NSIS for Windows.
+- Clean-install Windows validation, and true Windows hot reload once the Blood toolchain supports the host/guest DLL link.
+- `auro-update`: signed release manifests and atomic rollback, pending an audited crypto/TLS foundation.
 
 ### Phase 4 — Extensible
 
