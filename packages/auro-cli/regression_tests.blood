@@ -315,3 +315,26 @@ test "REG-049: Debian target check rejects non-Linux and non-x86_64 builds" {
         assert diagnostics.contains("--deb is Linux-only")
     }
 }
+
+// REG-050: generated Linux scaffold host routes library handles through auro_hot staged tokens.
+test "REG-050: scaffold host uses auro_hot GenerationTable staged tokens" {
+    provide { std.sys.MemFs } {
+        assert scaffold_for("/fresh", .Linux) is .Ok(())
+        let ws = std.sys.Fs.read_text("/fresh/workspace.blood")?
+        assert ws.contains("\"hot\"")
+        let hot_pkg = std.sys.Fs.read_text("/fresh/hot/package.blood")?
+        assert hot_pkg.contains("name: \"auro_hot\"")
+        let hot = std.sys.Fs.read_text("/fresh/hot/lib.blood")?
+        assert hot.contains("namespace auro_hot")
+        assert hot.contains("pub struct GenerationTable")
+        assert hot.contains("pub fn GenerationTable.stage_load")
+        assert hot.contains("pub fn GenerationTable.commit_active")
+        let host_pkg = std.sys.Fs.read_text("/fresh/host/package.blood")?
+        assert host_pkg.contains("Dep { name: \"auro_hot\" }")
+        let host = std.sys.Fs.read_text("/fresh/host/main.blood")?
+        assert host.contains("let table = auro_hot.GenerationTable.new()")
+        assert host.contains("table.stage_load(lib)")
+        assert host.contains("table.commit_active(staged)")
+        assert !host.contains("let retained = Vec.new<u64>()")
+    }
+}

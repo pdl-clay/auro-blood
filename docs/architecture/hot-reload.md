@@ -11,7 +11,7 @@ Auro-Blood uses Blood's native runtime-export and dynamic-library pipeline:
 1. **Host executable (`--dev --export-rt`)** owns:
    - The Blood runtime symbols exported to guest dylibs.
    - The OS window and GPU surface (`ui.Window`), plus the hot-reloadable session state stored behind generation-tagged `std.hot.box_new<T>` handles (`u64`).
-   - Loaded guest library handles, retained for the lifetime of the process. The `auro dev` CLI runs the file watcher (`pkg/watch`) and launches the host; the reusable `auro_hot.GenerationTable` provides the staged promotion contract for hosts that embed it.
+   - Loaded guest library handles, retained for the lifetime of the process. The `auro dev` CLI runs the file watcher (`pkg/watch`) and launches the host; the generated Linux scaffold vendors `auro_hot` and uses its staged promotion contract.
 2. **Guest library (`--dev --emit dylib --state-type <Session>`)** exports `@export` entry points (allowlisted in `ffi.symbols`) containing `draw(s, mut v: ui.View<Msg>)` and `on(mut s, move msg, mut cmds)`.
 3. **Composite `State` + `Msg` ABI Guard:**
    - Adding a button, switch, or shortcut in UI code frequently adds or modifies a variant of `enum Msg` even when `struct State` did not change.
@@ -19,7 +19,7 @@ Auro-Blood uses Blood's native runtime-export and dynamic-library pipeline:
    - In Phase 1, the host boxes a composite session carrier covering **both** `State` and `ui.Scene<Msg>` (or keeps `ui.Scene<Msg>` guest-managed over a `Msg`-erased `ui.Window` handle) so any layout change in `State` **or** `Msg` fails the `std.hot.try_with_box_mut` structural ABI check cleanly.
 4. **Two-Phase Swap (`stage_load` → ABI probe → `commit_active`):**
    - The reusable `auro_hot.GenerationTable` library contract stages a newly opened handle without replacing `active_handle`, then commits only the exact staged generation/handle token after the structural probe succeeds; `REG-005`, `REG-006`, and `REG-040` verify that library contract.
-   - The generated `auro dev` scaffold host currently keeps its own retained `Vec<u64>` and invokes each guest entry directly. It never calls `dlclose`, persists `.auro-dev/snapshot.json` and exits 3 on ABI mismatch, and does not yet route writes through `GenerationTable`'s token-guarded commit path.
+   - The generated Linux `auro dev` scaffold host depends on its vendored `auro_hot` package: it calls `stage_load(lib)` before the structural probe and `commit_active(staged)` only after it succeeds. It never calls `dlclose`, persists `.auro-dev/snapshot.json`, and exits 3 on ABI mismatch.
    - On a probe failure, `classify_probe` returns `ReloadOutcome.AbiMismatch`; the active state stays intact and the scaffold host saves a snapshot and exits 3 so the CLI performs a clean host restart with snapshot restoration.
 5. **In-Memory `AbiMismatch` vs Persisted `SnapshotRestoreOutcome`:**
    - `ReloadOutcome.AbiMismatch` (detected by `std.hot`'s structural hash) is decoupled from `auro_core.SnapshotRestoreOutcome` (`Restored`, `ResetVersionChanged`, `ResetDecodeError`).

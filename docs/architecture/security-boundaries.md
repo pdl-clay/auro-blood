@@ -4,9 +4,9 @@ Initial Phase 5 boundary review (2027-01-01), including the adjacent desktop aut
 
 ## Hot reload and snapshots
 
-`auro dev` builds and loads guest libraries from the application's own workspace, so local project sources are trusted. The `GenerationTable` library contract stages handles before the structural ABI probe and retains them until process exit so `.rodata` pointers stay valid; the generated scaffold host keeps its own retained handle vector, never calls `dlclose`, and exits 3 on ABI mismatch. Snapshot files are local developer artifacts decoded as JSON with an explicit schema version, and malformed or incompatible data falls back to the labelled reset path. There is no remote input or privilege boundary in this path.
+`auro dev` builds and loads guest libraries from the application's own workspace, so local project sources are trusted. The `GenerationTable` library contract stages handles before the structural ABI probe and retains them until process exit so `.rodata` pointers stay valid; generated Linux scaffold hosts vendor `auro_hot`, commit only the exact staged token after a successful probe, never call `dlclose`, and exit 3 on ABI mismatch. Snapshot files are local developer artifacts decoded as JSON with an explicit schema version, and malformed or incompatible data falls back to the labelled reset path. There is no remote input or privilege boundary in this path.
 
-**2027-01-01 finding fixed:** `GenerationTable.commit_active` only checked that a handle existed in the retained set, so forged generation/handle combinations or replayed stale tokens could select an older generation. It now requires the exact staged generation/handle pair and rejects generations at or below the active generation; `REG-040` locks the library invariant. The generated `auro dev` scaffold host currently keeps its own retained handle vector and invokes guest entry points directly; it never `dlclose`s and exits 3 on ABI mismatch, but the staged-token guard is not yet wired into that scaffold host.
+**2027-01-01 finding fixed:** `GenerationTable.commit_active` only checked that a handle existed in the retained set, so forged generation/handle combinations or replayed stale tokens could select an older generation. It now requires the exact staged generation/handle pair and rejects generations at or below the active generation; `REG-040` locks the library invariant. The generated Linux `auro dev` scaffold host now vendors `auro_hot` and wires this staged-token guard into its load/probe/commit path; `REG-050` and `scripts/test-hot-reload.sh` lock the scaffold wiring and runtime behavior.
 
 ## Untrusted plugin RPC
 
@@ -64,6 +64,7 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 - `blood test -k REG-047`
 - `blood test -k REG-048`
 - `blood test -k REG-049`
+- `blood test -k REG-050`
 - `scripts/test-desktop-autostart.sh`
 - `scripts/test-hot-reload.sh`
 - `scripts/test-plugin-rpc.sh`

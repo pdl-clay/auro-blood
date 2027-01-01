@@ -166,7 +166,7 @@ fn format_env_status(name: str, val: Option<str>) -> str {
 }
 
 fn template_workspace() -> str {
-    "Workspace {\n    toolchain: \"${auro_core.BLOOD_PIN}\"\n    members: [\"shared\", \"view\", \"host\"]\n}\n"
+    "Workspace {\n    toolchain: \"${auro_core.BLOOD_PIN}\"\n    members: [\"shared\", \"view\", \"hot\", \"host\"]\n}\n"
 }
 
 fn template_shared_pkg() -> str {
@@ -175,6 +175,113 @@ fn template_shared_pkg() -> str {
 
 fn template_shared_lib() -> str {
     "namespace shared\n\npub const SCHEMA_VERSION: u32 = 1u32\n\n@derive(std.Json, Eq)\npub struct AppState {\n    pub count: u64 = 0\n    pub label: str = \"boot\"\n}\n\n@derive(std.Json, Eq)\npub struct SnapshotEnvelope {\n    pub schema_version: u32\n    pub payload_json: str\n}\n"
+}
+
+fn template_hot_pkg() -> str {
+    "Package {\n    name: \"auro_hot\"\n    version: \"0.1.0\"\n    caps: []\n}\n"
+}
+
+fn template_hot_lib() -> str {
+    """
+namespace auro_hot
+
+/// Outcome of attempting to swap in a newly built guest dylib generation.
+@derive(Copy, Eq)
+pub enum ReloadOutcome {
+    Applied { generation: u64 },
+    AbiMismatch { generation: u64 },
+    LoadFailed,
+}
+
+/// Typed staging token returned by `GenerationTable.stage_load`.
+/// Prevents bare-`u64` parameter swaps and makes committing an unstaged handle impossible.
+@derive(Copy, Eq)
+pub struct StagedGen {
+    pub generation: u64
+    pub handle: u64
+}
+
+/// Tracks loaded guest library handles during a dev session.
+///
+/// Safety invariants (docs/architecture/hot-reload.md):
+/// 1. Prior generations stay mapped (`retained`) for the lifetime of the dev
+///    session so static `str` slices in `.rodata` stored inside host-owned state never
+///    become dangling pointers after a swap.
+/// 2. Handle staging (`stage_load`) is decoupled from promotion (`commit_active`):
+///    an incompatible generation stays retained without replacing `active_handle`.
+/// 3. Active generation only advances; exact staged tokens cannot be forged or replayed.
+pub struct GenerationTable {
+    pub active_gen: u64 = 0
+    next_gen: u64 = 0
+    active_slot: Option<u64> = .None
+    retained: Vec<StagedGen> = Vec.new<StagedGen>()
+}
+
+pub fn GenerationTable.new() -> GenerationTable {
+    GenerationTable {
+        active_gen: 0
+        next_gen: 0
+        active_slot: .None
+        retained: Vec.new<StagedGen>()
+    }
+}
+
+/// Stages a newly `dlopen`'d handle into `retained` without promoting it to active.
+/// Call `commit_active` with the returned `StagedGen` only after the ABI probe succeeds.
+pub fn GenerationTable.stage_load(mut t: GenerationTable, handle: u64) -> Result<StagedGen, ReloadOutcome> {
+    if handle == 0 {
+        return .Err(.LoadFailed)
+    }
+    t.next_gen += 1
+    let staged = StagedGen { generation: t.next_gen, handle }
+    t.retained.push(staged)
+    .Ok(staged)
+}
+
+/// Promotes a previously staged handle to active after its ABI probe succeeds.
+/// Requires the exact staged generation/handle pair and refuses zero, unstaged,
+/// forged, stale, or regressing generation tokens.
+pub fn GenerationTable.commit_active(mut t: GenerationTable, staged: StagedGen) -> ReloadOutcome {
+    if staged.handle == 0 || staged.generation == 0 || staged.generation > t.next_gen {
+        return .LoadFailed
+    }
+    if staged.generation <= t.active_gen {
+        return .LoadFailed
+    }
+    if !t.retained.contains(staged) {
+        return .LoadFailed
+    }
+    t.active_gen = staged.generation
+    t.active_slot = .Some(staged.handle)
+    .Applied { generation: staged.generation }
+}
+
+pub fn GenerationTable.active_handle(t: GenerationTable) -> Option<u64> {
+    t.active_slot
+}
+
+pub fn GenerationTable.retained_count(t: GenerationTable) -> u64 {
+    t.retained.len()
+}
+
+/// Classifies a non-trapping `std.hot.try_with_box_mut` probe result.
+pub fn classify_probe(generation: u64, probe_ok: bool) -> ReloadOutcome {
+    if probe_ok {
+        .Applied { generation }
+    } else {
+        .AbiMismatch { generation }
+    }
+}
+
+/// Returns a stable machine-readable outcome string for JSON reload traces.
+pub fn outcome_label(outcome: ReloadOutcome) -> str {
+    match outcome {
+        .Applied { .. } => "applied"
+        .AbiMismatch { .. } => "abi_mismatch"
+        .LoadFailed => "load_failed"
+    }
+}
+"""
 }
 
 fn template_view_pkg() -> str {
@@ -186,11 +293,139 @@ fn template_view_lib() -> str {
 }
 
 fn template_host_pkg() -> str {
-    "Package {\n    name: \"host\"\n    version: \"0.1.0\"\n    entry: \"host.main\"\n    deps: [Dep { name: \"shared\" }]\n    ffi: Ffi {\n        symbols: [\"dlopen\", \"dlsym\", \"@indirect\"]\n    }\n}\n"
+    "Package {\n    name: \"host\"\n    version: \"0.1.0\"\n    entry: \"host.main\"\n    deps: [Dep { name: \"shared\" }, Dep { name: \"auro_hot\" }]\n    ffi: Ffi {\n        symbols: [\"dlopen\", \"dlsym\", \"@indirect\"]\n    }\n}\n"
 }
 
 fn template_host_lib() -> str {
-    "namespace host\n\nconst SNAPSHOT_PATH: str = \".auro-dev/snapshot.json\"\n\nextern service Dl {\n    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = \"dlopen\"\n    fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = \"dlsym\"\n}\n\nextern service StepFn {\n    @indirect fn call(fp: u64, state_handle: u64) -> u64\n}\n\nfn load_initial_state() -> shared.AppState needs { std.sys.Fs, std.sys.Stdio } {\n    let has_snap = std.sys.Fs.exists(SNAPSHOT_PATH) catch { std.sys.IoError { .. } => false }\n    if !has_snap {\n        return shared.AppState {}\n    }\n    let raw = std.sys.Fs.read_text(SNAPSHOT_PATH) catch {\n        std.sys.IoError { .. } => {\n            std.sys.Stdio.write_out(\"restarted (state reset: snapshot read failed)\\n\") catch { std.sys.IoError { .. } => {} }\n            return shared.AppState {}\n        }\n        std.Malformed { .. } => {\n            std.sys.Stdio.write_out(\"restarted (state reset: snapshot decode failed)\\n\") catch { std.sys.IoError { .. } => {} }\n            return shared.AppState {}\n        }\n    }\n    let env = std.json.decode<shared.SnapshotEnvelope>(raw) catch { std.json.Bad { .. } => {\n        std.sys.Stdio.write_out(\"restarted (state reset: snapshot decode failed)\\n\") catch { std.sys.IoError { .. } => {} }\n        return shared.AppState {}\n    } }\n    if env.schema_version != shared.SCHEMA_VERSION {\n        std.sys.Stdio.write_out(\"restarted (state reset: schema version changed)\\n\") catch { std.sys.IoError { .. } => {} }\n        return shared.AppState {}\n    }\n    let restored = std.json.decode<shared.AppState>(env.payload_json) catch { std.json.Bad { .. } => {\n        std.sys.Stdio.write_out(\"restarted (state reset: snapshot decode failed)\\n\") catch { std.sys.IoError { .. } => {} }\n        return shared.AppState {}\n    } }\n    std.sys.Stdio.write_out(\"restarted (state restored)\\n\") catch { std.sys.IoError { .. } => {} }\n    restored\n}\n\nfn save_snapshot(state_handle: u64) needs { std.sys.Fs } {\n    let payload_json = std.hot.with_box<shared.AppState, str>(state_handle) { s => std.json.encode<shared.AppState>(s) }\n    let env = shared.SnapshotEnvelope { schema_version: shared.SCHEMA_VERSION, payload_json }\n    let encoded = std.json.encode<shared.SnapshotEnvelope>(env)\n    std.sys.write_text(SNAPSHOT_PATH, encoded) catch { std.sys.IoError { .. } => {} }\n}\n\n/// Runs each dylib path passed on argv in order inside the same process.\n/// Never calls `dlclose` on prior generations (keeps `.rodata` string slices valid).\n/// On ABI mismatch, persists `.auro-dev/snapshot.json` and exits 3 (host restart signal).\npub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {\n    let args = std.os.args()\n    if args.len() == 0 {\n        std.sys.Stdio.eprintln(\"usage: host <libview_gen1.so> [libview_gen2.so ...]\")\n        return 2u8\n    }\n    let initial = load_initial_state()\n    provide { std.Unsafe, Dl, StepFn } {\n        let state_handle = std.hot.box_new<shared.AppState>(move initial)\n        defer std.hot.box_drop<shared.AppState>(state_handle)\n        let retained = Vec.new<u64>()\n        let gen: u64 = 0\n        for raw_path in args {\n            gen += 1\n            provide { std.mem.Arena } {\n                let cpath = std.ffi.CStr.from_str(raw_path) catch { _ => {\n                    std.sys.Stdio.eprintln(\"error: invalid path\")\n                    return 2u8\n                } }\n                let lib = Dl.dlopen(cpath, 2i32)\n                if lib == 0 {\n                    std.sys.Stdio.eprintln(\"gen=$${gen} outcome=load_failed path=$${raw_path}\")\n                    return 1u8\n                }\n                retained.push(lib)\n                let sym = Dl.dlsym(lib, c\"step_view\")\n                if sym == 0 {\n                    std.sys.Stdio.eprintln(\"gen=$${gen} outcome=load_failed missing_symbol=step_view\")\n                    return 1u8\n                }\n                let ok = StepFn.call(sym, state_handle)\n                let count = std.hot.with_box<shared.AppState, u64>(state_handle) { s => s.count }\n                let label = std.hot.with_box<shared.AppState, str>(state_handle) { s => s.label.clone() }\n                if ok == 0 {\n                    save_snapshot(state_handle)\n                    std.sys.Stdio.write_out(\"gen=$${gen} outcome=abi_mismatch count=$${count} label=$${label}\\n\") catch { err => {\n                        std.sys.Stdio.eprintln(\"io error: $${err}\")\n                        return 1u8\n                    } }\n                    return 3u8\n                }\n                std.sys.Stdio.write_out(\"gen=$${gen} outcome=applied count=$${count} label=$${label}\\n\") catch { err => {\n                    std.sys.Stdio.eprintln(\"io error: $${err}\")\n                    return 1u8\n                } }\n            }\n        }\n        let _ = retained.len()\n    }\n    0u8\n}\n"
+    """
+namespace host
+
+const SNAPSHOT_PATH: str = ".auro-dev/snapshot.json"
+
+extern service Dl {
+    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+}
+
+extern service StepFn {
+    @indirect fn call(fp: u64, state_handle: u64) -> u64
+}
+
+fn load_initial_state() -> shared.AppState needs { std.sys.Fs, std.sys.Stdio } {
+    let has_snap = std.sys.Fs.exists(SNAPSHOT_PATH) catch { std.sys.IoError { .. } => false }
+    if !has_snap {
+        return shared.AppState {}
+    }
+    let raw = std.sys.Fs.read_text(SNAPSHOT_PATH) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.write_out("restarted (state reset: snapshot read failed)\\n") catch { std.sys.IoError { .. } => {} }
+            return shared.AppState {}
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.write_out("restarted (state reset: snapshot decode failed)\\n") catch { std.sys.IoError { .. } => {} }
+            return shared.AppState {}
+        }
+    }
+    let env = std.json.decode<shared.SnapshotEnvelope>(raw) catch { std.json.Bad { .. } => {
+        std.sys.Stdio.write_out("restarted (state reset: snapshot decode failed)\\n") catch { std.sys.IoError { .. } => {} }
+        return shared.AppState {}
+    } }
+    if env.schema_version != shared.SCHEMA_VERSION {
+        std.sys.Stdio.write_out("restarted (state reset: schema version changed)\\n") catch { std.sys.IoError { .. } => {} }
+        return shared.AppState {}
+    }
+    let restored = std.json.decode<shared.AppState>(env.payload_json) catch { std.json.Bad { .. } => {
+        std.sys.Stdio.write_out("restarted (state reset: snapshot decode failed)\\n") catch { std.sys.IoError { .. } => {} }
+        return shared.AppState {}
+    } }
+    std.sys.Stdio.write_out("restarted (state restored)\\n") catch { std.sys.IoError { .. } => {} }
+    restored
+}
+
+fn save_snapshot(state_handle: u64) needs { std.sys.Fs } {
+    let payload_json = std.hot.with_box<shared.AppState, str>(state_handle) { s => std.json.encode<shared.AppState>(s) }
+    let env = shared.SnapshotEnvelope { schema_version: shared.SCHEMA_VERSION, payload_json }
+    let encoded = std.json.encode<shared.SnapshotEnvelope>(env)
+    std.sys.write_text(SNAPSHOT_PATH, encoded) catch { std.sys.IoError { .. } => {} }
+}
+
+/// Runs each dylib path passed on argv in order inside the same process.
+/// Stages each handle in `auro_hot.GenerationTable` before the structural probe and commits only after it succeeds.
+/// Never calls `dlclose` on prior generations (keeps `.rodata` string slices valid).
+/// On ABI mismatch, persists `.auro-dev/snapshot.json` and exits 3 (host restart signal).
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        std.sys.Stdio.eprintln("usage: host <libview_gen1.so> [libview_gen2.so ...]")
+        return 2u8
+    }
+    let initial = load_initial_state()
+    provide { std.Unsafe, Dl, StepFn } {
+        let state_handle = std.hot.box_new<shared.AppState>(move initial)
+        defer std.hot.box_drop<shared.AppState>(state_handle)
+        let table = auro_hot.GenerationTable.new()
+        let attempt: u64 = 0u64
+        for raw_path in args {
+            attempt += 1u64
+            provide { std.mem.Arena } {
+                let cpath = std.ffi.CStr.from_str(raw_path) catch { _ => {
+                    std.sys.Stdio.eprintln("error: invalid path")
+                    return 2u8
+                } }
+                let lib = Dl.dlopen(cpath, 2i32)
+                if lib == 0 {
+                    std.sys.Stdio.eprintln("gen=$${attempt} outcome=load_failed path=$${raw_path}")
+                    return 1u8
+                }
+                let staged = match table.stage_load(lib) {
+                    .Ok(value) => value
+                    .Err(_) => {
+                        std.sys.Stdio.eprintln("gen=$${attempt} outcome=load_failed stage_failed")
+                        return 1u8
+                    }
+                }
+                let gen = staged.generation
+                let sym = Dl.dlsym(lib, c"step_view")
+                if sym == 0 {
+                    std.sys.Stdio.eprintln("gen=$${gen} outcome=load_failed missing_symbol=step_view")
+                    return 1u8
+                }
+                let ok = StepFn.call(sym, state_handle)
+                let count = std.hot.with_box<shared.AppState, u64>(state_handle) { s => s.count }
+                let label = std.hot.with_box<shared.AppState, str>(state_handle) { s => s.label.clone() }
+                match auro_hot.classify_probe(gen, ok != 0u64) {
+                    .Applied { .. } => {}
+                    .AbiMismatch { .. } => {
+                        save_snapshot(state_handle)
+                        std.sys.Stdio.write_out("gen=$${gen} outcome=abi_mismatch count=$${count} label=$${label}\\n") catch { err => {
+                            std.sys.Stdio.eprintln("io error: $${err}")
+                            return 1u8
+                        } }
+                        return 3u8
+                    }
+                    .LoadFailed => {
+                        std.sys.Stdio.eprintln("gen=$${gen} outcome=load_failed probe_failed")
+                        return 1u8
+                    }
+                }
+                match table.commit_active(staged) {
+                    .Applied { generation } => {
+                        std.sys.Stdio.write_out("gen=$${generation} outcome=applied count=$${count} label=$${label}\\n") catch { err => {
+                            std.sys.Stdio.eprintln("io error: $${err}")
+                            return 1u8
+                        } }
+                    }
+                    _ => {
+                        std.sys.Stdio.eprintln("gen=$${gen} outcome=load_failed commit_rejected")
+                        return 1u8
+                    }
+                }
+            }
+        }
+    }
+    0u8
+}
+"""
 }
 
 @derive(Copy, Eq)
@@ -212,11 +447,14 @@ fn scaffold_for(dir: str, platform: std.os.Os) -> Result<(), ScaffoldError> need
 
     std.sys.Fs.make_dir_all(std.path.join(dir, "shared")) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     std.sys.Fs.make_dir_all(std.path.join(dir, "view")) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.Fs.make_dir_all(std.path.join(dir, "hot")) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     std.sys.Fs.make_dir_all(std.path.join(dir, "host")) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
 
     std.sys.write_text(ws_path, template_workspace()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     std.sys.write_text(std.path.join(dir, "shared/package.blood"), template_shared_pkg()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     std.sys.write_text(std.path.join(dir, "shared/lib.blood"), template_shared_lib()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.write_text(std.path.join(dir, "hot/package.blood"), template_hot_pkg()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.write_text(std.path.join(dir, "hot/lib.blood"), template_hot_lib()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     let windows = platform is .Windows
     std.sys.write_text(std.path.join(dir, "view/package.blood"), if windows { windows_view_pkg() } else { template_view_pkg() }) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     std.sys.write_text(std.path.join(dir, "view/lib.blood"), if windows { windows_view_lib() } else { template_view_lib() }) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
@@ -746,7 +984,7 @@ fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("Usage:\n")?
     std.sys.Stdio.write_out("  blood run auro_cli.main -- <command>\n\n")?
     std.sys.Stdio.write_out("Commands:\n")?
-    std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/host)\n")?
+    std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/hot/host)\n")?
     std.sys.Stdio.write_out("  dev [dir] [--watch]    Reload the native view on Linux; rebuild and restart on Windows\n")?
     std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz/.deb or Windows x86_64 .zip and .blake3 (--entry, --name, --app-version, --out, --wgpu, --deb [Linux only])\n")?
     std.sys.Stdio.write_out("  doctor [--setup-gpu]   Inspect environment or install Linux wgpu-native v29 + wgpu-clang\n")?
