@@ -106,6 +106,8 @@ blood run auro_cli.main -- doctor
 
 To distribute a Linux x86_64 GPU app, follow the [GPU bundle guide](docs/reference/platform-support.md#bundle-a-linux-gpu-app). The destination needs the system graphics libraries and driver, but not Blood or a separate wgpu-native install.
 
+On Windows x86_64, see [Windows development and portable ZIPs](docs/reference/platform-support.md#develop-and-bundle-on-windows). `auro dev --watch` rebuilds and restarts the process instead of reloading it in place.
+
 ---
 
 ## Documentation

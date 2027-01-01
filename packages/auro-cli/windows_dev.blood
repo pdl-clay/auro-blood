@@ -1,0 +1,108 @@
+namespace auro_cli
+
+fn windows_view_pkg() -> str {
+    "Package { name: \"view\", deps: [Dep { name: \"shared\" }] }\n"
+}
+
+fn windows_view_lib() -> str {
+    "namespace view\n\npub fn step(mut state: shared.AppState) {\n    state.count += 1\n    state.label = \"v1\"\n}\n"
+}
+
+fn windows_host_pkg() -> str {
+    "Package { name: \"host\", entry: \"host.main\", deps: [Dep { name: \"shared\" }, Dep { name: \"view\" }], caps: [.Stdio] }\n"
+}
+
+fn windows_host_lib() -> str {
+    "namespace host\n\npub fn main() -> u8 needs { std.sys.Stdio } {\n    let state = shared.AppState {}\n    view.step(mut state)\n    std.sys.Stdio.write_out(\"count=$${state.count} label=$${state.label}\\n\") catch { err => {\n        std.sys.Stdio.eprintln(\"error: $${err}\")\n        return 1u8\n    } }\n    0u8\n}\n"
+}
+
+fn build_windows_host(dir: str, output: str) -> bool needs { std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.Command {
+        args: ["build", "--dev", "host.main", "-o", output.clone()]
+        cwd: dir.clone()
+        stdout: .Inherit
+        stderr: .Inherit
+        ..std.sys.command("blood")
+    }
+    let _ = std.sys.Process.run(cmd) catch { _ => {
+        std.sys.Stdio.eprintln("error: Windows app build failed")
+        return false
+    } }
+    true
+}
+
+fn windows_app_command(dir: str, exe: str) -> std.sys.Command {
+    std.sys.Command { cwd: dir.clone(), stdout: .Inherit, stderr: .Inherit, ..std.sys.command(exe) }
+}
+
+fn run_windows_dev(dir: str) -> u8 needs { std.sys.Process, std.sys.Stdio } {
+    let output = ".auro-dev/host.exe"
+    if !build_windows_host(dir, output) { return 1u8 }
+    let _ = std.sys.Process.run(windows_app_command(dir, output)) catch {
+        std.sys.Nonzero { output } => return match output.status { .Code { code } => code, _ => 1u8 }
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: could not start Windows app")
+            return 1u8
+        }
+    }
+    0u8
+}
+
+fn spawn_windows_app(dir: str, exe: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.spawn_io(windows_app_command(dir, exe), std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: false,
+    })?
+}
+
+fn run_windows_watch(dir: str) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let project = std.sys.Fs.resolve(dir) catch { err => { std.sys.Stdio.eprintln("error: ${err}"); return 1u8 } }
+    let exists = std.sys.Fs.exists(std.path.join(project, "workspace.blood")) catch { std.sys.IoError { .. } => false }
+    if !exists {
+        std.sys.Stdio.eprintln("error: no workspace.blood found in '${dir}'")
+        return 2u8
+    }
+    std.sys.Fs.make_dir_all(std.path.join(project, ".auro-dev")) catch { err => { std.sys.Stdio.eprintln("error: ${err}"); return 1u8 } }
+    let cfg = watch.Config.opencode()
+    cfg.ignore.push(".auro-dev")
+    let w = watch.Watch.open(move cfg) catch { err => { std.sys.Stdio.eprintln("error: ${err}"); return 1u8 } }
+    defer watch.Watch.close(move w)
+    if w.attach(project).is_none() {
+        std.sys.Stdio.eprintln("error: could not watch '${dir}'")
+        return 1u8
+    }
+    let session = std.perf.now_ns()
+    let gen = 1u64
+    let exe = ".auro-dev/host-${session}-${gen}.exe"
+    if !build_windows_host(project, exe) { return 1u8 }
+    let child = spawn_windows_app(project, exe) catch { err => { std.sys.Stdio.eprintln("error: ${err}"); return 1u8 } }
+    std.sys.Stdio.eprintln("watching '${dir}' (Windows rebuild and restart; Ctrl+C to stop)")
+    let batch: Vec<watch.Event> = []
+    while true {
+        let _ = w.next_batch(mut batch, 250u64) catch { err => {
+            std.sys.IoChild.abort(move child)
+            std.sys.Stdio.eprintln("error: watcher failed: ${err}")
+            return 1u8
+        } }
+        let changed = false
+        for ev in batch {
+            if is_blood_source_event(ev.path) { changed = true }
+        }
+        batch.clear()
+        if !changed { continue }
+        gen += 1u64
+        let next = ".auro-dev/host-${session}-${gen}.exe"
+        if !build_windows_host(project, next) { continue }
+        std.sys.IoChild.abort(move child)
+        std.sys.Fs.remove(std.path.join(project, exe)) catch { err => {
+            std.sys.Stdio.eprintln("warning: could not remove previous Windows build: ${err}")
+        } }
+        child = spawn_windows_app(project, next) catch { err => {
+            std.sys.Stdio.eprintln("error: could not restart Windows app: ${err}")
+            return 1u8
+        } }
+        exe = next.clone()
+        std.sys.Stdio.eprintln("restarted (Windows rebuild; in-memory state reset)")
+    }
+    std.sys.IoChild.abort(move child)
+    0u8
+}

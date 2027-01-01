@@ -9,7 +9,7 @@ namespace auro_cli
 test "REG-002: run_dev accepts relative project directory without failing under MemFs + Process.Test" {
     provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Stdio.Capture } {
         assert scaffold_project("demo") is .Ok(())
-        let code = run_dev("demo")
+        let code = run_dev_for("demo", .Linux)
         assert code == 0u8
         assert std.sys.Fs.exists("demo/.auro-dev")?
         let out = std.sys.Stdio.Capture.stdout_text()?
@@ -148,7 +148,7 @@ test "REG-024: cached wgpu headers alone do not make doctor or GPU bundling read
             out_dir: "/dist"
             include_wgpu: true
         }
-        let code = run_bundle(move req)
+        let code = run_bundle(move req, .Linux)
         assert code == 1u8
         assert !std.sys.Fs.exists("/dist/.auro-bundle-stage")?
         let diagnostics = std.sys.Stdio.Capture.stderr_text()?
@@ -176,4 +176,16 @@ test "REG-031: bundle accepts an app version and rejects a missing option value"
     assert parse_command(["bundle", "--app-version"]) is .Unknown { .. }
     assert parse_command(["bundle", "--app-version", ""]) is .Unknown { .. }
     assert parse_command(["bundle", "--app-version", "--wgpu"]) is .Unknown { .. }
+}
+
+test "REG-032: Windows scaffold has a standalone host and no POSIX loader" {
+    provide { std.sys.MemFs } {
+        assert scaffold_for("/win", .Windows) is .Ok(())
+        let pkg = std.sys.Fs.read_text("/win/host/package.blood")?
+        let source = std.sys.Fs.read_text("/win/host/main.blood")?
+        assert pkg.contains("name: \"view\"")
+        assert !pkg.contains("dlopen")
+        assert source.contains("view.step")
+        assert !source.contains("dlsym")
+    }
 }

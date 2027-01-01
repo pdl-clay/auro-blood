@@ -6,7 +6,29 @@ Auro-Blood tracks upstream Blood (`0.0.28`) and `pkg/ui` honestly from day one.
 |---|---|---|---|---|
 | **Linux x86_64** (Wayland / X11) | Supported (CI, Clang 16+) | Vulkan via `wgpu-native v29` + FreeType/HarfBuzz (requires Clang 19+; no a11y / Wayland IME yet) | **Verified** (~200 ms logic / ~693 ms UI tweak) | Upstream stub (`Unsupported`); Linux XDG Portals planned in Phase 2 |
 | **macOS arm64** (15.0+) | Supported (upstream CI) | Metal + CoreText (most mature upstream; Xcode CLT 16.3+) | Supported (`--export-rt` + Mach-O dylib) | File dialogs, notifications, dock badge, Keychain via upstream `ui.desktop` |
-| **Windows x86_64** | **Experimental** (`0.x`) | Direct3D 12 + DirectWrite (experimental) | Experimental (recent COFF `dllexport` fixes) | Partial (upstream file dialogs/links; experimental app-scoped keychain lookup/delete via `auro-desktop-windows`; no notifications) |
+| **Windows x86_64** | **Experimental** (`0.x`) | Direct3D 12 + DirectWrite (experimental) | Rebuild and restart with `auro dev --watch`; in-process reload unavailable in Blood `0.0.28` | Partial (upstream file dialogs/links; experimental app-scoped keychain lookup/delete via `auro-desktop-windows`; no notifications) |
+
+## Develop and bundle on Windows
+
+Use Blood `0.0.28`, Clang 19+ and a Visual Studio developer shell for the Windows SDK/CRT. Keep the checkout, compiler cache and temporary files on a local NTFS volume. Build the CLI and use a Windows scaffold:
+
+```powershell
+blood build auro_cli.main -o auro.exe
+.\auro.exe new demo
+.\auro.exe dev demo --watch
+```
+
+`dev` builds and runs `host.main`. In watch mode a successful rebuild replaces the previous process; a failed build leaves it alone. Windows scaffolds do not use the POSIX loader or restore in-memory state after restarting. Existing Linux scaffolds must replace the loader-based `host.main` with a regular Windows entry point.
+
+```powershell
+.\auro.exe bundle demo --name demo --app-version 0.1.0 --out dist
+Expand-Archive .\dist\demo-0.1.0-windows-x86_64.zip .\unpacked
+.\unpacked\demo.exe
+```
+
+The Windows 11 builder uses the system `tar.exe` (bsdtar) to write a ZIP, alongside a BLAKE3 sidecar. The ZIP contains the executable and `bundle-manifest.json`; the target does not need Blood or Clang. The ZIP does not install prerequisites or copy third-party DLLs or assets. Use an entry that only needs built-in Windows libraries, such as a Direct3D app. `--wgpu` is Linux-only.
+
+Run `scripts/test-windows.ps1 -Auro .\auro.exe` from the Windows developer shell to exercise restart, recovery after a failed edit, and execution from the extracted ZIP.
 
 ## Windows Credential Manager
 
