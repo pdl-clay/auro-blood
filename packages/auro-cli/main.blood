@@ -842,22 +842,26 @@ fn bundle_error_reason(err: auro_bundle.BundleError, windows: bool) -> str {
         .MalformedManifest => "malformed bundle manifest"
         .BuildFailed { .. } => "release build failed"
         .MissingWgpuSdk => if windows { "--wgpu is Linux-only; Windows builds use their native renderer" } else { "wgpu-native SDK required" }
-        .InspectFailed => "could not inspect the GPU binary; check that readelf from binutils is available"
+        .InspectFailed { .. } => "could not inspect the GPU binary; check that readelf from binutils is available"
         .MissingWgpuLink => "binary does not link libwgpu_native.so; check the app's native UI entry and Linux window development headers"
         .UnsupportedTarget => "unsupported bundle target"
-        .ArchiveFailed => "archive creation failed"
+        .ArchiveFailed { .. } => "archive creation failed"
         .IoFailed => "filesystem or process I/O failed"
+    }
+}
+
+fn report_bundle_detail(reason: str, detail: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error: bundle failed (${reason})")
+    if !detail.is_empty() {
+        std.sys.Stdio.eprintln(escape_env_value(detail))
     }
 }
 
 fn report_bundle_error(err: auro_bundle.BundleError, windows: bool) needs { std.sys.Stdio } {
     match err {
-        .BuildFailed { detail } => {
-            std.sys.Stdio.eprintln("error: bundle failed (release build failed)")
-            if !detail.is_empty() {
-                std.sys.Stdio.eprintln(escape_env_value(detail))
-            }
-        }
+        .BuildFailed { detail } => report_bundle_detail("release build failed", detail)
+        .InspectFailed { detail } => report_bundle_detail("could not inspect the GPU binary; check that readelf from binutils is available", detail)
+        .ArchiveFailed { detail } => report_bundle_detail("archive creation failed", detail)
         other => std.sys.Stdio.eprintln("error: bundle failed (${bundle_error_reason(other, windows)})")
     }
 }

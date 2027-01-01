@@ -17,9 +17,9 @@ pub enum BundleError {
     MalformedManifest,
     BuildFailed { detail: str },
     MissingWgpuSdk,
-    InspectFailed,
+    InspectFailed { detail: str },
     MissingWgpuLink,
-    ArchiveFailed,
+    ArchiveFailed { detail: str },
     IoFailed,
 }
 
@@ -456,12 +456,11 @@ fn build_linux_bundle_stage(
         .Some(prefix) => {
             let inspection = std.sys.Command {
                 args: ["LC_ALL=C", "readelf", "--dynamic", "--wide", raw_bin_abs]
-                stderr: .Inherit
                 ..std.sys.command("env")
             }
             let elf = std.sys.Process.run(inspection) catch {
-                std.sys.IoError { .. } => return .Err(.InspectFailed)
-                std.sys.Nonzero { .. } => return .Err(.InspectFailed)
+                std.sys.IoError { .. } => return .Err(.InspectFailed { detail: "" })
+                std.sys.Nonzero { output } => return .Err(.InspectFailed { detail: output.stderr })
             }
             let linked = for line in elf.stdout.lines() {
                 if line.contains("(NEEDED)") && line.trim().ends_with("[libwgpu_native.so]") {
@@ -507,8 +506,8 @@ fn build_linux_bundle_stage(
         ..std.sys.command("tar")
     }
     let _ = std.sys.Process.run(tar_cmd) catch {
-        std.sys.IoError { .. } => return .Err(.ArchiveFailed)
-        std.sys.Nonzero { .. } => return .Err(.ArchiveFailed)
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed { detail: "" })
+        std.sys.Nonzero { output } => return .Err(.ArchiveFailed { detail: output.stderr })
     }
 
     let archive_bytes = std.sys.Fs.read(archive_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }

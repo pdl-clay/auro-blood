@@ -27,10 +27,12 @@ fn write_windows_archive(out: str, stage: str, spec: BundleSpec, binary: str) ->
     let tar = std.sys.Command {
         args: ["-a", "-cf", temp_zip.clone(), "--", binary.clone(), "bundle-manifest.json"]
         cwd: stage.clone()
-        stderr: .Inherit
         ..std.sys.command("tar.exe")
     }
-    let _ = std.sys.Process.run(tar) catch { err => return .Err(.ArchiveFailed) }
+    let _ = std.sys.Process.run(tar) catch {
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed { detail: "" })
+        std.sys.Nonzero { output } => return .Err(.ArchiveFailed { detail: output.stderr })
+    }
     let zip_bytes = std.sys.Fs.read(temp_zip) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     let archive_blake3 = hash_bytes_blake3_hex(zip_bytes.view_of())
     let archive_path = std.path.join(out, name)

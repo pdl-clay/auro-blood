@@ -369,3 +369,16 @@ test "REG-054: bundle flags reject option-like values" {
     assert parse_command(["bundle", "demo", "--entry", "--out", "dist"]) is .Unknown { .. }
     assert parse_command(["bundle", "--entry", "demo.main", "--name", "demo", "--out", "dist"]) is .Bundle { .. }
 }
+
+// REG-056: bundle reporting escapes inspect and archive tool diagnostics.
+test "REG-056: bundle error reporting escapes inspect and archive diagnostics" {
+    provide { std.sys.Stdio.Capture } {
+        report_bundle_error(.InspectFailed { detail: env_marked_text("inspect", 0x1bu32, "[31m\nx") }, false)
+        report_bundle_error(.ArchiveFailed { detail: env_marked_text("archive", 0x202eu32, "\nx") }, false)
+        let diagnostics = std.sys.Stdio.Capture.stderr_text()?
+        assert diagnostics.contains("error: bundle failed (could not inspect the GPU binary; check that readelf from binutils is available)\ninspect\\u001b[31m\\u000ax\n")
+        assert diagnostics.contains("error: bundle failed (archive creation failed)\narchive\\u202e\\u000ax\n")
+        assert !diagnostics.contains(env_marked_text("", 0x1bu32, ""))
+        assert !diagnostics.contains(env_marked_text("", 0x202eu32, ""))
+    }
+}

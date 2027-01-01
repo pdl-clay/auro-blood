@@ -103,6 +103,27 @@ pub fn main() -> u8 {
 }
 EOF
 (cd "$WORK/project" && blood pkg fetch)
+mkdir -p "$WORK/fakebin"
+cat > "$WORK/fakebin/readelf" <<'SH'
+#!/bin/sh
+printf '\033[31mfake readelf failed\n' >&2
+exit 1
+SH
+chmod +x "$WORK/fakebin/readelf"
+set +e
+PATH="$WORK/fakebin:$PATH" BLOOD_CPU=generic blood run auro_cli.main -- bundle "$WORK/project" \
+    --entry gpu_smoke.main --name gpu-inspect --out "$WORK/inspect-out" --wgpu \
+    >"$WORK/inspect.out" 2>"$WORK/inspect.err"
+INSPECT_RC=$?
+set -e
+[ "$INSPECT_RC" -ne 0 ] || { echo 'Expected fake readelf failure' >&2; exit 1; }
+grep -q 'could not inspect the GPU binary' "$WORK/inspect.err"
+grep -qF '\u001b' "$WORK/inspect.err"
+if grep -q $'\033' "$WORK/inspect.err"; then
+    echo 'Bundle inspect diagnostics leaked a raw ESC byte' >&2
+    exit 1
+fi
+test ! -e "$WORK/inspect-out/.auro-bundle-stage"
 out=${AURO_GPU_TEST_OUT:-"$WORK/out"}
 BLOOD_CPU=generic blood run auro_cli.main -- bundle "$WORK/project" \
     --entry gpu_smoke.main --name gpu-smoke --out "$out" --wgpu
