@@ -1,0 +1,81 @@
+namespace auro_desktop_windows
+
+// Append-only regression suite; see AGENTS.md.
+test "REG-028: Windows credential target separates apps and case-sensitive keys" {
+    assert credential_target("app", "svc", "acct") == .Ok("auro:keychain:v1/617070/737663/61636374")
+    assert credential_target("app", "a/b", "c") != credential_target("app", "a", "b/c")
+    assert credential_target("app", "svc", "acct") != credential_target("APP", "svc", "acct")
+    assert credential_target("app", "svc", "acct") != credential_target("app", "svc", "ACCT")
+}
+
+test "REG-029: Windows keychain rejects invalid names and preserves valid UTF-8 secrets" {
+    assert credential_target("", "svc", "acct") is .Err(.InvalidArgument)
+    assert credential_target("app", "svc\0hidden", "acct") is .Err(.InvalidArgument)
+    assert credential_target("app", "svc", "acct\n") is .Err(.InvalidArgument)
+    let overlong = std.text.repeat("a", 16384)
+    assert credential_target("app", "svc", overlong) is .Err(.InvalidArgument)
+    assert decode_credential_blob(std.bytes.of_str(" ç ").view_of()) == .Ok(" ç ")
+    assert decode_credential_blob([]) == .Ok("")
+    assert decode_credential_blob([0xffu8]) is .Err(.BackendFailed)
+}
+
+@target(os: "windows")
+test "REG-030: Windows keychain reads and removes only its own synthetic credential" {
+    provide { std.Unsafe, windows_sys_crypto.Advapi32, windows_sys_core.Kernel32 } {
+        let service = "native-regression"
+        let pid = windows_sys_core.win32.system.threading.get_current_process_id()
+        let nonce = std.perf.now_ns()
+        let account = "${pid}-${nonce}"
+        let app = "org.auro-blood.regression"
+        let other = "org.auro-blood.regression.other"
+        let secret = "synthetic ç credential"
+        let target = target_utf16(app, service, account)?
+        let heap = windows_sys_core.win32.system.memory.get_process_heap()
+        let memory = match windows_sys_core.win32.system.memory.heap_alloc(heap, 0u32, target.len() * 2u64 + secret.len()) {
+            .Some(ptr) => ptr,
+            .None => { assert false; return }
+        }
+        defer release_fixture_memory(heap, memory)
+        let target_ptr = std.ffi.MutPtr.from_raw<u16>(memory.raw())
+        for i in 0..target.len() {
+            target_ptr.write_at(i, target.get(i)?)
+        }
+        for i in 0..secret.len() {
+            memory.write_at(target.len() * 2u64 + i, secret.byte(i))
+        }
+        let fixture = windows_sys_crypto.win32.security.credentials.CredentialW {
+            r#type: windows_sys_crypto.win32.security.credentials.CRED_TYPE_GENERIC,
+            target_name: memory.raw(),
+            credential_blob_size: secret.len().to_u32(),
+            credential_blob: memory.raw() + target.len() * 2u64,
+            persist: windows_sys_crypto.win32.security.credentials.CRED_PERSIST_SESSION,
+        }
+        provide { WindowsKeychain(app) } {
+            assert auro_desktop.KeychainHost.lookup_secret(service, account) == .Ok(.None)
+        }
+        let written = windows_sys_crypto.win32.security.credentials.cred_write_w(mut fixture, 0u32)
+        assert written != 0i32
+        defer remove_fixture(target.view_of())
+        provide { WindowsKeychain(other) } {
+            assert auro_desktop.KeychainHost.lookup_secret(service, account) == .Ok(.None)
+            assert auro_desktop.KeychainHost.delete_secret(service, account) == .Ok(false)
+        }
+        provide { WindowsKeychain(app) } {
+            assert auro_desktop.KeychainHost.lookup_secret(service, account) == .Ok(.Some(secret))
+            assert auro_desktop.KeychainHost.delete_secret(service, account) == .Ok(true)
+            assert auro_desktop.KeychainHost.lookup_secret(service, account) == .Ok(.None)
+            assert auro_desktop.KeychainHost.delete_secret(service, account) == .Ok(false)
+        }
+    }
+}
+
+fn release_fixture_memory(heap: windows_core.HeapHandle, memory: std.ffi.MutPtr<u8>)
+    needs { windows_sys_core.Kernel32 } {
+    let _ = windows_sys_core.win32.system.memory.heap_free(heap, 0u32, .Some(memory))
+}
+
+fn remove_fixture(target: [u16]) needs { windows_sys_crypto.Advapi32 } {
+    let _ = windows_sys_crypto.win32.security.credentials.cred_delete_w(
+        target, windows_sys_crypto.win32.security.credentials.CRED_TYPE_GENERIC, 0u32,
+    )
+}

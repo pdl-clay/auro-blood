@@ -26,6 +26,7 @@
 - [packages/auro-core/lib.blood](packages/auro-core/lib.blood): `AppConfig` validation, versioned `SnapshotEnvelope` (`encode_snapshot`/`decode_snapshot`), `ReloadTrace` JSON, `restart_label`, and unit tests.
 - [packages/auro-hot/lib.blood](packages/auro-hot/lib.blood): `GenerationTable` (`stage_load` / `commit_active` + `.rodata` retention), `ReloadOutcome`, `classify_probe`, `outcome_label`, and unit tests.
 - [packages/auro-desktop/lib.blood](packages/auro-desktop/lib.blood): `DesktopHost` (`open_file`, `save_file`, `notify`, `open_url`, `reveal_path`), `KeychainHost` (`LinuxSecretService` + `Memory`), XDG `AutostartEntry`, `validate_external_url`, and linear `acquire_single_instance` lock.
+- [packages/auro-desktop-windows/lib.blood](packages/auro-desktop-windows/lib.blood): Optional Windows x86_64 `WindowsKeychain` layer for app-scoped generic credential lookup and deletion.
 - [packages/auro-bundle/lib.blood](packages/auro-bundle/lib.blood): Relocatable Linux AppDir + `.tar.gz` + BLAKE3 bundler (`BundleSpec`, `stage_appdir`, `build_linux_bundle`, `$ORIGIN/../lib` `BLOOD_CC` wrapper).
 - [examples/log-viewer/README.md](examples/log-viewer/README.md): Phase 2 two-window reference app (Log Viewer + Settings) tested headlessly in CI.
 - [packages/auro-cli/main.blood](packages/auro-cli/main.blood): CLI entry (`auro_cli.main` -> `u8`) implementing `new <dir>`, `dev [dir] [--watch]`, `bundle [dir] [flags]`, `doctor [--setup-gpu]`, `version`, and `help`.
