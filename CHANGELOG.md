@@ -58,7 +58,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `.github/dependabot.yml`, `.github/CODEOWNERS`, YAML issue forms, and PR template.
 
 ### Fixed
-- CLI diagnostics for the managed GPU SDK now use fixed `~/.cache/auro/wgpu-native` text and a copyable `$HOME`-relative export command, and escape untrusted tool/error output across doctor, GPU setup, and bundle errors.
+- CLI diagnostics for the managed GPU SDK now use fixed `~/.cache/auro/wgpu-native` text and a copyable `$HOME`-relative export command, and escape untrusted tool/error output across doctor, GPU setup, bundle errors, dev build failures, watcher errors, and user-supplied path/argument diagnostics; `REG-051` and `scripts/test-hot-reload.sh` lock the escaping.
 - GPU Debian packages now install the executable and renderer under app-private `/usr/lib/<app>/bin` and `/usr/lib/<app>/lib` with a `/usr/bin/<app>` launcher, so multiple packages do not conflict over `libwgpu_native.so`; package directories are normalized to `0755` and non-x86_64 ELF payloads are rejected.
 - `--deb` rejects non-Linux and non-x86_64 hosts before creating output, and Debian metadata rejects empty version revisions and names outside the shared bundle-name rules.
 - Generated Linux bundle desktop entries now escape literal backslashes in `Name` values per the Desktop Entry specification.

@@ -479,7 +479,7 @@ fn build_host(dir: str) -> u8 needs { std.sys.Process, std.sys.Stdio } {
             return 1u8
         }
         std.sys.Nonzero { output } => {
-            std.sys.Stdio.eprintln("error: host build failed:\n${output.stderr}")
+            std.sys.Stdio.eprintln(format_tool_failure("host build", output.stderr))
             return 1u8
         }
     }
@@ -500,7 +500,7 @@ fn build_and_run_gen(dir: str, gen: u64) -> u8 needs { std.sys.Process, std.sys.
             return 1u8
         }
         std.sys.Nonzero { output } => {
-            std.sys.Stdio.eprintln("error: guest dylib build failed:\n${output.stderr}")
+            std.sys.Stdio.eprintln(format_tool_failure("guest dylib build", output.stderr))
             return 1u8
         }
     }
@@ -529,7 +529,7 @@ fn build_and_run_gen(dir: str, gen: u64) -> u8 needs { std.sys.Process, std.sys.
                 }
                 _ => {
                     outcome_str = auro_hot.outcome_label(.LoadFailed)
-                    std.sys.Stdio.eprintln("error: host failed:\n${output.stderr}")
+                    std.sys.Stdio.eprintln(format_tool_failure("host", output.stderr))
                     exit_code = 1u8
                 }
             }
@@ -555,12 +555,12 @@ fn build_and_run_gen(dir: str, gen: u64) -> u8 needs { std.sys.Process, std.sys.
     let trace_line = auro_core.format_trace_json(trace)
     if host_stdout.len() > 0 {
         std.sys.Stdio.write_out(host_stdout) catch { err => {
-            std.sys.Stdio.eprintln("error: failed to write host output: ${err}")
+            std.sys.Stdio.eprintln(escape_env_value("error: failed to write host output: ${err}"))
             return 1u8
         } }
     }
     std.sys.Stdio.write_out("${trace_line}\n") catch { err => {
-        std.sys.Stdio.eprintln("error: failed to write trace: ${err}")
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to write trace: ${err}"))
         return 1u8
     } }
     exit_code
@@ -574,12 +574,12 @@ fn run_dev_for(dir: str, platform: std.os.Os) -> u8 needs { std.sys.Fs, std.sys.
     let ws_path = std.path.join(dir, "workspace.blood")
     let exists = std.sys.Fs.exists(ws_path) catch { std.sys.IoError { .. } => false }
     if !exists {
-        std.sys.Stdio.eprintln("error: no workspace.blood found in '${dir}'")
+        std.sys.Stdio.eprintln("error: no workspace.blood found in '${escape_env_value(dir)}'")
         return 2u8
     }
     let out_dir = std.path.join(dir, ".auro-dev")
     std.sys.Fs.make_dir_all(out_dir) catch { err => {
-        std.sys.Stdio.eprintln("error: could not create ${out_dir}: ${err}")
+        std.sys.Stdio.eprintln(escape_env_value("error: could not create ${out_dir}: ${err}"))
         return 1u8
     } }
 
@@ -604,7 +604,7 @@ fn run_dev_watch(dir: str) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Fs,
     }
     let cfg = watch.Config.opencode()
     let w = watch.Watch.open(move cfg) catch { err => {
-        std.sys.Stdio.eprintln("error: failed to open file watcher: ${err}")
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to open file watcher: ${err}"))
         return 1u8
     } }
     defer watch.Watch.close(move w)
@@ -613,8 +613,8 @@ fn run_dev_watch(dir: str) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Fs,
     let shared_dir = std.path.join(dir, "shared")
     let _ = w.attach(view_dir)
     let _ = w.attach(shared_dir)
-    std.sys.Stdio.write_out("watching '${dir}/view' and '${dir}/shared' (Ctrl+C to stop)...\n") catch { err => {
-        std.sys.Stdio.eprintln("error: failed to write watcher banner: ${err}")
+    std.sys.Stdio.write_out("watching '${escape_env_value(dir)}/view' and '${escape_env_value(dir)}/shared' (Ctrl+C to stop)...\n") catch { err => {
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to write watcher banner: ${err}"))
         return 1u8
     } }
 
@@ -622,7 +622,7 @@ fn run_dev_watch(dir: str) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Fs,
     let gen: u64 = 1u64
     while true {
         let n = w.next_batch(mut batch, 250u64) catch { err => {
-            std.sys.Stdio.eprintln("error: watcher failed: ${err}")
+            std.sys.Stdio.eprintln(escape_env_value("error: watcher failed: ${err}"))
             return 1u8
         } }
         if n == 0u64 {
@@ -936,35 +936,35 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
                 .None => .None
             }
             std.sys.Stdio.write_out("bundled ${out.manifest.app_name} (${out.manifest.target})\n") catch { err => {
-                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                 return 1u8
             } }
             if !out.appdir_path.is_empty() {
-                std.sys.Stdio.write_out("  appdir:   ${out.appdir_path}\n") catch { err => {
-                    std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                std.sys.Stdio.write_out("  appdir:   ${escape_env_value(out.appdir_path)}\n") catch { err => {
+                    std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                     return 1u8
                 } }
             }
-            std.sys.Stdio.write_out("  archive:  ${out.archive_path}\n") catch { err => {
-                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+            std.sys.Stdio.write_out("  archive:  ${escape_env_value(out.archive_path)}\n") catch { err => {
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                 return 1u8
             } }
-            std.sys.Stdio.write_out("  checksum: ${out.checksum_path}\n") catch { err => {
-                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+            std.sys.Stdio.write_out("  checksum: ${escape_env_value(out.checksum_path)}\n") catch { err => {
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                 return 1u8
             } }
             std.sys.Stdio.write_out("  blake3:   ${out.archive_blake3}\n") catch { err => {
-                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                 return 1u8
             } }
             match deb {
                 .Some(d) => {
-                    std.sys.Stdio.write_out("  deb:      ${d.deb_path}\n") catch { err => {
-                        std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                    std.sys.Stdio.write_out("  deb:      ${escape_env_value(d.deb_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                         return 1u8
                     } }
-                    std.sys.Stdio.write_out("  deb-sum:  ${d.checksum_path}\n") catch { err => {
-                        std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                    std.sys.Stdio.write_out("  deb-sum:  ${escape_env_value(d.checksum_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                         return 1u8
                     } }
                 }
@@ -998,18 +998,18 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
         .New { dir } => {
             match scaffold_project(dir) {
                 .Ok(()) => {
-                    std.sys.Stdio.write_out("created Auro-Blood workspace in '${dir}'\n") catch { err => {
-                        std.sys.Stdio.eprintln("error: failed to write output: ${err}")
+                    std.sys.Stdio.write_out("created Auro-Blood workspace in '${escape_env_value(dir)}'\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write output: ${err}"))
                         return 1u8
                     } }
                     0u8
                 }
                 .Err(.AlreadyExists) => {
-                    std.sys.Stdio.eprintln("error: '${dir}/workspace.blood' already exists; refusing to overwrite")
+                    std.sys.Stdio.eprintln("error: '${escape_env_value(dir)}/workspace.blood' already exists; refusing to overwrite")
                     1u8
                 }
                 .Err(.IoFailed) => {
-                    std.sys.Stdio.eprintln("error: failed to scaffold '${dir}'")
+                    std.sys.Stdio.eprintln("error: failed to scaffold '${escape_env_value(dir)}'")
                     1u8
                 }
             }
@@ -1032,7 +1032,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
                 run_doctor_setup_gpu()
             } else {
                 run_doctor() catch { err => {
-                    std.sys.Stdio.eprintln("error: failed to write doctor output: ${err}")
+                    std.sys.Stdio.eprintln(escape_env_value("error: failed to write doctor output: ${err}"))
                     return 1u8
                 } }
                 0u8
@@ -1040,20 +1040,20 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
         }
         .Version => {
             std.sys.Stdio.write_out("auro-blood ${auro_core.AURO_VERSION} (blood ${auro_core.BLOOD_PIN})\n") catch { err => {
-                std.sys.Stdio.eprintln("error: failed to write version output: ${err}")
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write version output: ${err}"))
                 return 1u8
             } }
             0u8
         }
         .Help => {
             run_help() catch { err => {
-                std.sys.Stdio.eprintln("error: failed to write help output: ${err}")
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write help output: ${err}"))
                 return 1u8
             } }
             0u8
         }
         .Unknown { arg } => {
-            std.sys.Stdio.eprintln("error: unknown argument '${arg}'. Run with 'help' for usage.")
+            std.sys.Stdio.eprintln("error: unknown argument '${escape_env_value(arg)}'. Run with 'help' for usage.")
             2u8
         }
     }

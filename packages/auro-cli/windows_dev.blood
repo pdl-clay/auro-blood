@@ -55,32 +55,32 @@ fn spawn_windows_app(dir: str, exe: str) -> std.sys.IoChild needs { std.sys.Proc
 }
 
 fn run_windows_watch(dir: str) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let project = std.sys.Fs.resolve(dir) catch { err => { std.sys.Stdio.eprintln("error: ${err}"); return 1u8 } }
+    let project = std.sys.Fs.resolve(dir) catch { err => { std.sys.Stdio.eprintln(escape_env_value("error: ${err}")); return 1u8 } }
     let exists = std.sys.Fs.exists(std.path.join(project, "workspace.blood")) catch { std.sys.IoError { .. } => false }
     if !exists {
-        std.sys.Stdio.eprintln("error: no workspace.blood found in '${dir}'")
+        std.sys.Stdio.eprintln("error: no workspace.blood found in '${escape_env_value(dir)}'")
         return 2u8
     }
-    std.sys.Fs.make_dir_all(std.path.join(project, ".auro-dev")) catch { err => { std.sys.Stdio.eprintln("error: ${err}"); return 1u8 } }
+    std.sys.Fs.make_dir_all(std.path.join(project, ".auro-dev")) catch { err => { std.sys.Stdio.eprintln(escape_env_value("error: ${err}")); return 1u8 } }
     let cfg = watch.Config.opencode()
     cfg.ignore.push(".auro-dev")
-    let w = watch.Watch.open(move cfg) catch { err => { std.sys.Stdio.eprintln("error: ${err}"); return 1u8 } }
+    let w = watch.Watch.open(move cfg) catch { err => { std.sys.Stdio.eprintln(escape_env_value("error: ${err}")); return 1u8 } }
     defer watch.Watch.close(move w)
     if w.attach(project).is_none() {
-        std.sys.Stdio.eprintln("error: could not watch '${dir}'")
+        std.sys.Stdio.eprintln("error: could not watch '${escape_env_value(dir)}'")
         return 1u8
     }
     let session = std.perf.now_ns()
     let gen = 1u64
     let exe = ".auro-dev/host-${session}-${gen}.exe"
     if !build_windows_host(project, exe) { return 1u8 }
-    let child = spawn_windows_app(project, exe) catch { err => { std.sys.Stdio.eprintln("error: ${err}"); return 1u8 } }
-    std.sys.Stdio.eprintln("watching '${dir}' (Windows rebuild and restart; Ctrl+C to stop)")
+    let child = spawn_windows_app(project, exe) catch { err => { std.sys.Stdio.eprintln(escape_env_value("error: ${err}")); return 1u8 } }
+    std.sys.Stdio.eprintln("watching '${escape_env_value(dir)}' (Windows rebuild and restart; Ctrl+C to stop)")
     let batch: Vec<watch.Event> = []
     while true {
         let _ = w.next_batch(mut batch, 250u64) catch { err => {
             std.sys.IoChild.abort(move child)
-            std.sys.Stdio.eprintln("error: watcher failed: ${err}")
+            std.sys.Stdio.eprintln(escape_env_value("error: watcher failed: ${err}"))
             return 1u8
         } }
         let changed = false
@@ -94,10 +94,10 @@ fn run_windows_watch(dir: str) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys
         if !build_windows_host(project, next) { continue }
         std.sys.IoChild.abort(move child)
         std.sys.Fs.remove(std.path.join(project, exe)) catch { err => {
-            std.sys.Stdio.eprintln("warning: could not remove previous Windows build: ${err}")
+            std.sys.Stdio.eprintln(escape_env_value("warning: could not remove previous Windows build: ${err}"))
         } }
         child = spawn_windows_app(project, next) catch { err => {
-            std.sys.Stdio.eprintln("error: could not restart Windows app: ${err}")
+            std.sys.Stdio.eprintln(escape_env_value("error: could not restart Windows app: ${err}"))
             return 1u8
         } }
         exe = next.clone()

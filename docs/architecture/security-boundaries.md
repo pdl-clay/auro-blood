@@ -40,7 +40,7 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 
 `auro doctor` prints the pinned toolchain, selected environment variables (`BLOOD_CC`, `WAYLAND_DISPLAY`, `DISPLAY`), and managed GPU SDK status to stdout.
 
-**2027-01-01 finding fixed:** Environment values and `HOME`-derived GPU SDK paths were interpolated verbatim, so control characters, terminal escape sequences, Unicode separators, and bidi controls could forge output lines or manipulate the terminal. `format_env_status` escapes environment values, doctor/setup guidance uses fixed `~/.cache/auro/wgpu-native` text and a copyable `$HOME`-relative export command, and CLI diagnostics escape untrusted error/tool output; `REG-042` and `REG-046` lock the behavior.
+**2027-01-01 finding fixed:** Environment values, `HOME`-derived GPU SDK paths, compiler/host diagnostics, and user-supplied path/argument diagnostics were interpolated verbatim, so control characters, terminal escape sequences, Unicode separators, and bidi controls could forge output lines or manipulate the terminal. `format_env_status` escapes environment values, doctor/setup guidance uses fixed `~/.cache/auro/wgpu-native` text and a copyable `$HOME`-relative export command, and CLI diagnostics escape untrusted error/tool output across doctor, GPU setup, bundle, dev build, and watcher paths; `REG-042`, `REG-046`, `REG-051`, and `scripts/test-hot-reload.sh` lock the behavior.
 
 ## Bundle manifest decoding
 
@@ -65,6 +65,7 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 - `blood test -k REG-048`
 - `blood test -k REG-049`
 - `blood test -k REG-050`
+- `blood test -k REG-051`
 - `scripts/test-desktop-autostart.sh`
 - `scripts/test-hot-reload.sh`
 - `scripts/test-plugin-rpc.sh`

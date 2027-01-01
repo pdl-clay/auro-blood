@@ -338,3 +338,15 @@ test "REG-050: scaffold host uses auro_hot GenerationTable staged tokens" {
         assert !host.contains("let retained = Vec.new<u64>()")
     }
 }
+
+// REG-051: CLI argument errors escape control, separator, and bidi characters.
+test "REG-051: CLI unknown argument escapes control characters" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.clear_args()
+        std.sys.Env.Test.push_arg(env_marked_text("--bad", 0x1bu32, "[2J\nspoof"))
+        assert main() == 2u8
+        let diagnostics = std.sys.Stdio.Capture.stderr_text()?
+        assert diagnostics.contains("error: unknown argument '--bad\\u001b[2J\\u000aspoof'. Run with 'help' for usage.")
+        assert !diagnostics.contains(env_marked_text("", 0x1bu32, ""))
+    }
+}

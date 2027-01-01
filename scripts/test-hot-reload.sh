@@ -7,6 +7,7 @@ set -euo pipefail
 # 3. Builds gen2 setting a 60-byte static string literal (> 23B SSO threshold, guaranteed .rodata!)
 # 4. Builds gen3 (valid Applied) that mutates count WITHOUT touching label (proves gen2 .rodata survives promotion)
 # 5. Builds gen4_mismatch (mutated AppState, host NOT rebuilt) and verifies exit code 3 + intact 60-byte label
+# 6. Verifies dev host/guest build failures escape control bytes in compiler diagnostics
 
 REPO_ROOT="$(pwd)"
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/auro-hot-e2e.XXXXXX")
@@ -127,5 +128,35 @@ RESTART_OUT=$(cd demo && ./.auro-dev/host .auro-dev/libview_gen4_mismatch.so 2>&
 echo "$RESTART_OUT"
 echo "$RESTART_OUT" | grep -q 'restarted (state restored)'
 echo "$RESTART_OUT" | grep -q "gen=1 outcome=applied count=211 label=${LONG_RODATA}"
+
+echo "=== 8. Dev build failures escape compiler diagnostics ==="
+cp demo/host/main.blood "$WORK_DIR/host-valid.blood"
+cp demo/view/lib.blood "$WORK_DIR/view-valid.blood"
+printf 'namespace host\n\npub fn main() -> u8 {\n    let x = "\033[31mbad\n    missing_brace(\n}\n' > demo/host/main.blood
+set +e
+"$CLI_BIN" dev demo >"$WORK_DIR/dev-host.out" 2>"$WORK_DIR/dev-host.err"
+DEV_HOST_RC=$?
+set -e
+[ "$DEV_HOST_RC" -ne 0 ] || { echo "Expected host build failure, got exit $DEV_HOST_RC" >&2; exit 1; }
+grep -q 'host build failed' "$WORK_DIR/dev-host.err"
+grep -qF '\u001b' "$WORK_DIR/dev-host.err"
+if grep -q $'\033' "$WORK_DIR/dev-host.err"; then
+    echo 'Host build error leaked a raw ESC byte' >&2
+    exit 1
+fi
+cp "$WORK_DIR/host-valid.blood" demo/host/main.blood
+printf 'namespace view\n\npub fn step_view(state_handle: u64) -> u64 {\n    let bad: u64 = "\033[31mtype_error"\n    let _ = bad\n    1u64\n}\n' > demo/view/lib.blood
+set +e
+"$CLI_BIN" dev demo >"$WORK_DIR/dev-guest.out" 2>"$WORK_DIR/dev-guest.err"
+DEV_GUEST_RC=$?
+set -e
+[ "$DEV_GUEST_RC" -ne 0 ] || { echo "Expected guest build failure, got exit $DEV_GUEST_RC" >&2; exit 1; }
+grep -q 'guest dylib build failed' "$WORK_DIR/dev-guest.err"
+grep -qF '\u001b' "$WORK_DIR/dev-guest.err"
+if grep -q $'\033' "$WORK_DIR/dev-guest.err"; then
+    echo 'Guest build error leaked a raw ESC byte' >&2
+    exit 1
+fi
+cp "$WORK_DIR/view-valid.blood" demo/view/lib.blood
 
 echo "=== PASS: REG-001 Tier-2 4-gen .so hot-reload, 60B .rodata & snapshot restore test ==="
