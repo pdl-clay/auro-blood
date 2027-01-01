@@ -242,3 +242,76 @@ test "REG-042: doctor escapes control and bidi characters in environment values"
         assert !report.contains("\nspoof")
     }
 }
+
+// REG-046: CLI diagnostics must escape control and bidi characters from HOME-derived paths.
+test "REG-046: doctor, GPU setup, and bundle diagnostics escape HOME-derived paths" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        let home = env_marked_text("/builder", 0x1bu32, "[2J\nspoof")
+        let prefix = "${home}/.cache/auro/wgpu-native"
+        std.sys.Env.Test.set("HOME", home)
+
+        let req = BundleCliRequest {
+            dir: "."
+            entry: "demo.main"
+            app_name: "demo"
+            app_version: auro_core.AURO_VERSION
+            out_dir: "/dist"
+            include_wgpu: true
+            include_deb: false
+        }
+        assert run_bundle(req, .Linux) == 1u8
+        let bundle_diag = std.sys.Stdio.Capture.stderr_text()?
+        assert bundle_diag.contains("error: wgpu-native library missing in ~/.cache/auro/wgpu-native/lib;")
+        assert !bundle_diag.contains(env_marked_text("", 0x1bu32, ""))
+
+        std.sys.Fs.make_dir_all("${prefix}/lib")?
+        std.sys.write_text("${prefix}/lib/libwgpu_native.so", "wgpu library")?
+        run_doctor()?
+        let headers_report = std.sys.Stdio.Capture.stdout_text()?
+        assert headers_report.contains("Tip: Install the matching SDK headers from ~/.cache/auro/wgpu-native/include/webgpu")
+
+        std.sys.Fs.make_dir_all("/usr/local/include/webgpu")?
+        std.sys.write_text("/usr/local/include/webgpu/webgpu.h", "header")?
+        std.sys.write_text("/usr/local/include/webgpu/wgpu.h", "header")?
+        std.sys.Fs.make_dir_all("${prefix}/bin")?
+        std.sys.write_text("${prefix}/bin/wgpu-clang", "#!/bin/sh\n")?
+        assert std.sys.Fs.exists("${prefix}/bin/wgpu-clang")?
+        run_doctor()?
+        let wrapper_report = std.sys.Stdio.Capture.stdout_text()?
+        assert wrapper_report.contains("export BLOOD_CC=\"$$HOME/.cache/auro/wgpu-native/bin/wgpu-clang\"")
+
+        std.sys.write_text("${prefix}/wgpu-native.zip", "modified SDK archive")?
+        assert run_doctor_setup_gpu() == 1u8
+        let setup_report = std.sys.Stdio.Capture.stdout_text()?
+        let setup_errors = std.sys.Stdio.Capture.stderr_text()?
+        assert setup_report.contains(" into ~/.cache/auro/wgpu-native...\n")
+        assert !setup_report.contains(env_marked_text("", 0x1bu32, ""))
+        assert !setup_errors.contains(env_marked_text("", 0x1bu32, ""))
+        let tool_diag = format_tool_failure("curl", env_marked_text("line", 0x202eu32, "hidden"))
+        assert tool_diag == "error: curl failed:\nline\\u202ehidden"
+    }
+}
+
+// REG-049: Debian bundling requires an x86_64 Linux target before creating output.
+test "REG-049: Debian target check rejects non-Linux and non-x86_64 builds" {
+    assert deb_target_supported(.Linux, .Some(.X86_64))
+    assert !deb_target_supported(.Linux, .Some(.Aarch64))
+    assert !deb_target_supported(.Linux, .None)
+    assert !deb_target_supported(.MacOs, .Some(.X86_64))
+    assert !deb_target_supported(.Windows, .Some(.X86_64))
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        let req = BundleCliRequest {
+            dir: "."
+            entry: "demo.main"
+            app_name: "demo"
+            app_version: auro_core.AURO_VERSION
+            out_dir: "/dist"
+            include_wgpu: false
+            include_deb: true
+        }
+        assert run_bundle(req, .MacOs) == 1u8
+        assert !std.sys.Fs.exists("/dist")?
+        let diagnostics = std.sys.Stdio.Capture.stderr_text()?
+        assert diagnostics.contains("--deb is Linux-only")
+    }
+}

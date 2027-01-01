@@ -25,7 +25,11 @@ verify_archive() {
             exit 1
         fi
         grep -Fm1 -- " $1/usr/lib/libwgpu_native.so" "/proc/$pid/maps"
+        sleep 1
+        awk "/^Pss:/ { print \$2; exit }" "/proc/$pid/smaps_rollup" > "$2/idle-pss-kb"
+        test -s "$2/idle-pss-kb"
     ' bash "$app" "$WORK"
+    echo "Idle PSS: $(cat "$WORK/idle-pss-kb") kB"
     echo 'PASS: REG-026 relocated AppRun opened a window and loaded the bundled wgpu library'
 }
 
@@ -106,3 +110,73 @@ archives=("$out/"gpu-smoke-*.tar.gz)
 test "${#archives[@]}" -eq 1
 test -s "${archives[0]}.blake3"
 verify_archive "${archives[0]}"
+python3 "$ROOT/scripts/check-perf.py" idle_pss_kb "$(cat "$WORK/idle-pss-kb")"
+
+# Two GPU Debian packages must not own the same renderer path.
+DEB_A_OUT="$WORK/deb-a"
+DEB_B_OUT="$WORK/deb-b"
+(
+    umask 077
+    BLOOD_CPU=generic blood run auro_cli.main -- bundle "$WORK/project" \
+        --entry gpu_smoke.main --name gpu-smoke --out "$DEB_A_OUT" --wgpu --deb
+)
+(
+    umask 077
+    BLOOD_CPU=generic blood run auro_cli.main -- bundle "$WORK/project" \
+        --entry gpu_smoke.main --name gpu-other --out "$DEB_B_OUT" --wgpu --deb
+)
+deb_a=("$DEB_A_OUT"/gpu-smoke_*_amd64.deb)
+deb_b=("$DEB_B_OUT"/gpu-other_*_amd64.deb)
+test "${#deb_a[@]}" -eq 1
+test "${#deb_b[@]}" -eq 1
+python3 - "${deb_a[0]}" "${deb_b[0]}" <<'PY'
+import io
+import sys
+import tarfile
+
+
+def read_members(path):
+    data = open(path, "rb").read()
+    assert data.startswith(b"!<arch>\n")
+    off = 8
+    members = {}
+    while off < len(data):
+        header = data[off:off + 60]
+        assert len(header) == 60 and header[58:60] == b"`\n", header
+        name = header[:16].decode("ascii").strip().rstrip("/")
+        size = int(header[48:58].decode("ascii").strip())
+        body = data[off + 60:off + 60 + size]
+        members[name] = body
+        off += 60 + size + (size & 1)
+    assert off == len(data)
+    return members
+
+
+for path, app in zip(sys.argv[1:], ["gpu-smoke", "gpu-other"]):
+    members = read_members(path)
+    for archive_name in ("control.tar.gz", "data.tar.gz"):
+        archive = tarfile.open(fileobj=io.BytesIO(members[archive_name]), mode="r:gz")
+        for member in archive.getmembers():
+            if member.isdir():
+                assert member.mode & 0o777 == 0o755, (archive_name, member.name, oct(member.mode))
+    data_tar = tarfile.open(fileobj=io.BytesIO(members["data.tar.gz"]), mode="r:gz")
+    files = {}
+    for member in data_tar.getmembers():
+        if not member.isfile():
+            continue
+        name = member.name.lstrip("./")
+        files[name] = (member, data_tar.extractfile(member).read())
+    payload = f"usr/lib/{app}/bin/{app}"
+    library = f"usr/lib/{app}/lib/libwgpu_native.so"
+    launcher = f"usr/bin/{app}"
+    assert payload in files, files.keys()
+    assert library in files, files.keys()
+    assert launcher in files, files.keys()
+    assert "usr/lib/libwgpu_native.so" not in files
+    assert files[launcher][0].mode & 0o111
+    assert files[payload][0].mode & 0o111
+    assert files[library][0].mode & 0o111 == 0
+    text = files[launcher][1].decode("utf-8")
+    assert f"exec /usr/lib/{app}/bin/{app} \"$@\"" in text, text
+    print(f"GPU Debian layout OK: {app} -> {payload}, {library}")
+PY

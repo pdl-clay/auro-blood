@@ -19,7 +19,9 @@ int main(void) {
     if (!fgets(response, sizeof response, stdin)) return 2;
     if (strstr(response, "\"malformed\"")) { puts("not JSON"); return 0; }
     if (strstr(response, "\"oversized\"")) {
-        for (int i = 0; i < 16384; ++i) putchar('x');
+        fputs("{\"version\":1,\"kind\":\"result\",\"text\":\"", stdout);
+        for (int i = 0; i < 9000; ++i) putchar('x');
+        fputs("\"}\n", stdout);
         return 0;
     }
     if (strstr(response, "\"timeout\"")) { sleep(10); return 0; }

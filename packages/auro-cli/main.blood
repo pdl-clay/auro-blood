@@ -154,6 +154,10 @@ fn escape_env_value(value: str) -> str {
     out.finish()
 }
 
+fn format_tool_failure(tool: str, stderr: str) -> str {
+    "error: ${tool} failed:\n${escape_env_value(stderr)}"
+}
+
 fn format_env_status(name: str, val: Option<str>) -> str {
     match val {
         .Some(v) => if v.is_empty() { "  ${name}: (empty)\n" } else { "  ${name}: ${escape_env_value(v)}\n" }
@@ -448,8 +452,8 @@ fn wgpu_system_headers_ready() -> bool needs { std.sys.Fs } {
     false
 }
 
-fn wgpu_headers_hint(prefix: str) -> str {
-    "Install the matching SDK headers from ${prefix}/include/webgpu into /usr/local/include/webgpu (or use your distro's system SDK headers). Auro does not modify system directories."
+fn wgpu_headers_hint() -> str {
+    "Install the matching SDK headers from ~/.cache/auro/wgpu-native/include/webgpu into /usr/local/include/webgpu (or use your distro's system SDK headers). Auro does not modify system directories."
 }
 
 fn run_doctor() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
@@ -465,12 +469,12 @@ fn run_doctor() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys
                 std.sys.Stdio.write_out("\nTip: On Linux, run `blood run auro_cli.main -- doctor --setup-gpu` to download wgpu-native ${WGPU_VERSION} and generate wgpu-clang.\n")?
             } else if !wgpu_system_headers_ready() {
                 std.sys.Stdio.write_out("  managed wgpu-native (${WGPU_VERSION}): system headers missing\n")?
-                std.sys.Stdio.write_out("\nTip: ${wgpu_headers_hint(prefix)}\n")?
+                std.sys.Stdio.write_out("\nTip: ${wgpu_headers_hint()}\n")?
             } else {
                 std.sys.Stdio.write_out("  managed wgpu-native (${WGPU_VERSION}): ready for bundling\n")?
                 let wrapper = std.path.join(prefix, "bin/wgpu-clang")
                 if has_sdk_file(wrapper) {
-                    std.sys.Stdio.write_out("\nTip: For direct Blood GPU builds, rerun `doctor --setup-gpu` if the wrapper predates this setup, then export BLOOD_CC=\"${wrapper}\"\n")?
+                    std.sys.Stdio.write_out("\nTip: For direct Blood GPU builds, rerun `doctor --setup-gpu` if the wrapper predates this setup, then export BLOOD_CC=\"$$HOME/.cache/auro/wgpu-native/bin/wgpu-clang\"\n")?
                 }
             }
         }
@@ -493,12 +497,12 @@ fn run_doctor_setup_gpu() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
     let wrapper = std.path.join(bin_dir, "wgpu-clang")
 
     std.sys.Fs.make_dir_all(bin_dir) catch { err => {
-        std.sys.Stdio.eprintln("error: failed to create ${bin_dir}: ${err}")
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to create ~/.cache/auro/wgpu-native/bin: ${err}"))
         return 1u8
     } }
 
-    std.sys.Stdio.write_out("Downloading wgpu-native ${WGPU_VERSION} into ${prefix}...\n") catch { err => {
-        std.sys.Stdio.eprintln("error: io failed: ${err}")
+    std.sys.Stdio.write_out("Downloading wgpu-native ${WGPU_VERSION} into ~/.cache/auro/wgpu-native...\n") catch { err => {
+        std.sys.Stdio.eprintln(escape_env_value("error: io failed: ${err}"))
         return 1u8
     } }
     let curl_cmd = std.sys.Command {
@@ -511,13 +515,13 @@ fn run_doctor_setup_gpu() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             return 1u8
         }
         std.sys.Nonzero { output } => {
-            std.sys.Stdio.eprintln("error: curl failed:\n${output.stderr}")
+            std.sys.Stdio.eprintln(format_tool_failure("curl", output.stderr))
             return 1u8
         }
     }
 
     let archive = std.sys.Fs.read(zip_path) catch { err => {
-        std.sys.Stdio.eprintln("error: could not read wgpu-native SDK for SHA-256 verification: ${err}")
+        std.sys.Stdio.eprintln(escape_env_value("error: could not read wgpu-native SDK for SHA-256 verification: ${err}"))
         return 1u8
     } }
     let digest = std.enc.hex_32(std.crypto.sha256(archive.view_of()))
@@ -536,14 +540,14 @@ fn run_doctor_setup_gpu() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             return 1u8
         }
         std.sys.Nonzero { output } => {
-            std.sys.Stdio.eprintln("error: unzip failed:\n${output.stderr}")
+            std.sys.Stdio.eprintln(format_tool_failure("unzip", output.stderr))
             return 1u8
         }
     }
 
     let wrapper_src = "#!/bin/sh\nset -eu\nprefix=\"$$(dirname \"$$(dirname \"$$(readlink -f \"$$0\")\")\")\"\nexec clang -DUI_LINUX_HAS_WGPU=1 -L\"$$prefix/lib\" -Wl,-rpath,\"$$prefix/lib\" \"$$@\"\n"
     std.sys.write_text(wrapper, wrapper_src) catch { err => {
-        std.sys.Stdio.eprintln("error: failed to write ${wrapper}: ${err}")
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to write ~/.cache/auro/wgpu-native/bin/wgpu-clang: ${err}"))
         return 1u8
     } }
 
@@ -557,18 +561,18 @@ fn run_doctor_setup_gpu() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             return 1u8
         }
         std.sys.Nonzero { output } => {
-            std.sys.Stdio.eprintln("error: chmod failed:\n${output.stderr}")
+            std.sys.Stdio.eprintln(format_tool_failure("chmod", output.stderr))
             return 1u8
         }
     }
 
     let next = if wgpu_system_headers_ready() {
-        "For direct Blood GPU builds:\n  export BLOOD_CC=\"${wrapper}\""
+        "For direct Blood GPU builds:\n  export BLOOD_CC=\"$$HOME/.cache/auro/wgpu-native/bin/wgpu-clang\""
     } else {
-        wgpu_headers_hint(prefix)
+        wgpu_headers_hint()
     }
-    std.sys.Stdio.write_out("ok: wgpu-native ${WGPU_VERSION} downloaded to ${prefix}\n${next}\n") catch { err => {
-        std.sys.Stdio.eprintln("error: io failed: ${err}")
+    std.sys.Stdio.write_out("ok: wgpu-native ${WGPU_VERSION} downloaded to ~/.cache/auro/wgpu-native\n${next}\n") catch { err => {
+        std.sys.Stdio.eprintln(escape_env_value("error: io failed: ${err}"))
         return 1u8
     } }
     0u8
@@ -582,6 +586,10 @@ struct BundleCliRequest {
     out_dir: str
     include_wgpu: bool
     include_deb: bool
+}
+
+fn deb_target_supported(platform: std.os.Os, arch: Option<std.os.CpuArch>) -> bool {
+    (platform is .Linux) && arch is .Some(.X86_64)
 }
 
 fn bundle_error_reason(err: auro_bundle.BundleError, windows: bool) -> str {
@@ -598,6 +606,7 @@ fn bundle_error_reason(err: auro_bundle.BundleError, windows: bool) -> str {
         .MissingWgpuSdk => if windows { "--wgpu is Linux-only; Windows builds use their native renderer" } else { "wgpu-native SDK required" }
         .InspectFailed => "could not inspect the GPU binary; check that readelf from binutils is available"
         .MissingWgpuLink => "binary does not link libwgpu_native.so; check the app's native UI entry and Linux window development headers"
+        .UnsupportedTarget => "unsupported bundle target"
         .ArchiveFailed => "archive creation failed"
         .IoFailed => "filesystem or process I/O failed"
     }
@@ -605,9 +614,15 @@ fn bundle_error_reason(err: auro_bundle.BundleError, windows: bool) -> str {
 
 fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let windows = platform is .Windows
-    if windows && req.include_deb {
-        std.sys.Stdio.eprintln("error: --deb is Linux-only; build Debian packages on Linux")
-        return 1u8
+    if req.include_deb {
+        if !(platform is .Linux) {
+            std.sys.Stdio.eprintln("error: --deb is Linux-only; build Debian packages on Linux")
+            return 1u8
+        }
+        if !deb_target_supported(platform, std.os.host_arch_raw()) {
+            std.sys.Stdio.eprintln("error: --deb requires an x86_64 host")
+            return 1u8
+        }
     }
     if windows && !(std.os.host_arch_raw() is .Some(.X86_64)) {
         std.sys.Stdio.eprintln("error: Windows bundling supports x86_64 only")
@@ -622,11 +637,11 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
             }
         }
         if !wgpu_library_ready(prefix) {
-            std.sys.Stdio.eprintln("error: wgpu-native library missing in ${prefix}/lib; run `auro doctor --setup-gpu`")
+            std.sys.Stdio.eprintln("error: wgpu-native library missing in ~/.cache/auro/wgpu-native/lib; run `auro doctor --setup-gpu`")
             return 1u8
         }
         if !wgpu_system_headers_ready() {
-            std.sys.Stdio.eprintln("error: wgpu-native system headers missing. ${wgpu_headers_hint(prefix)}")
+            std.sys.Stdio.eprintln("error: wgpu-native system headers missing. ${wgpu_headers_hint()}")
             return 1u8
         }
         .Some(prefix)

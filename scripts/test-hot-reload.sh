@@ -44,7 +44,7 @@ assert t["total_ms"] == t["build_ms"] + t["swap_ms"], t
 print("JSON ReloadTrace verified:", t)
 ' "$TRACE_LINE"
 TOTAL_MS=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["total_ms"])' "$TRACE_LINE")
-python3 "$REPO_ROOT/scripts/check-perf.py" warm_reload_ms "$TOTAL_MS"
+python3 "$REPO_ROOT/scripts/check-perf.py" dev_reload_ms "$TOTAL_MS"
 
 echo "=== 3. Edit view/lib.blood -> build gen2 dylib (60-byte .rodata literal, > 23B SSO) ==="
 cat > "demo/view/lib.blood" <<EOF

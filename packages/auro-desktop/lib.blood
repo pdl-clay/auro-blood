@@ -107,16 +107,21 @@ fn format_desktop_exec(path: str) -> str {
             needs_quotes = true
         }
     }
-    let out = std.text.Builder.with_capacity(path.len() + 16u64)
+    let out = std.text.Builder.with_capacity(path.len() + 24u64)
     if needs_quotes {
         out.push_byte(34u8)
     }
     for c in path.chars() {
         let scalar: u32 = c
-        if scalar == 37u32 {
-            out.push_byte(37u8)
-            out.push_byte(37u8)
-        } else if needs_quotes && (scalar == 34u32 || scalar == 96u32 || scalar == 36u32 || scalar == 92u32) {
+        if needs_quotes && scalar == 92u32 {
+            // General string-value escaping runs before Exec quoting: a literal
+            // backslash needs four on disk, and quote/dollar/backtick need two.
+            out.push_byte(92u8)
+            out.push_byte(92u8)
+            out.push_byte(92u8)
+            out.push_byte(92u8)
+        } else if needs_quotes && (scalar == 34u32 || scalar == 96u32 || scalar == 36u32) {
+            out.push_byte(92u8)
             out.push_byte(92u8)
             out.push_char(c)
         } else {
@@ -129,9 +134,10 @@ fn format_desktop_exec(path: str) -> str {
     out.finish()
 }
 
-/// Formats an XDG `.desktop` autostart entry, rejecting INI injection (control/newline bytes)
-/// and path traversal in `entry.app_id`. Exec paths are quoted/escaped per the Desktop Entry
-/// specification and field codes in `%` are doubled.
+/// Formats an XDG `.desktop` autostart entry, rejecting INI injection (control/newline bytes),
+/// path traversal in `entry.app_id`, and `%` in `entry.exec_path` (field codes are expanded
+/// after GLib resolves the executable path). Exec paths are quoted/escaped with both Desktop
+/// Entry encoding layers.
 pub fn format_linux_desktop_entry(entry: AutostartEntry) -> Result<str, DesktopError> {
     match validate_app_id(entry.app_id) {
         .Ok(()) => {}
@@ -140,7 +146,7 @@ pub fn format_linux_desktop_entry(entry: AutostartEntry) -> Result<str, DesktopE
     if entry.name.is_empty() || has_control_bytes(entry.name) {
         return .Err(.InvalidArgument)
     }
-    if entry.exec_path.is_empty() || has_control_bytes(entry.exec_path) {
+    if entry.exec_path.is_empty() || entry.exec_path.contains("%") || has_control_bytes(entry.exec_path) {
         return .Err(.InvalidArgument)
     }
     let name = escape_desktop_name(entry.name)

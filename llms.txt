@@ -43,9 +43,10 @@
 - [scripts/test-webview-docs.sh](scripts/test-webview-docs.sh): Real WebKit check of HTML rendering, navigation and remote resource policy.
 - [scripts/check-policy.py](scripts/check-policy.py): Tier-0 policy, `BLOOD_PIN` sync, AI-index validator, and append-only regression lock.
 - [scripts/test-hot-reload.sh](scripts/test-hot-reload.sh): Tier-2a `REG-001` 4-generation `.so` hot-reload & 60B `.rodata` integration test wired into CI.
-- [scripts/check-perf.py](scripts/check-perf.py): Performance budget checker for warm reload, bundled cold start, and binary payload limits in `scripts/perf-budgets.json`.
+- [scripts/check-perf.py](scripts/check-perf.py): Performance budget checker for the first `auro dev` cycle, bundled cold start, binary payload, and idle PSS limits in `scripts/perf-budgets.json`.
 - [scripts/test-bundle.sh](scripts/test-bundle.sh): Tier-2b `REG-023` relocatable Linux bundle E2E test (`$ORIGIN/../lib` `RUNPATH` + clean `env -i` execution).
-- [scripts/test-gpu-bundle.sh](scripts/test-gpu-bundle.sh): Tier-2c `REG-026` opens an extracted Vulkan window under Xvfb and checks the loaded wgpu-native path.
+- [scripts/test-desktop-autostart.sh](scripts/test-desktop-autostart.sh): Linux E2E with `desktop-file-validate` and GLib parsing/launching for XDG autostart `Exec` escaping.
+- [scripts/test-gpu-bundle.sh](scripts/test-gpu-bundle.sh): Tier-2c `REG-026` opens an extracted Vulkan window under Xvfb, checks the loaded wgpu-native path, and enforces the idle PSS budget.
 - [scripts/test-windows.ps1](scripts/test-windows.ps1): `REG-034` rebuild and restart after a Windows source edit; `REG-035` extract and run the portable Windows ZIP.
 - [.agents/skills/auro-blood-regression-testing/SKILL.md](.agents/skills/auro-blood-regression-testing/SKILL.md): Project-local Agent Skill for `RED -> GREEN -> LOCK` regression testing in Blood `0.0.28`.
 

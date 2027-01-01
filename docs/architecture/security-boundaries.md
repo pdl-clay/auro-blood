@@ -4,9 +4,9 @@ Initial Phase 5 boundary review (2027-01-01), including the adjacent desktop aut
 
 ## Hot reload and snapshots
 
-`auro dev` builds and loads guest libraries from the application's own workspace, so local project sources are trusted. Guest handles are staged before the structural ABI probe and retained until process exit so `.rodata` pointers stay valid; code from earlier generations remains mapped. Snapshot files are local developer artifacts decoded as JSON with an explicit schema version, and malformed or incompatible data falls back to the labelled reset path. There is no remote input or privilege boundary in this path.
+`auro dev` builds and loads guest libraries from the application's own workspace, so local project sources are trusted. The `GenerationTable` library contract stages handles before the structural ABI probe and retains them until process exit so `.rodata` pointers stay valid; the generated scaffold host keeps its own retained handle vector, never calls `dlclose`, and exits 3 on ABI mismatch. Snapshot files are local developer artifacts decoded as JSON with an explicit schema version, and malformed or incompatible data falls back to the labelled reset path. There is no remote input or privilege boundary in this path.
 
-**2027-01-01 finding fixed:** `GenerationTable.commit_active` only checked that a handle existed in the retained set, so forged generation/handle combinations or replayed stale tokens could select an older generation. It now requires the exact staged generation/handle pair and rejects generations at or below the active generation; `REG-040` locks the invariant.
+**2027-01-01 finding fixed:** `GenerationTable.commit_active` only checked that a handle existed in the retained set, so forged generation/handle combinations or replayed stale tokens could select an older generation. It now requires the exact staged generation/handle pair and rejects generations at or below the active generation; `REG-040` locks the library invariant. The generated `auro dev` scaffold host currently keeps its own retained handle vector and invokes guest entry points directly; it never `dlclose`s and exits 3 on ABI mismatch, but the staged-token guard is not yet wired into that scaffold host.
 
 ## Untrusted plugin RPC
 
@@ -28,7 +28,7 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 
 `auro_desktop.format_linux_desktop_entry` writes an XDG autostart `.desktop` file from a validated `app_id`, display name, and executable path. Control bytes/newlines and path traversal in `app_id` are rejected so the file cannot inject new keys or escape the autostart directory.
 
-**2027-01-01 finding fixed:** `Exec` was written unquoted with raw `%` characters, so paths containing spaces or reserved characters could split into multiple arguments and `%` field codes could be expanded by the desktop launcher; literal backslashes in `Name`/`Exec` were not escaped. `Exec` is now quoted/escaped per the Desktop Entry specification with `%` doubled to `%%`, and `Name` doubles literal backslashes; `REG-041` locks the behavior.
+**2027-01-01 finding fixed:** `Exec` was written unquoted with raw `%` characters, so paths containing spaces or reserved characters could split into multiple arguments and `%` field codes could be expanded by the desktop launcher; literal backslashes in `Name`/`Exec` were not escaped. `Exec` now applies both Desktop Entry encoding layers (string-value escaping before Exec quoting: a literal backslash becomes four backslashes on disk, quote/dollar/backtick are preceded by two), while `Name` doubles literal backslashes. Executable paths containing `%` are rejected because GLib resolves the executable path before expanding field codes; `REG-041`, `REG-047`, and `scripts/test-desktop-autostart.sh` (real validator and GLib launch) lock the behavior.
 
 ## Desktop path launching
 
@@ -40,7 +40,7 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 
 `auro doctor` prints the pinned toolchain, selected environment variables (`BLOOD_CC`, `WAYLAND_DISPLAY`, `DISPLAY`), and managed GPU SDK status to stdout.
 
-**2027-01-01 finding fixed:** Environment values were interpolated verbatim, so control characters, terminal escape sequences, Unicode separators, and bidi controls could forge output lines or manipulate the terminal. `format_env_status` now escapes unsafe scalar values as `\uXXXX` while preserving other UTF-8 text; `REG-042` locks the behavior.
+**2027-01-01 finding fixed:** Environment values and `HOME`-derived GPU SDK paths were interpolated verbatim, so control characters, terminal escape sequences, Unicode separators, and bidi controls could forge output lines or manipulate the terminal. `format_env_status` escapes environment values, doctor/setup guidance uses fixed `~/.cache/auro/wgpu-native` text and a copyable `$HOME`-relative export command, and CLI diagnostics escape untrusted error/tool output; `REG-042` and `REG-046` lock the behavior.
 
 ## Bundle manifest decoding
 
@@ -60,6 +60,11 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 - `blood test -k REG-042`
 - `blood test -k REG-043`
 - `blood test -k REG-044`
+- `blood test -k REG-046`
+- `blood test -k REG-047`
+- `blood test -k REG-048`
+- `blood test -k REG-049`
+- `scripts/test-desktop-autostart.sh`
 - `scripts/test-hot-reload.sh`
 - `scripts/test-plugin-rpc.sh`
 - `scripts/test-plugin-native.sh`

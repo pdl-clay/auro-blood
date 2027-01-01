@@ -11,6 +11,7 @@ pub enum BundleError {
     InvalidVersion,
     InvalidEntry,
     InvalidCategory,
+    UnsupportedTarget,
     UnsafePrefixPath,
     EmptyBinary,
     MalformedManifest,

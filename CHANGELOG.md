@@ -9,8 +9,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
-- Tier-2 performance budgets: `scripts/check-perf.py` enforces warm reload latency, bundled reference-app cold start, and binary payload limits from `scripts/perf-budgets.json`, with a standalone checker regression test.
-- Linux Debian packages: `auro bundle --deb` writes an amd64 `.deb` and BLAKE3 sidecar from the staged AppDir without requiring `dpkg-deb`; `--deb` is Linux-only.
+- Tier-2 performance budgets: `scripts/check-perf.py` enforces the first `auro dev` cycle latency (`dev_reload_ms`), bundled reference-app cold start (`cold_start_ms`), binary payload (`binary_payload_bytes`), and idle PSS RAM (`idle_pss_kb`) limits from `scripts/perf-budgets.json`, with a standalone checker regression test.
+- Linux Debian packages: `auro bundle --deb` writes an amd64 `.deb` and BLAKE3 sidecar from the staged AppDir without requiring `dpkg-deb`; `--deb` requires Linux x86_64.
 - Optional offline help on Linux: display bundled documentation in a separate WebKitGTK window without adding a webview dependency to the native app build.
 - Trusted native plugins on glibc Linux: explicitly load a standalone Blood `cdylib` through a versioned C ABI, without sharing the host runtime.
 - Linux plugin RPC reference: run a standalone log formatter under Bubblewrap, with only the selected log line available through the host and no fallback outside the sandbox.
@@ -58,11 +58,14 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `.github/dependabot.yml`, `.github/CODEOWNERS`, YAML issue forms, and PR template.
 
 ### Fixed
+- CLI diagnostics for the managed GPU SDK now use fixed `~/.cache/auro/wgpu-native` text and a copyable `$HOME`-relative export command, and escape untrusted tool/error output across doctor, GPU setup, and bundle errors.
+- GPU Debian packages now install the executable and renderer under app-private `/usr/lib/<app>/bin` and `/usr/lib/<app>/lib` with a `/usr/bin/<app>` launcher, so multiple packages do not conflict over `libwgpu_native.so`; package directories are normalized to `0755` and non-x86_64 ELF payloads are rejected.
+- `--deb` rejects non-Linux and non-x86_64 hosts before creating output, and Debian metadata rejects empty version revisions and names outside the shared bundle-name rules.
 - Generated Linux bundle desktop entries now escape literal backslashes in `Name` values per the Desktop Entry specification.
 - Desktop path validation now rejects paths starting with `-`, preventing `reveal_path` from passing launcher options such as `--help` or `--version` to `xdg-open`.
 - `auro_bundle.decode_manifest` now requires the exact manifest schema version, valid target/rpath/binary path layout, and a lowercase 64-character BLAKE3 digest, rejecting malformed or path-traversing manifests.
 - `auro doctor` now escapes control characters, terminal escape sequences, Unicode separators, and bidi controls in environment values, preventing forged diagnostic lines or terminal manipulation.
-- XDG autostart `.desktop` entries now quote and escape `Exec` paths, double `%` field codes, and escape literal backslashes in `Name`, preventing argument splitting, field-code expansion, or value corruption from crafted paths.
+- XDG autostart `.desktop` entries now apply both Desktop Entry escaping layers to `Exec` paths (string-value escaping before quoting, so literal backslashes become four on disk), reject `%` in executable paths (GLib resolves the path before field-code expansion), and escape literal backslashes in `Name`, preventing argument splitting, field-code expansion, or value corruption from crafted paths.
 - Hot-reload `GenerationTable` now requires the exact staged generation/handle token and refuses stale or regressing commits, preventing forged or replayed tokens from changing the active generation.
 - Linux plugin RPC results now reject Unicode line and paragraph separators (`U+2028`, `U+2029`) in addition to control and bidi characters, preventing forged output lines.
 - Linux GPU bundles now use matching wgpu-native headers from system include paths and report missing SDK pieces before building. Compiler errors remain visible, and `--wgpu` rejects binaries that do not link the renderer.

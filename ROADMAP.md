@@ -85,4 +85,4 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 
 - API freeze aligned with Blood's stability milestone.
 - Security audit of hot-reload/plugin/updater boundaries; the initial review and plugin/hot-reload/desktop/CLI/bundle-manifest hardening are recorded in [docs/architecture/security-boundaries.md](docs/architecture/security-boundaries.md), with the updater deferred.
-- CI performance regression gates: Tier-2 budgets for warm reload latency, bundled cold start, and binary payload run through `scripts/check-perf.py`; idle PSS RAM remains pending.
+- CI performance regression gates: Tier-2 budgets for the first `auro dev` cycle (`dev_reload_ms`), bundled cold start (`cold_start_ms`), binary payload (`binary_payload_bytes`), and idle PSS RAM (`idle_pss_kb`) run through `scripts/check-perf.py`.

@@ -22,9 +22,7 @@ fn is_valid_deb_package_name(name: str) -> bool {
         let b = name.byte(i)
         let ok = (b >= 0x61u8 && b <= 0x7au8)
             || (b >= 0x30u8 && b <= 0x39u8)
-            || b == 0x2bu8
             || b == 0x2du8
-            || b == 0x2eu8
         if !ok {
             return false
         }
@@ -35,7 +33,7 @@ fn is_valid_deb_package_name(name: str) -> bool {
 
 fn is_valid_deb_version(version: str) -> bool {
     let n = version.len()
-    if n == 0u64 || n > 48u64 {
+    if n == 0u64 || n > 48u64 || version.ends_with("-") {
         return false
     }
     let first = version.byte(0u64)
@@ -128,6 +126,11 @@ fn set_deb_mode(path: str, mode: str) -> Result<(), BundleError> needs { std.sys
     .Ok(())
 }
 
+fn make_deb_dir(path: str) -> Result<(), BundleError> needs { std.sys.Fs, std.sys.Process } {
+    std.sys.Fs.make_dir_all(path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    set_deb_mode(path, "755")
+}
+
 fn create_deb_tar(archive: str, dir: str) -> Result<(), BundleError> needs { std.sys.Process } {
     let cmd = std.sys.Command {
         args: ["-czf", archive.clone(), "--owner=0", "--group=0", "--numeric-owner", "-C", dir.clone(), "."]
@@ -140,6 +143,28 @@ fn create_deb_tar(archive: str, dir: str) -> Result<(), BundleError> needs { std
     .Ok(())
 }
 
+fn is_x86_64_elf(bytes: [u8]) -> bool {
+    if bytes.len() < 20u64 {
+        return false
+    }
+    if bytes[0] != 0x7fu8 || bytes[1] != 0x45u8 || bytes[2] != 0x4cu8 || bytes[3] != 0x46u8 {
+        return false
+    }
+    bytes[4] == 2u8 && bytes[5] == 1u8 && bytes[18] == 0x3eu8 && bytes[19] == 0u8
+}
+
+fn deb_binary_rel(app_name: str, include_wgpu: bool) -> str {
+    if include_wgpu { "usr/lib/${app_name}/bin/${app_name}" } else { "usr/bin/${app_name}" }
+}
+
+fn deb_library_rel(app_name: str) -> str {
+    "usr/lib/${app_name}/lib/libwgpu_native.so"
+}
+
+fn render_deb_launcher(app_name: str) -> str {
+    "#!/bin/sh\nexec /usr/lib/${app_name}/bin/${app_name} \"$$@\"\n"
+}
+
 fn build_deb_staged(out: str, stage: str, appdir: str, spec: BundleSpec) -> Result<DebOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
     let bin_src = std.path.join(appdir, "usr/bin/${spec.app_name}")
     let bin_bytes = std.sys.Fs.read(bin_src) catch {
@@ -147,6 +172,9 @@ fn build_deb_staged(out: str, stage: str, appdir: str, spec: BundleSpec) -> Resu
     }
     if bin_bytes.len() == 0u64 {
         return .Err(.EmptyBinary)
+    }
+    if !is_x86_64_elf(bin_bytes.view_of()) {
+        return .Err(.UnsupportedTarget)
     }
     let desktop_src = std.path.join(appdir, "${spec.app_name}.desktop")
     let desktop = std.sys.Fs.read_text(desktop_src) catch {
@@ -166,22 +194,51 @@ fn build_deb_staged(out: str, stage: str, appdir: str, spec: BundleSpec) -> Resu
         wgpu_len = bytes.len()
         wgpu_bytes = .Some(bytes)
     }
-    let total_bytes = bin_bytes.len() + desktop.len() + wgpu_len
+    let launcher = render_deb_launcher(spec.app_name)
+    let launcher_len = if spec.include_wgpu { launcher.len() } else { 0u64 }
+    let total_bytes = bin_bytes.len() + desktop.len() + wgpu_len + launcher_len
     let installed_size_kib = (total_bytes + 1023u64) / 1024u64
 
     let control_dir = std.path.join(stage, "control")
     let data_dir = std.path.join(stage, "data")
-    let data_bin_dir = std.path.join(data_dir, "usr/bin")
-    let data_apps_dir = std.path.join(data_dir, "usr/share/applications")
-    std.sys.Fs.make_dir_all(control_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
-    std.sys.Fs.make_dir_all(data_bin_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
-    std.sys.Fs.make_dir_all(data_apps_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let data_usr = std.path.join(data_dir, "usr")
+    let data_bin_dir = std.path.join(data_usr, "bin")
+    let data_share_dir = std.path.join(data_usr, "share")
+    let data_apps_dir = std.path.join(data_share_dir, "applications")
+    make_deb_dir(control_dir)?
+    make_deb_dir(data_dir)?
+    make_deb_dir(data_usr)?
+    make_deb_dir(data_bin_dir)?
+    make_deb_dir(data_share_dir)?
+    make_deb_dir(data_apps_dir)?
 
     let data_bin = std.path.join(data_bin_dir, spec.app_name)
-    std.sys.Fs.write(data_bin, bin_bytes) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
-    match set_deb_mode(data_bin, "755") {
-        .Ok(()) => {}
-        .Err(err) => return .Err(err)
+    if spec.include_wgpu {
+        let data_lib_root = std.path.join(data_usr, "lib")
+        let app_root = std.path.join(data_lib_root, spec.app_name)
+        let payload_dir = std.path.join(app_root, "bin")
+        let lib_dir = std.path.join(app_root, "lib")
+        make_deb_dir(data_lib_root)?
+        make_deb_dir(app_root)?
+        make_deb_dir(payload_dir)?
+        make_deb_dir(lib_dir)?
+        let payload_path = std.path.join(data_dir, deb_binary_rel(spec.app_name, true))
+        std.sys.Fs.write(payload_path, bin_bytes) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+        match set_deb_mode(payload_path, "755") {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
+        }
+        std.sys.write_text(data_bin, launcher) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+        match set_deb_mode(data_bin, "755") {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
+        }
+    } else {
+        std.sys.Fs.write(data_bin, bin_bytes) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+        match set_deb_mode(data_bin, "755") {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
+        }
     }
 
     let data_desktop = std.path.join(data_apps_dir, "${spec.app_name}.desktop")
@@ -193,9 +250,7 @@ fn build_deb_staged(out: str, stage: str, appdir: str, spec: BundleSpec) -> Resu
 
     match wgpu_bytes {
         .Some(bytes) => {
-            let lib_dir = std.path.join(data_dir, "usr/lib")
-            std.sys.Fs.make_dir_all(lib_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
-            let lib_path = std.path.join(lib_dir, "libwgpu_native.so")
+            let lib_path = std.path.join(data_dir, deb_library_rel(spec.app_name))
             std.sys.Fs.write(lib_path, bytes) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
             match set_deb_mode(lib_path, "644") {
                 .Ok(()) => {}
@@ -253,6 +308,9 @@ fn build_deb_staged(out: str, stage: str, appdir: str, spec: BundleSpec) -> Resu
 
 /// Builds a Debian binary package and BLAKE3 sidecar from an already staged AppDir.
 pub fn build_linux_deb(out_dir: str, appdir: str, spec: BundleSpec) -> Result<DebOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
+    if !(std.os.target() is .Linux) || !(std.os.host_arch_raw() is .Some(.X86_64)) {
+        return .Err(.UnsupportedTarget)
+    }
     match validate_deb_spec(spec) {
         .Ok(()) => {}
         .Err(err) => return .Err(err)

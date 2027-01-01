@@ -47,9 +47,9 @@ with socket.socket() as listener:
         )
     assert output == "host network unreachable\n", output
 PY
-# The outer sandbox prevents nesting user namespaces. The inner launcher must fail
-# before executing the probe, even though its binary remains reachable.
-expect_failure /usr/bin/bwrap --unshare-user --disable-userns --ro-bind / / -- "$host" "$probe" "$sentinel"
+# The outer sandbox prevents nesting user namespaces. The work directory stays
+# writable so a probe executed outside the inner sandbox would modify the sentinel.
+expect_failure /usr/bin/bwrap --unshare-user --disable-userns --ro-bind / / --bind "$work" "$work" -- "$host" "$probe" "$sentinel"
 grep -qF 'Plugin session failed:' "$work/stderr"
 test "$(cat "$sentinel")" = 'private host data'
 printf 'Linux plugin RPC: formatting, denied RPC, OS isolation, and failure paths passed\n'

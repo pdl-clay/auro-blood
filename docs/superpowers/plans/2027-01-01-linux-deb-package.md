@@ -4,7 +4,7 @@
 
 **Goal:** `auro bundle --deb` produces a valid amd64 Debian package and BLAKE3 sidecar from the staged Linux AppDir.
 
-**Architecture:** Add pure Debian metadata/name validation and an `ar` writer in `packages/auro-bundle/deb.blood`. Build a staged Debian data/control tree with the existing `tar` process dependency, then write the `.deb` and checksum. Wire a `--deb` boolean through the CLI and reject it on Windows before output creation.
+**Architecture:** Add pure Debian metadata/name validation and an `ar` writer in `packages/auro-bundle/deb.blood`. Build a staged Debian data/control tree with the existing `tar` process dependency, then write the `.deb` and checksum. Wire a `--deb` boolean through the CLI and reject unsupported targets (Windows, macOS, and non-x86_64 hosts) before output creation.
 
 **Tech Stack:** Blood 0.0.28, `std.sys.Fs`, `std.sys.Process`, `std.bytes.Bytes`, `std.hash.blake3`, GNU tar/gzip.
 
@@ -14,7 +14,7 @@
 
 - Linux x86_64 only; preserve existing `.tar.gz`, AppDir, manifest, and Windows zip behavior.
 - Validate Debian package name/version/decription inputs before creating output; reject newlines/control bytes.
-- `--deb` on Windows fails before any directory or archive is created.
+- `--deb` on unsupported targets fails before any directory or archive is created.
 - No new external build dependency beyond `tar`/`gzip`; write the `ar` container in Blood.
 - Keep temporary staging cleaned up on both success and failure.
 
@@ -24,7 +24,7 @@
 - Versions must start with a digit and reject underscore/non-Debian characters without weakening existing bundle version rules.
 - Control text must contain the exact validated fields and no injected lines.
 - The `.deb` member order and ar headers must be valid (`debian-binary`, `control.tar.gz`, `data.tar.gz`), and the data payload must preserve executable mode.
-- Windows `--deb` must not create the output directory.
+- Windows and other unsupported `--deb` targets must not create the output directory.
 
 ### Task 1: Debian package builder and CLI flag
 

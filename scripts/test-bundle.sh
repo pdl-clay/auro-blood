@@ -96,6 +96,7 @@ test ! -e "$WORK_DIR/invalid-version"
 echo "=== 8. Build Debian package with --deb and verify ar/control/data layout ==="
 DEB_OUT="$WORK_DIR/deb"
 (
+    umask 077
     cd "$ROOT"
     blood run auro_cli.main -- bundle . \
         --entry log_viewer.main --name log-viewer \
@@ -141,6 +142,11 @@ assert order == ["debian-binary", "control.tar.gz", "data.tar.gz"], order
 assert members["debian-binary"] == b"2.0\n"
 
 control_tar = tarfile.open(fileobj=io.BytesIO(members["control.tar.gz"]), mode="r:gz")
+data_tar = tarfile.open(fileobj=io.BytesIO(members["data.tar.gz"]), mode="r:gz")
+for archive in (control_tar, data_tar):
+    for member in archive.getmembers():
+        if member.isdir():
+            assert member.mode & 0o777 == 0o755, (member.name, oct(member.mode))
 control_names = control_tar.getnames()
 control_member = next(n for n in control_names if n.lstrip("./") == "control")
 control = control_tar.extractfile(control_member).read().decode("utf-8")
@@ -153,7 +159,6 @@ assert "Maintainer: Auro-Blood <noreply@auro.bloodpkgs.org>\n" in control, contr
 assert "Description: log-viewer\n" in control, control
 assert re.search(r"^Installed-Size: [1-9][0-9]*$", control, re.M), control
 
-data_tar = tarfile.open(fileobj=io.BytesIO(members["data.tar.gz"]), mode="r:gz")
 binary_name = next(n for n in data_tar.getnames() if n.lstrip("./") == "usr/bin/log-viewer")
 desktop_name = next(n for n in data_tar.getnames() if n.lstrip("./") == "usr/share/applications/log-viewer.desktop")
 assert data_tar.getmember(binary_name).mode & 0o111
@@ -169,6 +174,16 @@ os.chmod(target, 0o755)
 output = subprocess.check_output([target], env={"PATH": "/usr/bin:/bin"}, text=True)
 assert "log-viewer:" in output, output
 PY
+if command -v dpkg-deb >/dev/null 2>&1; then
+    dpkg-deb --info "$DEB" > "$WORK_DIR/deb-info.txt"
+    grep -F 'Package: log-viewer' "$WORK_DIR/deb-info.txt"
+    grep -F "Version: $APP_VERSION" "$WORK_DIR/deb-info.txt"
+    dpkg-deb --contents "$DEB" > "$WORK_DIR/deb-contents.txt"
+    grep -F 'usr/bin/log-viewer' "$WORK_DIR/deb-contents.txt"
+    grep -F 'usr/share/applications/log-viewer.desktop' "$WORK_DIR/deb-contents.txt"
+else
+    echo 'note: dpkg-deb is not installed; skipped distro parser check'
+fi
 
 echo "=== 9. Reject a non-Debian package name before creating output ==="
 if ERROR="$(cd "$ROOT" && blood run auro_cli.main -- bundle . \

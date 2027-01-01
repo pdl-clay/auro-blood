@@ -233,3 +233,47 @@ test "REG-045: render_desktop_entry escapes backslashes in display names" {
     }
     assert plain.contains("Name=Demo App\n")
 }
+
+// REG-048: Debian validation rejects empty revisions and non-supported package-name
+// characters, while documented names with + or . stay rejected by the shared validator.
+test "REG-048: Debian validation rejects empty revisions and dot/plus names" {
+    assert validate_deb_spec(BundleSpec { version: "1.2-", ..base_spec() }) is .Err(.InvalidVersion)
+    assert validate_deb_spec(BundleSpec { app_name: "demo.app", ..base_spec() }) is .Err(.InvalidAppName)
+    assert validate_deb_spec(BundleSpec { app_name: "demo+app", ..base_spec() }) is .Err(.InvalidAppName)
+    assert validate_deb_spec(BundleSpec { app_name: "demo-app", ..base_spec() }) is .Ok(())
+}
+
+// REG-048b: GPU Debian packages install the renderer in an app-private directory with a launcher.
+test "REG-048b: Debian GPU layout is app-private and avoids shared renderer paths" {
+    assert deb_binary_rel("gpu-a", true) == "usr/lib/gpu-a/bin/gpu-a"
+    assert deb_binary_rel("gpu-a", false) == "usr/bin/gpu-a"
+    assert deb_library_rel("gpu-a") == "usr/lib/gpu-a/lib/libwgpu_native.so"
+    assert deb_library_rel("gpu-a") != deb_library_rel("gpu-b")
+    assert render_deb_launcher("gpu-a").contains("exec /usr/lib/gpu-a/bin/gpu-a \"$$@\"\n")
+}
+
+// REG-048c: Debian packaging rejects staged binaries that are not x86_64 ELF.
+test "REG-048c: build_linux_deb rejects non-x86_64 ELF payloads" {
+    let x86: Vec<u8> = [
+        0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8, 0x01u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x02u8, 0x00u8, 0x3eu8, 0x00u8,
+    ]
+    let arm: Vec<u8> = [
+        0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8, 0x01u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x02u8, 0x00u8, 0xb7u8, 0x00u8,
+    ]
+    let short: Vec<u8> = [0x7fu8, 0x45u8, 0x4cu8, 0x46u8]
+    assert is_x86_64_elf(x86.view_of())
+    assert !is_x86_64_elf(arm.view_of())
+    assert !is_x86_64_elf(short.view_of())
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/app/usr/bin")?
+        std.sys.Fs.write("/app/usr/bin/demo-app", arm)?
+        std.sys.write_text("/app/demo-app.desktop", "[Desktop Entry]\n")?
+        let res = build_linux_deb("/out", "/app", base_spec())
+        assert res is .Err(.UnsupportedTarget)
+        assert !std.sys.Fs.exists("/out/demo-app_0.1.0-alpha.1_amd64.deb")?
+    }
+}
