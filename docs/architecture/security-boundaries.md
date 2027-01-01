@@ -1,6 +1,6 @@
 # Security Boundaries
 
-Initial Phase 5 boundary review (2027-01-01), including the adjacent desktop autostart formatter. This is not a full security audit, sandbox certification, or resource-confinement guarantee; report vulnerabilities through [SECURITY.md](../../SECURITY.md). The updater (`auro-update`) is deferred pending an audited crypto/TLS foundation and has no code to audit yet.
+Initial Phase 5 boundary review (2027-01-01), including the adjacent desktop autostart formatter and CLI diagnostic output. This is not a full security audit, sandbox certification, or resource-confinement guarantee; report vulnerabilities through [SECURITY.md](../../SECURITY.md). The updater (`auro-update`) is deferred pending an audited crypto/TLS foundation and has no code to audit yet.
 
 ## Hot reload and snapshots
 
@@ -30,6 +30,12 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 
 **2027-01-01 finding fixed:** `Exec` was written unquoted with raw `%` characters, so paths containing spaces or reserved characters could split into multiple arguments and `%` field codes could be expanded by the desktop launcher; literal backslashes in `Name`/`Exec` were not escaped. `Exec` is now quoted/escaped per the Desktop Entry specification with `%` doubled to `%%`, and `Name` doubles literal backslashes; `REG-041` locks the behavior.
 
+## CLI diagnostic output
+
+`auro doctor` prints the pinned toolchain, selected environment variables (`BLOOD_CC`, `WAYLAND_DISPLAY`, `DISPLAY`), and managed GPU SDK status to stdout.
+
+**2027-01-01 finding fixed:** Environment values were interpolated verbatim, so control characters, terminal escape sequences, Unicode separators, and bidi controls could forge output lines or manipulate the terminal. `format_env_status` now escapes unsafe scalar values as `\uXXXX` while preserving other UTF-8 text; `REG-042` locks the behavior.
+
 ## GPU SDK download and updater
 
 `auro doctor --setup-gpu` downloads the pinned wgpu-native release over HTTPS and verifies its fixed SHA-256 before extracting with `unzip`. The signed updater and atomic rollback remain deferred; no update verification or rollback code exists yet.
@@ -39,6 +45,7 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 - `blood test -k REG-039`
 - `blood test -k REG-040`
 - `blood test -k REG-041`
+- `blood test -k REG-042`
 - `scripts/test-hot-reload.sh`
 - `scripts/test-plugin-rpc.sh`
 - `scripts/test-plugin-native.sh`

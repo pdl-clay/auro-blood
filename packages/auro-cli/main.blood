@@ -124,9 +124,39 @@ fn parse_bundle_args(args: [str]) -> Command {
     .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb }
 }
 
+fn is_unsafe_env_scalar(scalar: u32) -> bool {
+    scalar < 0x20u32 || (scalar >= 0x7fu32 && scalar <= 0x9fu32)
+        || scalar == 0x061cu32
+        || scalar == 0x200eu32 || scalar == 0x200fu32
+        || (scalar >= 0x2028u32 && scalar <= 0x202eu32)
+        || (scalar >= 0x2066u32 && scalar <= 0x2069u32)
+}
+
+fn env_hex_digit(nibble: u32) -> u8 {
+    if nibble < 10u32 { 48u8 + nibble.to_u8() } else { 87u8 + nibble.to_u8() }
+}
+
+fn escape_env_value(value: str) -> str {
+    let out = std.text.Builder.with_capacity(value.len() + 16u64)
+    for c in value.chars() {
+        let scalar: u32 = c
+        if is_unsafe_env_scalar(scalar) {
+            out.push_byte(92u8)
+            out.push_byte(117u8)
+            out.push_byte(env_hex_digit((scalar >> 12u32) & 15u32) & 127u8)
+            out.push_byte(env_hex_digit((scalar >> 8u32) & 15u32) & 127u8)
+            out.push_byte(env_hex_digit((scalar >> 4u32) & 15u32) & 127u8)
+            out.push_byte(env_hex_digit(scalar & 15u32) & 127u8)
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.finish()
+}
+
 fn format_env_status(name: str, val: Option<str>) -> str {
     match val {
-        .Some(v) => if v.is_empty() { "  ${name}: (empty)\n" } else { "  ${name}: ${v}\n" }
+        .Some(v) => if v.is_empty() { "  ${name}: (empty)\n" } else { "  ${name}: ${escape_env_value(v)}\n" }
         .None => "  ${name}: (not set)\n"
     }
 }

@@ -58,6 +58,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `.github/dependabot.yml`, `.github/CODEOWNERS`, YAML issue forms, and PR template.
 
 ### Fixed
+- `auro doctor` now escapes control characters, terminal escape sequences, Unicode separators, and bidi controls in environment values, preventing forged diagnostic lines or terminal manipulation.
 - XDG autostart `.desktop` entries now quote and escape `Exec` paths, double `%` field codes, and escape literal backslashes in `Name`, preventing argument splitting, field-code expansion, or value corruption from crafted paths.
 - Hot-reload `GenerationTable` now requires the exact staged generation/handle token and refuses stale or regressing commits, preventing forged or replayed tokens from changing the active generation.
 - Linux plugin RPC results now reject Unicode line and paragraph separators (`U+2028`, `U+2029`) in addition to control and bidi characters, preventing forged output lines.

@@ -219,3 +219,26 @@ test "REG-038: parse_command accepts --deb and Windows rejects it before output"
         assert diagnostics.contains("--deb is Linux-only")
     }
 }
+
+fn env_marked_text(prefix: str, scalar: u32, suffix: str) -> str {
+    let b = std.text.Builder.new()
+    b.push_str(prefix)
+    let _ = b.push_scalar(scalar)
+    b.push_str(suffix)
+    b.finish()
+}
+
+// REG-042: doctor must escape control, separator, and bidi characters from environment values.
+test "REG-042: doctor escapes control and bidi characters in environment values" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("HOME", "/builder")
+        std.sys.Env.Test.set("BLOOD_CC", env_marked_text("/tmp/clang", 0x1bu32, "[2J\nspoof: ready"))
+        std.sys.Env.Test.set("DISPLAY", env_marked_text("a", 0x202eu32, "b"))
+        run_doctor()?
+        let report = std.sys.Stdio.Capture.stdout_text()?
+        assert report.contains("  BLOOD_CC: /tmp/clang\\u001b[2J\\u000aspoof: ready\n")
+        assert report.contains("  DISPLAY: a\\u202eb\n")
+        assert !report.contains(env_marked_text("", 0x1bu32, ""))
+        assert !report.contains("\nspoof")
+    }
+}
