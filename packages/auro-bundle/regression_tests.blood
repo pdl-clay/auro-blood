@@ -219,3 +219,17 @@ test "REG-043: decode_manifest rejects wrong schema, target, rpath, binary path,
     assert decode_manifest(encode_manifest(win)) == .Ok(win)
     assert decode_manifest(encode_manifest(BundleManifest { target: "windows-x86_64", rpath: "", binary_rel: "usr/bin/demo-app", ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
 }
+
+// REG-045: bundle desktop entry escapes literal backslashes in Name values.
+test "REG-045: render_desktop_entry escapes backslashes in display names" {
+    let escaped = match render_desktop_entry(BundleSpec { display_name: "Auro\\Demo", ..base_spec() }) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    assert escaped.contains("Name=Auro\\\\Demo\n")
+    let plain = match render_desktop_entry(base_spec()) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    assert plain.contains("Name=Demo App\n")
+}

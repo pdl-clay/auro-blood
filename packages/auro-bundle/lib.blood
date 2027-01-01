@@ -192,12 +192,27 @@ pub fn hash_bytes_blake3_hex(data: [u8]) -> str {
     }
 }
 
+fn escape_desktop_name(value: str) -> str {
+    let out = std.text.Builder.with_capacity(value.len() + 8u64)
+    for c in value.chars() {
+        let scalar: u32 = c
+        if scalar == 92u32 {
+            out.push_byte(92u8)
+            out.push_byte(92u8)
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.finish()
+}
+
 pub fn render_desktop_entry(spec: BundleSpec) -> Result<str, BundleError> {
     match validate_spec(spec) {
         .Ok(()) => {}
         .Err(err) => return .Err(err)
     }
-    .Ok("[Desktop Entry]\nType=Application\nName=${spec.display_name}\nExec=${spec.app_name}\nCategories=${spec.category};\nTerminal=false\n")
+    let name = escape_desktop_name(spec.display_name)
+    .Ok("[Desktop Entry]\nType=Application\nName=${name}\nExec=${spec.app_name}\nCategories=${spec.category};\nTerminal=false\n")
 }
 
 pub fn render_apprun(app_name: str) -> Result<str, BundleError> {

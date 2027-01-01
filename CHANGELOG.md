@@ -58,6 +58,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `.github/dependabot.yml`, `.github/CODEOWNERS`, YAML issue forms, and PR template.
 
 ### Fixed
+- Generated Linux bundle desktop entries now escape literal backslashes in `Name` values per the Desktop Entry specification.
 - Desktop path validation now rejects paths starting with `-`, preventing `reveal_path` from passing launcher options such as `--help` or `--version` to `xdg-open`.
 - `auro_bundle.decode_manifest` now requires the exact manifest schema version, valid target/rpath/binary path layout, and a lowercase 64-character BLAKE3 digest, rejecting malformed or path-traversing manifests.
 - `auro doctor` now escapes control characters, terminal escape sequences, Unicode separators, and bidi controls in environment values, preventing forged diagnostic lines or terminal manipulation.
