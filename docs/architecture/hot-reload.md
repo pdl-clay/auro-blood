@@ -21,7 +21,7 @@ Auro-Blood uses Blood's native runtime-export and dynamic-library pipeline:
    - On save, `auro dev` rebuilds only the guest `.so`/`.dylib`.
    - The host calls `GenerationTable.stage_load(handle)` to retain the handle **without** replacing `active_handle`.
    - The host probes the new generation via `std.hot.try_with_box_mut`:
-     - On `.Some(...)`: `GenerationTable.commit_active(handle, gen)` promotes the new generation (`ReloadOutcome.Applied`).
+     - On `.Some(...)`: `GenerationTable.commit_active(staged)` promotes the new generation only when the exact staged generation/handle token matches and is newer than the active generation (`ReloadOutcome.Applied`).
      - On `.None`: `classify_probe` returns `ReloadOutcome.AbiMismatch`. `active_handle` remains intact, and `auro dev` triggers a clean host restart with snapshot restoration.
 5. **In-Memory `AbiMismatch` vs Persisted `SnapshotRestoreOutcome`:**
    - `ReloadOutcome.AbiMismatch` (detected by `std.hot`'s structural hash) is decoupled from `auro_core.SnapshotRestoreOutcome` (`Restored`, `ResetVersionChanged`, `ResetDecodeError`).
@@ -31,7 +31,7 @@ Auro-Blood uses Blood's native runtime-export and dynamic-library pipeline:
 
 During hands-on verification on Blood `0.0.28`, unloading an older guest `.so` via `dlclose` unmapped its `.rodata` segment, invalidating static `str` slices stored in host-owned state by that generation.
 
-**Contract:** `auro_hot.GenerationTable` keeps all staged guest library handles mapped for the duration of a dev session (reclaiming memory only on full host restart).
+**Contract:** `auro_hot.GenerationTable` keeps all staged guest library handles mapped for the duration of a dev session (reclaiming memory only on full host restart). The active generation only advances; forged, mismatched, replayed, or regressing staging tokens are rejected.
 
 ## Observed Baseline (Linux x86_64 · Blood `0.0.28`)
 

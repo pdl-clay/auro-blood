@@ -6,6 +6,8 @@ Initial Phase 5 boundary review (2027-01-01). This is not a full security audit,
 
 `auro dev` builds and loads guest libraries from the application's own workspace, so local project sources are trusted. Guest handles are staged before the structural ABI probe and retained until process exit so `.rodata` pointers stay valid; code from earlier generations remains mapped. Snapshot files are local developer artifacts decoded as JSON with an explicit schema version, and malformed or incompatible data falls back to the labelled reset path. There is no remote input or privilege boundary in this path.
 
+**2027-01-01 finding fixed:** `GenerationTable.commit_active` only checked that a handle existed in the retained set, so forged generation/handle combinations or replayed stale tokens could select an older generation. It now requires the exact staged generation/handle pair and rejects generations at or below the active generation; `REG-040` locks the invariant.
+
 ## Untrusted plugin RPC
 
 `auro-plugin` launches an explicit absolute plugin path under `/usr/bin/bwrap` with private namespaces (`--unshare-all --unshare-user --disable-userns`), `--cap-drop ALL`, `--new-session`, `--die-with-parent`, `--clearenv`, and `--chdir /`. Only `/plugin` and the trusted system runtime directories are bind-mounted read-only; failures to create the sandbox fail closed without running the plugin. The host fences descriptors `>= 3` as close-on-exec before spawning, clears the environment, and exposes only stdio pipes. The session is bounded to 2 seconds, 8 requests, 8 KiB frames, and a 512-byte input line. Versioned JSON RPC grants only `log.input`; every other method returns `permission_denied` without calling a host service. A successful result requires one printable text value, no trailing data, and clean exit code 0.
@@ -29,6 +31,7 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 ## Verification
 
 - `blood test -k REG-039`
+- `blood test -k REG-040`
 - `scripts/test-hot-reload.sh`
 - `scripts/test-plugin-rpc.sh`
 - `scripts/test-plugin-native.sh`
