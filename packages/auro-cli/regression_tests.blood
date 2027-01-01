@@ -104,6 +104,7 @@ test "REG-022: parse_command handles bundle flags and rejects missing values or 
         dir: "."
         entry: "host.main"
         app_name: "auro-app"
+        app_version: auro_core.AURO_VERSION
         out_dir: "dist"
         include_wgpu: false
     }
@@ -111,6 +112,7 @@ test "REG-022: parse_command handles bundle flags and rejects missing values or 
         dir: "demo"
         entry: "log_viewer.main"
         app_name: "log-viewer"
+        app_version: auro_core.AURO_VERSION
         out_dir: "/tmp/out"
         include_wgpu: true
     }
@@ -138,13 +140,15 @@ test "REG-024: cached wgpu headers alone do not make doctor or GPU bundling read
         assert report.contains("system headers missing")
         assert !report.contains(": ready")
 
-        let code = run_bundle(BundleCliRequest {
+        let req = BundleCliRequest {
             dir: "."
             entry: "demo.main"
             app_name: "demo"
+            app_version: auro_core.AURO_VERSION
             out_dir: "/dist"
             include_wgpu: true
-        })
+        }
+        let code = run_bundle(move req)
         assert code == 1u8
         assert !std.sys.Fs.exists("/dist/.auro-bundle-stage")?
         let diagnostics = std.sys.Stdio.Capture.stderr_text()?
@@ -165,4 +169,11 @@ test "REG-027: doctor rejects an altered wgpu-native download before installing"
         assert diagnostics.contains("wgpu-native SDK SHA-256 mismatch")
         assert !std.sys.Fs.exists("${prefix}/bin/wgpu-clang")?
     }
+}
+
+test "REG-031: bundle accepts an app version and rejects a missing option value" {
+    assert parse_command(["bundle", "--app-version", "2.4.1-rc.1+build.7"]) is .Bundle { .. }
+    assert parse_command(["bundle", "--app-version"]) is .Unknown { .. }
+    assert parse_command(["bundle", "--app-version", ""]) is .Unknown { .. }
+    assert parse_command(["bundle", "--app-version", "--wgpu"]) is .Unknown { .. }
 }

@@ -8,6 +8,7 @@ pub enum Command {
         dir: str,
         entry: str,
         app_name: str,
+        app_version: str,
         out_dir: str,
         include_wgpu: bool,
     },
@@ -71,6 +72,7 @@ fn parse_bundle_args(args: [str]) -> Command {
     let has_dir: bool = false
     let entry: str = "host.main"
     let app_name: str = "auro-app"
+    let app_version: str = auro_core.AURO_VERSION
     let out_dir: str = "dist"
     let include_wgpu: bool = false
 
@@ -92,6 +94,12 @@ fn parse_bundle_args(args: [str]) -> Command {
             }
             app_name = args[i + 1u64].clone()
             i += 2u64
+        } else if arg == "--app-version" {
+            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() || args[i + 1u64].starts_with("-") {
+                return .Unknown { arg: "bundle --app-version (expected value)" }
+            }
+            app_version = args[i + 1u64].clone()
+            i += 2u64
         } else if arg == "--out" {
             if i + 1u64 >= args.len() || args[i + 1u64].is_empty() {
                 return .Unknown { arg: "bundle --out (expected value)" }
@@ -108,7 +116,7 @@ fn parse_bundle_args(args: [str]) -> Command {
             return .Unknown { arg: arg.clone() }
         }
     }
-    .Bundle { dir, entry, app_name, out_dir, include_wgpu }
+    .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu }
 }
 
 fn format_env_status(name: str, val: Option<str>) -> str {
@@ -523,11 +531,12 @@ struct BundleCliRequest {
     dir: str
     entry: str
     app_name: str
+    app_version: str
     out_dir: str
     include_wgpu: bool
 }
 
-fn run_bundle(req: BundleCliRequest) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+fn run_bundle(move req: BundleCliRequest) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let wgpu_prefix: Option<str> = if req.include_wgpu {
         let prefix = match default_wgpu_prefix() {
             .Some(path) => path
@@ -549,10 +558,10 @@ fn run_bundle(req: BundleCliRequest) -> u8 needs { std.sys.Env, std.sys.Fs, std.
         .None
     }
     let spec = auro_bundle.BundleSpec {
-        app_name: req.app_name.clone()
         display_name: req.app_name.clone()
-        version: auro_core.AURO_VERSION
-        entry: req.entry.clone()
+        app_name: req.app_name
+        version: req.app_version
+        entry: req.entry
         category: "Utility"
         include_wgpu: req.include_wgpu
     }
@@ -610,7 +619,7 @@ fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("Commands:\n")?
     std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/host)\n")?
     std.sys.Stdio.write_out("  dev [dir] [--watch]    Build --export-rt host + --emit dylib guest (with live pkg/watch loop)\n")?
-    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build relocatable Linux AppDir + .tar.gz + .blake3 (--entry, --name, --out, --wgpu)\n")?
+    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build relocatable Linux AppDir + .tar.gz + .blake3 (--entry, --name, --app-version, --out, --wgpu)\n")?
     std.sys.Stdio.write_out("  doctor [--setup-gpu]   Inspect environment or install Linux wgpu-native v29 + wgpu-clang\n")?
     std.sys.Stdio.write_out("  version                Print Auro-Blood and pinned Blood versions\n")?
     std.sys.Stdio.write_out("  help                   Show this help message\n")?
@@ -645,8 +654,9 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
                 run_dev(dir)
             }
         }
-        .Bundle { dir, entry, app_name, out_dir, include_wgpu } => {
-            run_bundle(BundleCliRequest { dir, entry, app_name, out_dir, include_wgpu })
+        .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu } => {
+            let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu }
+            run_bundle(move req)
         }
         .Doctor { setup_gpu } => {
             if setup_gpu {
