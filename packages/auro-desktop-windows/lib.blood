@@ -1,0 +1,92 @@
+namespace auro_desktop_windows
+
+const TARGET_PREFIX: str = "auro:keychain:v1/"
+const MAX_TARGET_UNITS: u64 = 32767u64
+const MAX_BLOB_BYTES: u64 = 2560u64
+const ERROR_NOT_FOUND: u32 = 1168u32
+
+fn supported() -> bool {
+    (std.os.target() is .Windows) && (std.os.host_arch_raw() is .Some(.X86_64))
+}
+
+fn valid_component(value: str) -> bool {
+    if value.is_empty() { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b < 0x20u8 || b == 0x7fu8 { return false }
+    }
+    true
+}
+
+fn credential_target(app_id: str, service_name: str, account: str) -> Result<str, auro_desktop.DesktopError> {
+    let input_bytes = app_id.len() + service_name.len() + account.len()
+    if input_bytes > (MAX_TARGET_UNITS - TARGET_PREFIX.len() - 2u64) / 2u64
+        || !valid_component(app_id) || !valid_component(service_name) || !valid_component(account) {
+        return .Err(.InvalidArgument)
+    }
+    // Credential Manager compares names case-insensitively. Hex keeps the three exact UTF-8 keys distinct.
+    let app = std.enc.hex_str(std.bytes.of_str(app_id).view_of())
+    let service = std.enc.hex_str(std.bytes.of_str(service_name).view_of())
+    let user = std.enc.hex_str(std.bytes.of_str(account).view_of())
+    .Ok("${TARGET_PREFIX}${app}/${service}/${user}")
+}
+
+fn decode_credential_blob(blob: [u8]) -> Result<str, auro_desktop.DesktopError> {
+    let secret = std.text.from_utf8_slice(blob) catch { std.Malformed { .. } => return .Err(.BackendFailed) }
+    .Ok(secret)
+}
+
+fn target_utf16(app_id: str, service_name: str, account: str) -> Result<Vec<u16>, auro_desktop.DesktopError> {
+    // credential_target emits only ASCII hex, separators, and the fixed prefix.
+    .Ok(windows_core.wide.encode(credential_target(app_id, service_name, account)?))
+}
+
+fn copy_credential_blob(address: u64) -> Result<Option<str>, auro_desktop.DesktopError> needs { std.Unsafe } {
+    // CREDENTIALW on x64: SDK-verified offsets in win32-blood's generated abi_check.c.
+    let size = std.ffi.Ptr.from_raw<u32>(address + 32u64).read().to_u64()
+    if size == 0u64 { return .Ok(.Some("")) }
+    if size > MAX_BLOB_BYTES { return .Err(.BackendFailed) }
+    let blob = std.ffi.Ptr.from_raw<u64>(address + 40u64).read()
+    if blob == 0u64 { return .Err(.BackendFailed) }
+    let src = std.ffi.Ptr.from_raw<u8>(blob)
+    let bytes = Vec.with_capacity<u8>(size)
+    for i in 0..size {
+        bytes.push(src.read_at(i))
+    }
+    let value = decode_credential_blob(bytes.view_of())?
+    .Ok(.Some(value))
+}
+
+/// Windows Credential Manager for an application ID chosen by the trusted host.
+/// Only reads and removes generic credentials in that application's Auro namespace.
+pub layer WindowsKeychain(app_id: view str): auro_desktop.KeychainHost needs {
+    std.Unsafe, windows_sys_crypto.Advapi32, windows_sys_core.Kernel32,
+} {
+    fn lookup_secret(service_name: str, account: str) -> Result<Option<str>, auro_desktop.DesktopError> {
+        if !supported() { return .Err(.Unsupported) }
+        let target = target_utf16(app_id, service_name, account)?
+        let credential: u64 = 0u64
+        let ok = windows_sys_crypto.win32.security.credentials.cred_read_w(
+            target.view_of(), windows_sys_crypto.win32.security.credentials.CRED_TYPE_GENERIC, 0u32, mut credential,
+        )
+        if ok == 0i32 {
+            if windows_sys_core.win32.foundation.get_last_error() == ERROR_NOT_FOUND { return .Ok(.None) }
+            return .Err(.BackendFailed)
+        }
+        if credential == 0u64 { return .Err(.BackendFailed) }
+        let allocation = std.ffi.Ptr.from_raw<u8>(credential)
+        defer windows_sys_crypto.win32.security.credentials.cred_free(.Some(allocation))
+        copy_credential_blob(credential)
+    }
+
+    fn delete_secret(service_name: str, account: str) -> Result<bool, auro_desktop.DesktopError> {
+        if !supported() { return .Err(.Unsupported) }
+        let target = target_utf16(app_id, service_name, account)?
+        let ok = windows_sys_crypto.win32.security.credentials.cred_delete_w(
+            target.view_of(), windows_sys_crypto.win32.security.credentials.CRED_TYPE_GENERIC, 0u32,
+        )
+        if ok != 0i32 { return .Ok(true) }
+        if windows_sys_core.win32.foundation.get_last_error() == ERROR_NOT_FOUND { return .Ok(false) }
+        .Err(.BackendFailed)
+    }
+}

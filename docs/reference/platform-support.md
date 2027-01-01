@@ -6,7 +6,15 @@ Auro-Blood tracks upstream Blood (`0.0.28`) and `pkg/ui` honestly from day one.
 |---|---|---|---|---|
 | **Linux x86_64** (Wayland / X11) | Supported (CI, Clang 16+) | Vulkan via `wgpu-native v29` + FreeType/HarfBuzz (requires Clang 19+; no a11y / Wayland IME yet) | **Verified** (~200 ms logic / ~693 ms UI tweak) | Upstream stub (`Unsupported`); Linux XDG Portals planned in Phase 2 |
 | **macOS arm64** (15.0+) | Supported (upstream CI) | Metal + CoreText (most mature upstream; Xcode CLT 16.3+) | Supported (`--export-rt` + Mach-O dylib) | File dialogs, notifications, dock badge, Keychain via upstream `ui.desktop` |
-| **Windows x86_64** | **Experimental** (`0.x`) | Direct3D 12 + DirectWrite (experimental) | Experimental (recent COFF `dllexport` fixes) | Partial (file dialogs/links; no notifications or keychain yet) |
+| **Windows x86_64** | **Experimental** (`0.x`) | Direct3D 12 + DirectWrite (experimental) | Experimental (recent COFF `dllexport` fixes) | Partial (upstream file dialogs/links; experimental app-scoped keychain lookup/delete via `auro-desktop-windows`; no notifications) |
+
+## Windows Credential Manager
+
+`auro_desktop_windows.WindowsKeychain(app_id)` implements `auro_desktop.KeychainHost` for generic credentials in the current Windows user's Credential Manager. In a Windows x86_64 host with `Ffi {}`, provide `std.Unsafe`, `windows_sys_crypto.Advapi32`, and `windows_sys_core.Kernel32` at the trusted app entry point, then install the `WindowsKeychain` layer inside that scope. The app's feature code only needs `auro_desktop.KeychainHost`. The binding packages come from the locked MIT-licensed `win32-blood` v0.4.1 release.
+
+Choose a stable app ID you control. The target is `auro:keychain:v1/<hex-app-id>/<hex-service>/<hex-account>`, with each component encoded as lowercase hex of its UTF-8 bytes. For example, `app`, `svc`, and `acct` map to `auro:keychain:v1/617070/737663/61636374`. Provision entries with UTF-8 blob bytes through a trusted installer or another tool; Auro does not write entries, enumerate the vault, or read other target formats. The namespace prevents accidental collisions; it is not a security boundary against other processes running as the same Windows user.
+
+Run `blood test -k REG-030 --engine native` from the signed-in Windows desktop session. The test writes and removes only its own temporary credential. We verified it on Windows 11 x86_64 in WinBoat; the same test did not pass in the guest's non-interactive SSH session.
 
 ## Linux Prerequisites
 

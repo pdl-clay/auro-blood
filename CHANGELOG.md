@@ -9,6 +9,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- Experimental Windows x86_64 keychain adapter: opt-in lookup and deletion of application-scoped generic credentials in Windows Credential Manager.
 - A Linux GPU bundle regression opens the extracted application on X11 with Mesa software Vulkan and checks that it loads wgpu-native from the archive.
 - **Phase 3 — Ship It (`auro-bundle` Linux relocatable packaging):**
   - `packages/auro-bundle`: added pure-Blood Linux bundler (`BundleSpec`, `BundleManifest`, `validate_spec`, `render_desktop_entry`, `render_apprun`, `render_bundle_cc_wrapper`, `stage_appdir`, `build_linux_bundle`, `hash_bytes_blake3_hex`) producing relocatable `<app>.AppDir` trees with link-time `$ORIGIN/../lib` `RUNPATH` (via generated `BLOOD_CC` wrapper — no `patchelf` required), optional `libwgpu_native.so` bundling, `.tar.gz` archives, and 64-hex BLAKE3 integrity sidecars.
