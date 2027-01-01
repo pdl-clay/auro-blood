@@ -88,13 +88,13 @@ fn parse_bundle_args(args: [str]) -> Command {
             include_deb = true
             i += 1u64
         } else if arg == "--entry" {
-            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() {
+            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() || args[i + 1u64].starts_with("-") {
                 return .Unknown { arg: "bundle --entry (expected value)" }
             }
             entry = args[i + 1u64].clone()
             i += 2u64
         } else if arg == "--name" {
-            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() {
+            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() || args[i + 1u64].starts_with("-") {
                 return .Unknown { arg: "bundle --name (expected value)" }
             }
             app_name = args[i + 1u64].clone()
@@ -106,7 +106,7 @@ fn parse_bundle_args(args: [str]) -> Command {
             app_version = args[i + 1u64].clone()
             i += 2u64
         } else if arg == "--out" {
-            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() {
+            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() || args[i + 1u64].starts_with("-") {
                 return .Unknown { arg: "bundle --out (expected value)" }
             }
             out_dir = args[i + 1u64].clone()

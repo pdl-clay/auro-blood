@@ -360,3 +360,12 @@ test "REG-052: bundle error reporting escapes compiler diagnostics" {
         assert !diagnostics.contains(env_marked_text("", 0x1bu32, ""))
     }
 }
+
+// REG-054: bundle option values must not silently consume another flag.
+test "REG-054: bundle flags reject option-like values" {
+    assert parse_command(["bundle", "--entry", "--wgpu"]) is .Unknown { .. }
+    assert parse_command(["bundle", "--name", "--deb"]) is .Unknown { .. }
+    assert parse_command(["bundle", "--out", "--wgpu"]) is .Unknown { .. }
+    assert parse_command(["bundle", "demo", "--entry", "--out", "dist"]) is .Unknown { .. }
+    assert parse_command(["bundle", "--entry", "demo.main", "--name", "demo", "--out", "dist"]) is .Bundle { .. }
+}
