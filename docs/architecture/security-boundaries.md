@@ -1,6 +1,6 @@
 # Security Boundaries
 
-Initial Phase 5 boundary review (2027-01-01), including the adjacent desktop autostart formatter and CLI diagnostic output. This is not a full security audit, sandbox certification, or resource-confinement guarantee; report vulnerabilities through [SECURITY.md](../../SECURITY.md). The updater (`auro-update`) is deferred pending an audited crypto/TLS foundation and has no code to audit yet.
+Initial Phase 5 boundary review (2027-01-01), including the adjacent desktop autostart formatter, CLI diagnostic output, and bundle manifest decoding. This is not a full security audit, sandbox certification, or resource-confinement guarantee; report vulnerabilities through [SECURITY.md](../../SECURITY.md). The updater (`auro-update`) is deferred pending an audited crypto/TLS foundation and has no code to audit yet.
 
 ## Hot reload and snapshots
 
@@ -36,6 +36,12 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 
 **2027-01-01 finding fixed:** Environment values were interpolated verbatim, so control characters, terminal escape sequences, Unicode separators, and bidi controls could forge output lines or manipulate the terminal. `format_env_status` now escapes unsafe scalar values as `\uXXXX` while preserving other UTF-8 text; `REG-042` locks the behavior.
 
+## Bundle manifest decoding
+
+`auro_bundle.decode_manifest` parses `bundle-manifest.json` from distributed archives; the manifest is data crossing an artifact boundary.
+
+**2027-01-01 finding fixed:** The decoder previously checked only a nonzero `schema_version`, `app_name`, `version`, and `entry`. It accepted future schema versions, arbitrary `target`/`rpath` values, path traversal in `binary_rel`, and malformed `binary_blake3` digests. It now requires the exact `BUNDLE_MANIFEST_VERSION`, valid app/version/entry fields, a 64-character lowercase hex digest, and a known target with its exact `rpath` and `binary_rel` layout; Windows manifests also reject `includes_wgpu`; `REG-043` locks the behavior.
+
 ## GPU SDK download and updater
 
 `auro doctor --setup-gpu` downloads the pinned wgpu-native release over HTTPS and verifies its fixed SHA-256 before extracting with `unzip`. The signed updater and atomic rollback remain deferred; no update verification or rollback code exists yet.
@@ -46,6 +52,7 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 - `blood test -k REG-040`
 - `blood test -k REG-041`
 - `blood test -k REG-042`
+- `blood test -k REG-043`
 - `scripts/test-hot-reload.sh`
 - `scripts/test-plugin-rpc.sh`
 - `scripts/test-plugin-native.sh`

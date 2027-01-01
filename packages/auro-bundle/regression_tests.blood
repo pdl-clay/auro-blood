@@ -185,3 +185,37 @@ test "REG-037: Debian package metadata validates names, versions, and renders co
     assert validate_deb_spec(BundleSpec { version: "1.0_beta", ..base_spec() }) is .Err(.InvalidVersion)
     assert validate_deb_spec(BundleSpec { display_name: "Bad\nDesc", ..base_spec() }) is .Err(.InvalidDisplayName)
 }
+
+fn valid_bundle_manifest() -> BundleManifest {
+    BundleManifest {
+        schema_version: BUNDLE_MANIFEST_VERSION
+        app_name: "demo-app"
+        version: "1.0.0"
+        target: LINUX_X64_TARGET
+        entry: "demo.main"
+        rpath: RELOCATABLE_RPATH
+        binary_rel: "usr/bin/demo-app"
+        includes_wgpu: false
+        binary_blake3: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+}
+
+// REG-043: decode_manifest accepts only complete, consistent bundle manifests.
+test "REG-043: decode_manifest rejects wrong schema, target, rpath, binary path, and digest" {
+    let valid = valid_bundle_manifest()
+    assert decode_manifest(encode_manifest(valid)) == .Ok(valid)
+    assert decode_manifest(encode_manifest(BundleManifest { schema_version: BUNDLE_MANIFEST_VERSION + 1u32, ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+    assert decode_manifest(encode_manifest(BundleManifest { target: "linux-aarch64", ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+    assert decode_manifest(encode_manifest(BundleManifest { rpath: "/tmp/evil", ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+    assert decode_manifest(encode_manifest(BundleManifest { binary_rel: "usr/bin/../../escape", ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+    assert decode_manifest(encode_manifest(BundleManifest { binary_blake3: "deadbeef", ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+    assert decode_manifest(encode_manifest(BundleManifest { binary_blake3: "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef", ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+    let win = BundleManifest {
+        target: "windows-x86_64"
+        rpath: ""
+        binary_rel: "demo-app.exe"
+        ..valid_bundle_manifest()
+    }
+    assert decode_manifest(encode_manifest(win)) == .Ok(win)
+    assert decode_manifest(encode_manifest(BundleManifest { target: "windows-x86_64", rpath: "", binary_rel: "usr/bin/demo-app", ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+}

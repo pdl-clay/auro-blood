@@ -239,11 +239,42 @@ pub fn encode_manifest(manifest: BundleManifest) -> str {
     std.json.encode<BundleManifest>(manifest)
 }
 
+fn is_lower_hex_digest(text: str) -> bool {
+    if text.len() != 64u64 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < 64u64 {
+        let b = text.byte(i)
+        let ok = (b >= 0x30u8 && b <= 0x39u8) || (b >= 0x61u8 && b <= 0x66u8)
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
 pub fn decode_manifest(raw: str) -> Result<BundleManifest, BundleError> {
     let manifest = std.json.decode<BundleManifest>(raw) catch {
         std.json.Bad { .. } => return .Err(.MalformedManifest)
     }
-    if manifest.schema_version == 0u32 || !is_valid_app_name(manifest.app_name) || !is_valid_version(manifest.version) || !is_valid_entry(manifest.entry) {
+    if manifest.schema_version != BUNDLE_MANIFEST_VERSION
+        || !is_valid_app_name(manifest.app_name)
+        || !is_valid_version(manifest.version)
+        || !is_valid_entry(manifest.entry)
+        || !is_lower_hex_digest(manifest.binary_blake3) {
+        return .Err(.MalformedManifest)
+    }
+    if manifest.target == LINUX_X64_TARGET {
+        if manifest.rpath != RELOCATABLE_RPATH || manifest.binary_rel != "usr/bin/${manifest.app_name}" {
+            return .Err(.MalformedManifest)
+        }
+    } else if manifest.target == WINDOWS_X64_TARGET {
+        if manifest.includes_wgpu || !manifest.rpath.is_empty() || manifest.binary_rel != "${manifest.app_name}.exe" {
+            return .Err(.MalformedManifest)
+        }
+    } else {
         return .Err(.MalformedManifest)
     }
     .Ok(manifest)
