@@ -19,6 +19,7 @@
 - [ROADMAP.md](ROADMAP.md): Phased roadmap (Phases 0–5) with objective exit criteria (English).
 - [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md): Roadmap por fases (Fases 0–5) com critérios de saída (Português do Brasil).
 - [docs/architecture/hot-reload.md](docs/architecture/hot-reload.md): `--export-rt` + `--emit dylib` hot-reload design, composite `State`/`Msg` ABI guard, `stage_load`/`commit_active`, and `.rodata` safety invariant.
+- [docs/architecture/security-boundaries.md](docs/architecture/security-boundaries.md): Initial Phase 5 review of hot-reload, plugin RPC, native plugin, and optional webview trust boundaries.
 - [docs/reference/platform-support.md](docs/reference/platform-support.md): Honest Linux/macOS/Windows support matrix and prerequisites.
 
 ## Packages

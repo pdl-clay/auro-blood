@@ -67,6 +67,7 @@ fn printable(text: str) -> bool {
         let scalar: u32 = c
         if scalar < 32 || (scalar >= 127 && scalar <= 159)
             || scalar == 0x061c || scalar == 0x200e || scalar == 0x200f
+            || scalar == 0x2028 || scalar == 0x2029
             || (scalar >= 0x202a && scalar <= 0x202e)
             || (scalar >= 0x2066 && scalar <= 0x2069) {
             return false

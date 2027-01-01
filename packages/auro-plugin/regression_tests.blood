@@ -1,0 +1,23 @@
+namespace auro_plugin
+
+// APPEND-ONLY REGRESSION SUITE (enforced by scripts/check-policy.py).
+// Never delete, rename, @skip, or weaken assertions here without the
+// `allow-regression-edit` PR label.
+
+fn marked_text(prefix: str, scalar: u32, suffix: str) -> str {
+    let b = std.text.Builder.new()
+    b.push_str(prefix)
+    let _ = b.push_scalar(scalar)
+    b.push_str(suffix)
+    b.finish()
+}
+
+// REG-039: Plugin result validation rejects Unicode line/paragraph separators and control bytes.
+test "REG-039: printable rejects line and paragraph separators" {
+    assert printable("visible")
+    assert printable("disco: atenção")
+    assert !printable(marked_text("visible", 0x2028u32, "hidden"))
+    assert !printable(marked_text("visible", 0x2029u32, "hidden"))
+    assert !printable(marked_text("visible", 0x202eu32, "reordered"))
+    assert !printable(marked_text("visible", 0x1bu32, "[2J"))
+}

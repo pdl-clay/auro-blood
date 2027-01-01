@@ -84,5 +84,5 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 ### Phase 5 — 1.0
 
 - API freeze aligned with Blood's stability milestone.
-- Security audit of hot-reload/plugin/updater boundaries.
+- Security audit of hot-reload/plugin/updater boundaries; the initial review and first plugin output hardening are recorded in [docs/architecture/security-boundaries.md](docs/architecture/security-boundaries.md), with the updater deferred.
 - CI performance regression gates (cold start, idle PSS RAM, binary payload, warm reload latency).

@@ -18,7 +18,7 @@ The host starts an executable directly in Bubblewrap, not through a shell. The c
 
 ## RPC v1
 
-The plugin writes one UTF-8 JSON object per line to stdout and reads replies on stdin. Every object includes `version: 1`. A request such as `{"version":1,"kind":"request","id":1,"method":"log.input"}` gets a reply with the same `id` and `value` containing the selected input. Any other method gets `error: "permission_denied"`. The plugin sends one final `{"version":1,"kind":"result","text":"[PLUGIN] disk warming"}`, closes stdout and exits successfully. The host rejects trailing data and control characters in the result; it prints the result only after a clean exit.
+The plugin writes one UTF-8 JSON object per line to stdout and reads replies on stdin. Every object includes `version: 1`. A request such as `{"version":1,"kind":"request","id":1,"method":"log.input"}` gets a reply with the same `id` and `value` containing the selected input. Any other method gets `error: "permission_denied"`. The plugin sends one final `{"version":1,"kind":"result","text":"[PLUGIN] disk warming"}`, closes stdout and exits successfully. The host rejects trailing data, control/bidi characters, and Unicode line or paragraph separators in the result; it prints the result only after a clean exit.
 
 The host takes an input of up to 512 bytes, accepts at most eight requests and 8 KiB per incoming frame, and budgets two seconds for the session.
 

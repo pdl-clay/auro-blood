@@ -37,7 +37,7 @@ Canonical instructions for AI coding agents and human contributors working in `p
 | `scripts/test-bundle.sh` | Tier-2b CI integration test (`REG-023`: `auro bundle` `$ORIGIN/../lib` `RUNPATH`, `.tar.gz` + `.blake3`, clean `env -i PATH=/usr/bin:/bin` execution) | — |
 | `scripts/test-gpu-bundle.sh` | Tier-2c CI integration test (`REG-026`: rejects rendererless bundles, opens extracted Vulkan window under Xvfb, verifies the loaded `libwgpu_native.so` path) | — |
 | `.agents/skills/auro-blood-regression-testing/` | Project-local Agent Skill encoding the `RED -> GREEN -> LOCK` regression workflow and Blood `0.0.28` test patterns | — |
-| `docs/architecture/` | Technical specs & invariants (`hot-reload.md`) — canonical English | — |
+| `docs/architecture/` | Technical specs & invariants (`hot-reload.md`, `security-boundaries.md`) — canonical English | — |
 | `docs/reference/` | Honest platform support matrix (`platform-support.md`) — canonical English | — |
 | `llms.txt` | Compact navigation index for AI agents | — |
 | `context7.json` | Context7 MCP indexing config (excludes `.pt-BR.md`, enforces Blood/hot-reload rules) | — |

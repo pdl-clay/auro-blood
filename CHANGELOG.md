@@ -57,6 +57,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `.github/dependabot.yml`, `.github/CODEOWNERS`, YAML issue forms, and PR template.
 
 ### Fixed
+- Linux plugin RPC results now reject Unicode line and paragraph separators (`U+2028`, `U+2029`) in addition to control and bidi characters, preventing forged output lines.
 - Linux GPU bundles now use matching wgpu-native headers from system include paths and report missing SDK pieces before building. Compiler errors remain visible, and `--wgpu` rejects binaries that do not link the renderer.
 - `auro doctor --setup-gpu` verifies the wgpu-native SDK's pinned SHA-256 before extracting the archive.
 - Fixed `auro dev <relative-dir>` double-prefixing `-o` paths under `cwd: dir` (now uses workspace-relative `.auro-dev/host` and `.auro-dev/libview_gen1.so`).
@@ -68,6 +69,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Updated `auro_cli.main` to exit with status `2` on unknown subcommands or extra arguments.
 
 ### Docs
+- Document the initial Phase 5 security boundary review for hot reload, plugin RPC, trusted native plugins, optional webview, and the deferred updater.
 - Close Phase 4 for the Linux plugin boundaries and optional offline documentation viewer, with deferred cross-platform extensibility work listed in the roadmap.
 - Link to the official website and online documentation from both READMEs.
 - Close Phase 3 for portable Linux and Windows x86_64 distribution, with separate validation notes and the remaining distribution work listed in the roadmap.

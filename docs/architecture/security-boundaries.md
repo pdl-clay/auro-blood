@@ -1,0 +1,35 @@
+# Security Boundaries
+
+Initial Phase 5 boundary review (2027-01-01). This is not a full security audit, sandbox certification, or resource-confinement guarantee; report vulnerabilities through [SECURITY.md](../../SECURITY.md). The updater (`auro-update`) is deferred pending an audited crypto/TLS foundation and has no code to audit yet.
+
+## Hot reload and snapshots
+
+`auro dev` builds and loads guest libraries from the application's own workspace, so local project sources are trusted. Guest handles are staged before the structural ABI probe and retained until process exit so `.rodata` pointers stay valid; code from earlier generations remains mapped. Snapshot files are local developer artifacts decoded as JSON with an explicit schema version, and malformed or incompatible data falls back to the labelled reset path. There is no remote input or privilege boundary in this path.
+
+## Untrusted plugin RPC
+
+`auro-plugin` launches an explicit absolute plugin path under `/usr/bin/bwrap` with private namespaces (`--unshare-all --unshare-user --disable-userns`), `--cap-drop ALL`, `--new-session`, `--die-with-parent`, `--clearenv`, and `--chdir /`. Only `/plugin` and the trusted system runtime directories are bind-mounted read-only; failures to create the sandbox fail closed without running the plugin. The host fences descriptors `>= 3` as close-on-exec before spawning, clears the environment, and exposes only stdio pipes. The session is bounded to 2 seconds, 8 requests, 8 KiB frames, and a 512-byte input line. Versioned JSON RPC grants only `log.input`; every other method returns `permission_denied` without calling a host service. A successful result requires one printable text value, no trailing data, and clean exit code 0.
+
+**2027-01-01 finding fixed:** result validation rejected C0/C1 controls and bidi controls but accepted Unicode line and paragraph separators (`U+2028`, `U+2029`), which could forge output lines. `printable` now rejects both; `REG-039` and the `line_sep` case in `scripts/test-plugin-rpc.sh` lock the behavior.
+
+Limits: this is a Linux reference integration, not a full sandbox security audit and not hard CPU, memory, or process-count confinement.
+
+## Trusted native plugins
+
+`auro-plugin-native` loads an explicit absolute `cdylib` path with `dlopen(RTLD_NOW | RTLD_LOCAL)`, checks the export owner through the library's link map, requires `auro_plugin_abi_version == 1` before calling `auro_plugin_format_v1`, and validates the returned byte count and UTF-8 in the host. Native code is trusted: constructors can run during `dlopen` before ABI validation, the library runs with the host's privileges, and it is never unloaded during the process. Use the isolated RPC host for untrusted extensions.
+
+## Optional offline documentation webview
+
+`auro-webview` launches a separate trusted GTK 4 / WebKitGTK 6 helper and streams one UTF-8 document of 1–256 KiB over stdin. The helper serves only `auro-docs://local/index.html` with a response CSP of `default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; sandbox`, uses an ephemeral WebKit network session, disables JavaScript and developer extras, allows navigation and response decisions only for that exact URI, denies permission requests, cancels downloads, and suppresses the context menu. There is no web-to-host bridge, local-file or remote-page loading, or OAuth flow; the policy is not an OS sandbox for untrusted content.
+
+## GPU SDK download and updater
+
+`auro doctor --setup-gpu` downloads the pinned wgpu-native release over HTTPS and verifies its fixed SHA-256 before extracting with `unzip`. The signed updater and atomic rollback remain deferred; no update verification or rollback code exists yet.
+
+## Verification
+
+- `blood test -k REG-039`
+- `scripts/test-hot-reload.sh`
+- `scripts/test-plugin-rpc.sh`
+- `scripts/test-plugin-native.sh`
+- `scripts/test-webview-docs.sh`

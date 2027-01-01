@@ -29,7 +29,7 @@ test "$("$host" "$work/formatter" 'disk warming')" = '[PLUGIN] disk warming'
 exec 9<"$sentinel"
 test "$(AURO_TEST_SECRET=hidden "$host" "$probe" "$sentinel")" = 'file, descriptor, and environment blocked; RPC denied'
 exec 9<&-
-for mode in malformed oversized timeout nonzero trailing control bidi too_many; do
+for mode in malformed oversized timeout nonzero trailing control bidi line_sep too_many; do
     expect_failure "$host" "$probe" "$mode"
 done
 python3 - "$host" "$probe" <<'PY'

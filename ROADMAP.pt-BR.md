@@ -84,5 +84,5 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 ### Fase 5 — 1.0
 
 - Congelamento de API alinhado ao marco de estabilidade do Blood.
-- Auditoria de segurança das fronteiras de hot reload, plugins e updater.
+- Auditoria de segurança das fronteiras de hot reload, plugins e updater; a revisão inicial e o primeiro endurecimento da saída de plugins estão em [docs/architecture/security-boundaries.md](docs/architecture/security-boundaries.md), com o updater adiado.
 - Gates de regressão de performance no CI (cold start, RAM PSS idle, payload binário, latência de reload warm).

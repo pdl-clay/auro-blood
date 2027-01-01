@@ -27,6 +27,7 @@ int main(void) {
     if (strstr(response, "\"trailing\"")) { result("not a success"); puts("extra"); return 0; }
     if (strstr(response, "\"control\"")) { result("\\u001b[2J"); return 0; }
     if (strstr(response, "\"bidi\"")) { result("visible\\u202ereordered"); return 0; }
+    if (strstr(response, "\"line_sep\"")) { result("visible\\u2028hidden"); return 0; }
     if (strstr(response, "\"too_many\"")) {
         for (int i = 2; i <= 9; ++i) {
             printf("{\"version\":1,\"kind\":\"request\",\"id\":%d,\"method\":\"log.input\"}\n", i);
