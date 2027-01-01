@@ -1,8 +1,11 @@
 # Auro-Blood
 
+<img src="assets/auro-blood.svg" alt="Um caranguejo vermelho virando uma gota de sangue" width="96" height="96">
+
 [![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT%20OU%20Apache--2.0-blue?style=flat-square)](#licença)
 [![Status](https://img.shields.io/badge/status-pr%C3%A9--alpha-orange?style=flat-square)](#status)
 [![Blood](https://img.shields.io/badge/blood-0.0.28-crimson?style=flat-square)](https://blood-lang.org)
+[![Listado no blood.so](https://blood.so/badges/pdl-clay--auro-blood.svg)](https://blood.so/project/pdl-clay--auro-blood/?utm_source=github&utm_medium=badge)
 [![Plataformas](https://img.shields.io/badge/plataformas-Linux%20%7C%20macOS%20%7C%20Windows%20(exp)-lightgrey?style=flat-square)](docs/reference/platform-support.md)
 [![Projeto Brasileiro](https://img.shields.io/badge/projeto-Brasileiro%20%F0%9F%87%A7%F0%9F%87%B7-009c3b?style=flat-square)](#projeto-brasileiro-de-código-aberto)
 

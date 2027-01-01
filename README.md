@@ -1,8 +1,11 @@
 # Auro-Blood
 
+<img src="assets/auro-blood.svg" alt="A red crab turning into a blood drop" width="96" height="96">
+
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square)](#license)
 [![Status](https://img.shields.io/badge/status-pre--alpha-orange?style=flat-square)](#status)
 [![Blood](https://img.shields.io/badge/blood-0.0.28-crimson?style=flat-square)](https://blood-lang.org)
+[![Listed on blood.so](https://blood.so/badges/pdl-clay--auro-blood.svg)](https://blood.so/project/pdl-clay--auro-blood/?utm_source=github&utm_medium=badge)
 [![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows%20(exp)-lightgrey?style=flat-square)](docs/reference/platform-support.md)
 [![Made in Brazil](https://img.shields.io/badge/made%20in-Brazil%20%F0%9F%87%A7%F0%9F%87%B7-009c3b?style=flat-square)](#brazilian-open-source-project)
 
