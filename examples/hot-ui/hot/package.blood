@@ -1,0 +1,5 @@
+Package {
+    name: "auro_hot"
+    version: "0.1.0"
+    caps: []
+}

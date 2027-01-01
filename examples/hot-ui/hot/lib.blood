@@ -1,0 +1,98 @@
+namespace auro_hot
+
+/// Outcome of attempting to swap in a newly built guest dylib generation.
+@derive(Copy, Eq)
+pub enum ReloadOutcome {
+    Applied { generation: u64 },
+    AbiMismatch { generation: u64 },
+    LoadFailed,
+}
+
+/// Typed staging token returned by `GenerationTable.stage_load`.
+/// Prevents bare-`u64` parameter swaps and makes committing an unstaged handle impossible.
+@derive(Copy, Eq)
+pub struct StagedGen {
+    pub generation: u64
+    pub handle: u64
+}
+
+/// Tracks loaded guest library handles during a dev session.
+///
+/// Safety invariants (docs/architecture/hot-reload.md):
+/// 1. Prior generations stay mapped (`retained`) for the lifetime of the dev
+///    session so static `str` slices in `.rodata` stored inside host-owned state never
+///    become dangling pointers after a swap.
+/// 2. Handle staging (`stage_load`) is decoupled from promotion (`commit_active`):
+///    an incompatible generation stays retained without replacing `active_handle`.
+/// 3. Active generation only advances; exact staged tokens cannot be forged or replayed.
+pub struct GenerationTable {
+    pub active_gen: u64 = 0
+    next_gen: u64 = 0
+    active_slot: Option<u64> = .None
+    retained: Vec<StagedGen> = Vec.new<StagedGen>()
+}
+
+pub fn GenerationTable.new() -> GenerationTable {
+    GenerationTable {
+        active_gen: 0
+        next_gen: 0
+        active_slot: .None
+        retained: Vec.new<StagedGen>()
+    }
+}
+
+/// Stages a newly `dlopen`'d handle into `retained` without promoting it to active.
+/// Call `commit_active` with the returned `StagedGen` only after the ABI probe succeeds.
+pub fn GenerationTable.stage_load(mut t: GenerationTable, handle: u64) -> Result<StagedGen, ReloadOutcome> {
+    if handle == 0 {
+        return .Err(.LoadFailed)
+    }
+    t.next_gen += 1
+    let staged = StagedGen { generation: t.next_gen, handle }
+    t.retained.push(staged)
+    .Ok(staged)
+}
+
+/// Promotes a previously staged handle to active after its ABI probe succeeds.
+/// Requires the exact staged generation/handle pair and refuses zero, unstaged,
+/// forged, stale, or regressing generation tokens.
+pub fn GenerationTable.commit_active(mut t: GenerationTable, staged: StagedGen) -> ReloadOutcome {
+    if staged.handle == 0 || staged.generation == 0 || staged.generation > t.next_gen {
+        return .LoadFailed
+    }
+    if staged.generation <= t.active_gen {
+        return .LoadFailed
+    }
+    if !t.retained.contains(staged) {
+        return .LoadFailed
+    }
+    t.active_gen = staged.generation
+    t.active_slot = .Some(staged.handle)
+    .Applied { generation: staged.generation }
+}
+
+pub fn GenerationTable.active_handle(t: GenerationTable) -> Option<u64> {
+    t.active_slot
+}
+
+pub fn GenerationTable.retained_count(t: GenerationTable) -> u64 {
+    t.retained.len()
+}
+
+/// Classifies a non-trapping `std.hot.try_with_box_mut` probe result.
+pub fn classify_probe(generation: u64, probe_ok: bool) -> ReloadOutcome {
+    if probe_ok {
+        .Applied { generation }
+    } else {
+        .AbiMismatch { generation }
+    }
+}
+
+/// Returns a stable machine-readable outcome string for JSON reload traces.
+pub fn outcome_label(outcome: ReloadOutcome) -> str {
+    match outcome {
+        .Applied { .. } => "applied"
+        .AbiMismatch { .. } => "abi_mismatch"
+        .LoadFailed => "load_failed"
+    }
+}

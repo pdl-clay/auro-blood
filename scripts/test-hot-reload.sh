@@ -159,4 +159,16 @@ if grep -q $'\033' "$WORK_DIR/dev-guest.err"; then
 fi
 cp "$WORK_DIR/view-valid.blood" demo/view/lib.blood
 
+echo "=== 9. examples/hot-ui uses staged auro_hot tokens ==="
+cp -R "$REPO_ROOT/examples/hot-ui" "$WORK_DIR/hot-ui"
+grep -q 'auro_hot.GenerationTable.new()' "$WORK_DIR/hot-ui/host/main.blood"
+grep -q 'table.stage_load(lib)' "$WORK_DIR/hot-ui/host/main.blood"
+grep -q 'table.commit_active(staged)' "$WORK_DIR/hot-ui/host/main.blood"
+(cd "$WORK_DIR/hot-ui" && blood build --dev --export-rt host.main -o "$WORK_DIR/hot-ui-host")
+(cd "$WORK_DIR/hot-ui" && blood build --dev --emit dylib --state-type shared.Session view.draw_step -o "$WORK_DIR/hot-ui-view.so")
+HOT_OUT=$("$WORK_DIR/hot-ui-host" "$WORK_DIR/hot-ui-view.so" "$WORK_DIR/hot-ui-view.so")
+printf '%s\n' "$HOT_OUT"
+printf '%s\n' "$HOT_OUT" | grep -q 'gen=1 outcome=applied count=1 gpu=false'
+printf '%s\n' "$HOT_OUT" | grep -q 'gen=2 outcome=applied count=2 gpu=false'
+
 echo "=== PASS: REG-001 Tier-2 4-gen .so hot-reload, 60B .rodata & snapshot restore test ==="

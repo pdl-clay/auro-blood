@@ -22,7 +22,7 @@ Canonical instructions for AI coding agents and human contributors working in `p
 | `packages/auro-bundle/` | Relocatable Linux AppDir + `.tar.gz` (`build_linux_bundle`), opt-in Debian `.deb` (`build_linux_deb`), and portable Windows x86_64 `.zip` (`build_windows_bundle`), all with BLAKE3 sidecars | `[.Fs, .Process]` |
 | `examples/log-viewer/` | Phase 2 two-window reference app (Main Log Viewer + Settings) wired into root workspace & CI with headless `ui.FakeShell` + `DesktopHost.Memory` + `MemFs` tests | `[.Fs, .Process, .Stdio]` + `ui` |
 | `packages/auro-cli/` | CLI entry (`auro_cli.main` -> `u8`): `new <dir>`, `dev [dir] [--watch]`, `bundle [dir] [--entry --name --app-version --out --wgpu --deb]`, `doctor [--setup-gpu]`, `version`, `help` (uses `pkg/watch`) | `[.Clock, .Env, .Fs, .Process, .Stdio]` + `Ffi {}` |
-| `examples/hot-ui/` | Standalone `pkg/ui` hot-reload example with composite `Session { state, scene }` guarding `State` + `Msg` | — |
+| `examples/hot-ui/` | Standalone `pkg/ui` hot-reload example with composite `Session { state, scene }` guarding `State` + `Msg` and staged `GenerationTable` tokens | — |
 | `packages/auro-plugin/` | Linux Bubblewrap launcher and bounded stdio RPC; grants only `log.input` | `[.Env, .Process, .Stdio]` + FFI descriptor fence |
 | `examples/log-format-plugin/` | Standalone external log formatter for the Linux RPC host | `[.Stdio]` |
 | `scripts/test-plugin-rpc.sh` | Linux E2E checks for plugin RPC authorization, sandbox isolation, and invalid sessions | — |
