@@ -35,7 +35,7 @@ Blood itself is in rapid pre-alpha (`0.0.x`), so Auro-Blood pins an explicit com
 | 1 | Hot Native | **complete** |
 | 2 | Desktop Parity | **complete** |
 | 3 | Ship It | **complete** *(portable Linux and Windows bundles)* |
-| 4 | Extensible | planned |
+| 4 | Extensible | **complete** *(Linux plugin boundaries, native loader, optional webview)* |
 | 5 | 1.0 | planned |
 
 Full roadmap and exit criteria: [ROADMAP.md](ROADMAP.md) · [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).

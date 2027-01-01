@@ -4,9 +4,15 @@ Auro-Blood tracks upstream Blood (`0.0.28`) and `pkg/ui` honestly from day one.
 
 | Platform | Compiler & Runtime | GPU Renderer (`pkg/ui`) | Hot Reload (`--emit dylib`) | Desktop Services (`ui.desktop` / `auro-desktop`) |
 |---|---|---|---|---|
-| **Linux x86_64** (Wayland / X11) | Supported (CI, Clang 16+) | Vulkan via `wgpu-native v29` + FreeType/HarfBuzz (requires Clang 19+; no a11y / Wayland IME yet) | **Verified** (~200 ms logic / ~693 ms UI tweak) | Upstream stub (`Unsupported`); Linux XDG Portals planned in Phase 2 |
+| **Linux x86_64** (Wayland / X11) | Supported (CI, Clang 16+) | Vulkan via `wgpu-native v29` + FreeType/HarfBuzz (requires Clang 19+; no a11y / Wayland IME yet) | **Verified** (~200 ms logic / ~693 ms UI tweak) | Upstream stub (`Unsupported`); `auro-desktop` provides `LinuxFreedesktop` (`zenity`, `notify-send`, `xdg-open`), `KeychainHost.LinuxSecretService` (`secret-tool`), XDG autostart, and single-instance lock |
 | **macOS arm64** (15.0+) | Supported (upstream CI) | Metal + CoreText (most mature upstream; Xcode CLT 16.3+) | Supported (`--export-rt` + Mach-O dylib) | File dialogs, notifications, dock badge, Keychain via upstream `ui.desktop` |
 | **Windows x86_64** | **Experimental** (`0.x`) | Direct3D 12 + DirectWrite (experimental) | Rebuild and restart with `auro dev --watch`; in-process reload unavailable in Blood `0.0.28` | Partial (upstream file dialogs/links; experimental app-scoped keychain lookup/delete via `auro-desktop-windows`; no notifications) |
+
+## Plugins and optional webview
+
+- **Untrusted extensions (Linux):** `auro-plugin` runs an explicit standalone plugin under Bubblewrap with private namespaces, bounded stdio JSON RPC, and only the granted `log.input` method. It is a reference integration, not a sandbox security audit or hard resource limit.
+- **Trusted native plugins (Linux):** `auro-plugin-native` loads a Blood `cdylib` by absolute path through a versioned C ABI. Native code shares the host's privileges and is not isolated.
+- **Offline documentation webview (Linux, opt-in):** `auro-webview` launches a separate GTK 4 / WebKitGTK 6 helper for a bundled HTML document (at most 256 KiB). The normal app build does not link GTK or WebKitGTK. OAuth stays in the system browser.
 
 ## Develop and bundle on Windows
 

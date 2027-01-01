@@ -35,7 +35,7 @@ Como o próprio Blood está em pré-alpha acelerado (`0.0.x`), o Auro-Blood fixa
 | 1 | Hot Native | **concluída** |
 | 2 | Desktop Parity | **concluída** |
 | 3 | Ship It | **concluída** *(pacotes portáteis para Linux e Windows)* |
-| 4 | Extensible | planejada |
+| 4 | Extensible | **concluída** *(fronteiras de plugins Linux, loader nativo, webview opcional)* |
 | 5 | 1.0 | planejada |
 
 Roadmap completo e critérios de conclusão: [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md) · [ROADMAP.md](ROADMAP.md).

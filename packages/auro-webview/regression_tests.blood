@@ -19,6 +19,7 @@ fn show_outcome(helper: str, html: str) -> u64 needs { std.sys.Process } {
 
 // REG-036: show_docs validates the trusted helper path and the document
 // (nonempty, at most 256 KiB of UTF-8 bytes) before attempting to spawn.
+@target(os: "linux")
 test "REG-036: show_docs rejects relative helpers and empty or oversized documents before spawning" {
     provide { std.sys.Process.Test } {
         assert show_outcome("viewer", "<p>help</p>") == 2u64
@@ -36,5 +37,14 @@ test "REG-036: show_docs rejects relative helpers and empty or oversized documen
         // A document at the boundary passes input validation and reaches spawn,
         // which the deterministic test process layer denies as IoError.
         assert show_outcome("/bin/true", exact) == 5u64
+    }
+}
+
+// REG-036b: the optional offline documentation viewer is Linux-only.
+@target(os: "windows")
+test "REG-036b: show_docs reports UnsupportedPlatform on Windows" {
+    provide { std.sys.Process.Test } {
+        assert show_outcome("/bin/true", "<p>help</p>") == 4u64
+        assert show_outcome("relative", "") == 4u64
     }
 }
