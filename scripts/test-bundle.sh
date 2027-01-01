@@ -64,4 +64,27 @@ fi
 printf '%s\n' "$ERROR" | grep -F 'missing_bundle_entry.main'
 test ! -e "$WORK_DIR/bad-output/auro-app.AppDir"
 
+echo "=== 6. Use the app version for the archive, checksum and manifest ==="
+APP_VERSION="2.4.1-rc.1+build.7"
+(
+    cd "$ROOT"
+    blood run auro_cli.main -- bundle . \
+        --entry log_viewer.main --name log-viewer \
+        --app-version "$APP_VERSION" --out "$WORK_DIR/versioned"
+)
+VERSIONED_ARCHIVE="$WORK_DIR/versioned/log-viewer-$APP_VERSION-linux-x86_64.tar.gz"
+test -f "$VERSIONED_ARCHIVE"
+test "$(cut -d ' ' -f 3- "$VERSIONED_ARCHIVE.blake3")" = "${VERSIONED_ARCHIVE##*/}"
+tar -xOf "$VERSIONED_ARCHIVE" log-viewer.AppDir/bundle-manifest.json |
+    python3 -c 'import json, sys; assert json.load(sys.stdin)["version"] == sys.argv[1]' "$APP_VERSION"
+
+echo "=== 7. Reject an unsafe app version before creating output ==="
+if ERROR="$(cd "$ROOT" && blood run auro_cli.main -- bundle . \
+    --entry log_viewer.main --app-version '../escape' --out "$WORK_DIR/invalid-version" 2>&1)"; then
+    echo "Expected the invalid app version to fail" >&2
+    exit 1
+fi
+printf '%s\n' "$ERROR" | grep -F 'invalid version'
+test ! -e "$WORK_DIR/invalid-version"
+
 echo "PASS: REG-023 relocatable Linux bundle E2E verified"

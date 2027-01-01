@@ -9,6 +9,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- `auro bundle --app-version <version>` sets the app version in the Linux archive name, checksum sidecar, and bundle manifest. Omitting the flag keeps the existing Auro-Blood version default.
 - Experimental Windows x86_64 keychain adapter: opt-in lookup and deletion of application-scoped generic credentials in Windows Credential Manager.
 - A Linux GPU bundle regression opens the extracted application on X11 with Mesa software Vulkan and checks that it loads wgpu-native from the archive.
 - **Phase 3 — Ship It (`auro-bundle` Linux relocatable packaging):**

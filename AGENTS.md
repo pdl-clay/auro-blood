@@ -21,7 +21,7 @@ Canonical instructions for AI coding agents and human contributors working in `p
 |`packages/auro-desktop-windows/`|Optional Windows x86_64 `WindowsKeychain` layer for app-scoped Credential Manager read/delete|`[.Fs, .Process]` to import `auro-desktop`; native FFI provided by the host|
 | `packages/auro-bundle/` | Relocatable Linux bundler (`BundleSpec`, `stage_appdir`, `build_linux_bundle`): AppDir + `.desktop` + `AppRun` + `$ORIGIN/../lib` `RUNPATH` `BLOOD_CC` wrapper + `.tar.gz` + native BLAKE3 sidecar | `[.Fs, .Process]` |
 | `examples/log-viewer/` | Phase 2 two-window reference app (Main Log Viewer + Settings) wired into root workspace & CI with headless `ui.FakeShell` + `DesktopHost.Memory` + `MemFs` tests | `[.Fs, .Process, .Stdio]` + `ui` |
-| `packages/auro-cli/` | CLI entry (`auro_cli.main` -> `u8`): `new <dir>`, `dev [dir] [--watch]`, `bundle [dir] [--entry --name --out --wgpu]`, `doctor [--setup-gpu]`, `version`, `help` (uses `pkg/watch`) | `[.Clock, .Env, .Fs, .Process, .Stdio]` + `Ffi {}` |
+| `packages/auro-cli/` | CLI entry (`auro_cli.main` -> `u8`): `new <dir>`, `dev [dir] [--watch]`, `bundle [dir] [--entry --name --app-version --out --wgpu]`, `doctor [--setup-gpu]`, `version`, `help` (uses `pkg/watch`) | `[.Clock, .Env, .Fs, .Process, .Stdio]` + `Ffi {}` |
 | `examples/hot-ui/` | Standalone `pkg/ui` hot-reload example with composite `Session { state, scene }` guarding `State` + `Msg` | — |
 | `scripts/check-policy.py` | Tier-0 CI policy, 3-way pin, AI-index integrity, and append-only `regression_tests.blood` tamper guard | — |
 | `scripts/test-hot-reload.sh` | Tier-2a CI integration test (`REG-001`: relative `auro new`/`dev` + 4-gen `.so` swap + 60B `.rodata` + `abi_mismatch`) | — |
