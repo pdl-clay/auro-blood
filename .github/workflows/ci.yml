@@ -32,6 +32,9 @@ jobs:
       - name: Build static docs & AI index (PR smoke gate)
         run: python3 scripts/build-docs.py
 
+      - name: Verify performance budget checker
+        run: ./scripts/test-perf.sh
+
   check-test-e2e:
     name: Tier 1–2 — Blood Check, Sanitized Tests & Hot-Reload E2E
     runs-on: ubuntu-24.04

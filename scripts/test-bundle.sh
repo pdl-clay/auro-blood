@@ -39,6 +39,8 @@ test -f "$APPDIR/log-viewer.desktop"
 test -f "$APPDIR/bundle-manifest.json"
 test -f "$ARCHIVE"
 test -f "$CHECKSUM"
+PAYLOAD_BYTES=$(find "$APPDIR" -type f -printf '%s\n' | awk '{sum += $1} END {print sum}')
+python3 "$ROOT/scripts/check-perf.py" binary_payload_bytes "$PAYLOAD_BYTES"
 
 echo "=== 2. Verify ELF RUNPATH/RPATH contains \$ORIGIN/../lib ==="
 RPATH_OUT="$(readelf -d "$BIN" | grep -E 'RUNPATH|RPATH' || true)"
@@ -51,9 +53,13 @@ grep -Eq '^[0-9a-f]{64}  log-viewer-0\.1\.0-alpha\.0-linux-x86_64\.tar\.gz$' "$C
 
 echo "=== 4. Extract archive into clean directory and run without Blood in PATH ==="
 tar -xzf "$ARCHIVE" -C "$EXTRACT_DIR"
+START_NS=$(date +%s%N)
 OUT="$(env -i PATH=/usr/bin:/bin "$EXTRACT_DIR/log-viewer.AppDir/AppRun")"
+END_NS=$(date +%s%N)
+COLD_MS=$(( (END_NS - START_NS) / 1000000 ))
 echo "$OUT"
 echo "$OUT" | grep -F 'log-viewer:'
+python3 "$ROOT/scripts/check-perf.py" cold_start_ms "$COLD_MS"
 
 echo "=== 5. A failed build exposes Blood's entry diagnostic ==="
 if ERROR="$(cd "$ROOT" && blood run auro_cli.main -- bundle . \

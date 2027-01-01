@@ -9,6 +9,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- Tier-2 performance budgets: `scripts/check-perf.py` enforces warm reload latency, bundled reference-app cold start, and binary payload limits from `scripts/perf-budgets.json`, with a standalone checker regression test.
 - Linux Debian packages: `auro bundle --deb` writes an amd64 `.deb` and BLAKE3 sidecar from the staged AppDir without requiring `dpkg-deb`; `--deb` is Linux-only.
 - Optional offline help on Linux: display bundled documentation in a separate WebKitGTK window without adding a webview dependency to the native app build.
 - Trusted native plugins on glibc Linux: explicitly load a standalone Blood `cdylib` through a versioned C ABI, without sharing the host runtime.

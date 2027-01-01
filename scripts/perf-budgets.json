@@ -1,0 +1,5 @@
+{
+  "warm_reload_ms": 1000,
+  "cold_start_ms": 1000,
+  "binary_payload_bytes": 2097152
+}

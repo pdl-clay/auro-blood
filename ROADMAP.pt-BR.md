@@ -85,4 +85,4 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 
 - Congelamento de API alinhado ao marco de estabilidade do Blood.
 - Auditoria de segurança das fronteiras de hot reload, plugins e updater; a revisão inicial e os endurecimentos de plugin/hot reload estão em [docs/architecture/security-boundaries.md](docs/architecture/security-boundaries.md), com o updater adiado.
-- Gates de regressão de performance no CI (cold start, RAM PSS idle, payload binário, latência de reload warm).
+- Gates de regressão de performance no CI: orçamentos Tier-2 para latência de reload warm, cold start do pacote e payload binário via `scripts/check-perf.py`; RAM PSS idle segue pendente.

@@ -38,3 +38,4 @@ During hands-on verification on Blood `0.0.28`, unloading an older guest `.so` v
 - Logic-only warm `--dev --emit dylib` rebuild: **196–231 ms**
 - Full `ui.View` warm rebuild (text/style tweak): **693 ms**
 - Full `ui.View` warm rebuild (adding a new `ui.kit.switch` + card layout): **1.76 s**
+- Tier-2 `scripts/test-hot-reload.sh` enforces the 1000 ms warm reload budget from `scripts/perf-budgets.json`.
