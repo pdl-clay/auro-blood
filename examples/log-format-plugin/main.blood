@@ -1,0 +1,45 @@
+namespace log_format_plugin
+
+@derive(std.Json)
+struct InputReply {
+    version: u64,
+    id: u64,
+    value: str,
+}
+
+@derive(std.Json)
+struct PluginResult {
+    version: u64 = 1,
+    kind: str = "result",
+    text: str,
+}
+
+fn format_line() -> bool needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.sys.Stdio.write_out("{\"version\":1,\"kind\":\"request\",\"id\":1,\"method\":\"log.input\"}\n")?
+    let reply = std.bytes.Bytes.new()
+    loop {
+        let left = 8193u64 - reply.len()
+        if left == 0 || std.sys.Stdio.read_in_max(mut reply, left)? == 0 { return false }
+        let size = reply.len()
+        if reply.view_of()[size - 1] == 10 {
+            let json = std.text.from_utf8_slice(reply.view_of()[0..size - 1])?
+            let response = std.json.decode<InputReply>(json)?
+            if response.version != 1 || response.id != 1 { return false }
+            let line = response.value
+            let wire = std.json.encode(PluginResult { text: "[PLUGIN] $line" })
+            std.sys.Stdio.write_out("$wire\n")?
+            return true
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let ok = format_line() catch {
+            std.sys.IoError { .. } => false,
+            std.Malformed { .. } => false,
+            std.json.Bad { .. } => false,
+        }
+        if ok { 0 } else { 1 }
+    }
+}

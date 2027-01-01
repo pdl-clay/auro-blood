@@ -7,6 +7,7 @@ Workspace {
         "packages/auro-desktop-windows",
         "packages/auro-bundle",
         "packages/auro-cli",
+        "packages/auro-plugin",
         "examples/log-viewer",
     ]
     grants: [

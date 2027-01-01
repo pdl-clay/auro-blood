@@ -23,6 +23,9 @@ Canonical instructions for AI coding agents and human contributors working in `p
 | `examples/log-viewer/` | Phase 2 two-window reference app (Main Log Viewer + Settings) wired into root workspace & CI with headless `ui.FakeShell` + `DesktopHost.Memory` + `MemFs` tests | `[.Fs, .Process, .Stdio]` + `ui` |
 | `packages/auro-cli/` | CLI entry (`auro_cli.main` -> `u8`): `new <dir>`, `dev [dir] [--watch]`, `bundle [dir] [--entry --name --app-version --out --wgpu]`, `doctor [--setup-gpu]`, `version`, `help` (uses `pkg/watch`) | `[.Clock, .Env, .Fs, .Process, .Stdio]` + `Ffi {}` |
 | `examples/hot-ui/` | Standalone `pkg/ui` hot-reload example with composite `Session { state, scene }` guarding `State` + `Msg` | — |
+| `packages/auro-plugin/` | Linux Bubblewrap launcher and bounded stdio RPC; grants only `log.input` | `[.Env, .Process, .Stdio]` + FFI descriptor fence |
+| `examples/log-format-plugin/` | Standalone external log formatter for the Linux RPC host | `[.Stdio]` |
+| `scripts/test-plugin-rpc.sh` | Linux E2E checks for plugin RPC authorization, sandbox isolation, and invalid sessions | — |
 | `scripts/check-policy.py` | Tier-0 CI policy, 3-way pin, AI-index integrity, and append-only `regression_tests.blood` tamper guard | — |
 | `scripts/test-hot-reload.sh` | Tier-2a CI integration test (`REG-001`: relative `auro new`/`dev` + 4-gen `.so` swap + 60B `.rodata` + `abi_mismatch`) | — |
 | `scripts/test-bundle.sh` | Tier-2b CI integration test (`REG-023`: `auro bundle` `$ORIGIN/../lib` `RUNPATH`, `.tar.gz` + `.blake3`, clean `env -i PATH=/usr/bin:/bin` execution) | — |

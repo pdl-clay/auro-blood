@@ -1,0 +1,171 @@
+namespace auro_plugin
+
+const FRAME_BYTES: u64 = 8192
+const TIMEOUT_NS: u64 = 2_000_000_000
+const REQUESTS: u64 = 8
+
+extern service DescriptorFence {
+    fn mark_for_exec() -> i32 = "auro_plugin_fence_fds"
+}
+
+@derive(std.Json)
+struct PluginFrame {
+    version: u64,
+    kind: str,
+    id: Option<u64> = .None,
+    method: Option<str> = .None,
+    text: Option<str> = .None,
+}
+
+@derive(std.Json)
+struct InputReply {
+    version: u64 = 1,
+    id: u64,
+    value: str,
+}
+
+@derive(std.Json)
+struct DeniedReply {
+    version: u64 = 1,
+    id: u64,
+    error: str = "permission_denied",
+}
+
+@derive(Copy)
+enum ProtocolError { Invalid, Timeout }
+
+fn remaining(start: u64) -> u64 fails { ProtocolError } {
+    let elapsed = std.perf.now_ns() - start
+    if elapsed >= TIMEOUT_NS { fail .Timeout }
+    TIMEOUT_NS - elapsed
+}
+
+fn read_frame(mut child: std.sys.IoChild, mut pending: std.bytes.Bytes, start: u64) -> str fails { ProtocolError, std.sys.IoError, std.Malformed } {
+    let i: u64 = 0
+    loop {
+        while i < pending.len() && i <= FRAME_BYTES {
+            if pending.view_of()[i] == 10 {
+                let frame = std.text.from_utf8_slice(pending.view_of()[0..i])?
+                if i + 1 == pending.len() {
+                    pending.clear()
+                } else {
+                    let tail = std.bytes.Bytes.new()
+                    tail.push_bytes(pending.view_of()[i + 1..pending.len()])
+                    pending = move tail
+                }
+                return frame
+            }
+            i += 1
+        }
+        if i > FRAME_BYTES { fail .Invalid }
+        if child.read_stdout_within(mut pending, remaining(start)?)? == 0 { fail .Invalid }
+    }
+}
+
+fn printable(text: str) -> bool {
+    for c in text.chars() {
+        let scalar: u32 = c
+        if scalar < 32 || (scalar >= 127 && scalar <= 159)
+            || scalar == 0x061c || scalar == 0x200e || scalar == 0x200f
+            || (scalar >= 0x202a && scalar <= 0x202e)
+            || (scalar >= 0x2066 && scalar <= 0x2069) {
+            return false
+        }
+    }
+    true
+}
+
+fn exchange(mut child: std.sys.IoChild, line: str, start: u64) -> str needs { std.sys.Process } fails { ProtocolError, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let pending = std.bytes.Bytes.new()
+    let requests: u64 = 0
+    loop {
+        let raw = read_frame(mut child, mut pending, start)?
+        let frame = std.json.decode<PluginFrame>(raw)?
+        if frame.version != 1 { fail .Invalid }
+        if frame.kind == "result" {
+            let .Some(text) = move frame.text else { fail .Invalid }
+            if frame.id.is_some() || frame.method.is_some() || !printable(text) || !pending.is_empty() {
+                fail .Invalid
+            }
+            child.close_stdin()
+            if child.read_stdout_within(mut pending, remaining(start)?)? != 0 { fail .Invalid }
+            let exit = child.wait_within(remaining(start)?)?
+            if exit is .Some(std.sys.Exit.Code { code: 0 }) { return text }
+            fail .Invalid
+        }
+        if frame.kind != "request" || frame.text.is_some() || requests == REQUESTS { fail .Invalid }
+        let .Some(id) = frame.id else { fail .Invalid }
+        let .Some(method) = move frame.method else { fail .Invalid }
+        requests += 1
+        let reply = if method == "log.input" {
+            std.json.encode(InputReply { id, value: line.clone() })
+        } else {
+            std.json.encode(DeniedReply { id })
+        }
+        let wire = "$reply\n"
+        // One nonblocking write avoids buffering attacker-controlled stdout while replying.
+        if child.write_some(wire)? != wire.len() { fail .Invalid }
+    }
+}
+
+fn serve(plugin: str, line: str) -> bool needs { std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.command("/usr/bin/bwrap")
+    cmd.args = [
+        "--unshare-all", "--unshare-user", "--disable-userns", "--cap-drop", "ALL",
+        "--new-session", "--die-with-parent", "--clearenv", "--chdir", "/",
+        "--ro-bind", "/usr/lib", "/usr/lib",
+        "--ro-bind-try", "/usr/lib64", "/usr/lib64",
+        "--ro-bind-try", "/lib", "/lib",
+        "--ro-bind-try", "/lib64", "/lib64",
+        "--ro-bind", plugin.clone(), "/plugin", "--", "/plugin",
+    ]
+    cmd.env = .Some([])
+    cmd.timeout_ns = TIMEOUT_NS
+    let options = std.sys.SpawnOptions.piped()
+    options.own_group = false
+    options.stderr = .Null
+    let start = std.perf.now_ns()
+    let child = std.sys.spawn_io(cmd, options) catch {
+        std.sys.IoError { .. } => { return false },
+    }
+    let output: Option<str> = try {
+        .Some(exchange(mut child, line, start)?)
+    } catch {
+        ProtocolError.Invalid => .None,
+        ProtocolError.Timeout => .None,
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+        std.json.Bad { .. } => .None,
+    }
+    child.abort()
+    let .Some(text) = move output else { return false }
+    std.sys.Stdio.write_out_or_broken_pipe("$text\n") catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        if !(std.os.target() is .Linux) {
+            std.sys.Stdio.eprintln("The plugin RPC host requires Linux.")
+            return 1
+        }
+        let args = std.os.args()
+        if args.len() != 2 || !args[0].starts_with("/") || args[1].len() > 512 {
+            std.sys.Stdio.eprintln("Usage: auro-plugin <absolute-plugin-path> <line of up to 512 bytes>")
+            return 1
+        }
+        // Bubblewrap inherits non-CLOEXEC descriptors. Fence the CLI's inherited
+        // handles before spawning it; the stdio pipes are wired by spawn_io.
+        let fenced = provide { DescriptorFence } { DescriptorFence.mark_for_exec() }
+        if fenced != 0 {
+            std.sys.Stdio.eprintln("Cannot fence inherited descriptors; plugin was not started.")
+            return 1
+        }
+        if !serve(args[0], args[1]) {
+            std.sys.Stdio.eprintln("Plugin session failed: sandbox unavailable, invalid RPC, or abnormal exit.")
+            return 1
+        }
+        0
+    }
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "log_format_plugin"
+    entry: "log_format_plugin.main"
+    toolchain: "0.0.28"
+    caps: [.Stdio]
+}

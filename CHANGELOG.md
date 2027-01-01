@@ -9,6 +9,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- Linux plugin RPC reference: run a standalone log formatter under Bubblewrap, with only the selected log line available through the host and no fallback outside the sandbox.
 - Windows x86_64: `auro dev --watch` rebuilds and restarts a normal executable without in-process hot reload. `auro bundle` creates a portable `.zip` and BLAKE3 sidecar.
 - `auro bundle --app-version <version>` sets the app version in the Linux archive name, checksum sidecar, and bundle manifest. Omitting the flag keeps the existing Auro-Blood version default.
 - Experimental Windows x86_64 keychain adapter: opt-in lookup and deletion of application-scoped generic credentials in Windows Credential Manager.

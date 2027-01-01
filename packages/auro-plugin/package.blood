@@ -1,0 +1,9 @@
+Package {
+    name: "auro_plugin"
+    entry: "auro_plugin.main"
+    caps: [.Env, .Process, .Stdio]
+    ffi: Ffi {
+        symbols: ["auro_plugin_fence_fds"]
+        common: Link { c_sources: ["fd_fence.c"] }
+    }
+}
