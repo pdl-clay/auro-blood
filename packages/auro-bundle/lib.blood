@@ -403,6 +403,23 @@ pub fn build_linux_bundle(
 
     std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     let stage_dir = std.path.join(out_dir, ".auro-bundle-stage")
+    let result = build_linux_bundle_stage(project_dir, out_dir, spec, effective_prefix, cc_src, stage_dir)
+    std.sys.Fs.remove_tree(stage_dir) catch { std.sys.IoError { .. } => {
+        if result is .Ok(_) {
+            return .Err(.IoFailed)
+        }
+    } }
+    result
+}
+
+fn build_linux_bundle_stage(
+    project_dir: str,
+    out_dir: str,
+    spec: BundleSpec,
+    effective_prefix: Option<str>,
+    cc_src: str,
+    stage_dir: str,
+) -> Result<BundleOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
     std.sys.Fs.make_dir_all(stage_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
 
     let cc_path = std.path.join(stage_dir, "bundle-cc")

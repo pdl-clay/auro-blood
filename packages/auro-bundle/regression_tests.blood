@@ -291,3 +291,12 @@ test "REG-053: Debian and bundle versions accept tilde pre-release markers" {
         .Err(_) => assert false
     }
 }
+
+// REG-055: Linux bundle staging directory is cleaned up after a failed build.
+test "REG-055: build_linux_bundle removes its staging directory on failure" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let result = build_linux_bundle(".", "/dist", base_spec(), .None)
+        assert result is .Err(.IoFailed)
+        assert !std.sys.Fs.exists("/dist/.auro-bundle-stage")?
+    }
+}

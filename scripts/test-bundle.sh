@@ -39,6 +39,7 @@ test -f "$APPDIR/log-viewer.desktop"
 test -f "$APPDIR/bundle-manifest.json"
 test -f "$ARCHIVE"
 test -f "$CHECKSUM"
+test ! -e "$OUT_DIR/.auro-bundle-stage"
 PAYLOAD_BYTES=$(find "$APPDIR" -type f -printf '%s\n' | awk '{sum += $1} END {print sum}')
 python3 "$ROOT/scripts/check-perf.py" binary_payload_bytes "$PAYLOAD_BYTES"
 
@@ -69,6 +70,7 @@ if ERROR="$(cd "$ROOT" && blood run auro_cli.main -- bundle . \
 fi
 printf '%s\n' "$ERROR" | grep -F 'missing_bundle_entry.main'
 test ! -e "$WORK_DIR/bad-output/auro-app.AppDir"
+test ! -e "$WORK_DIR/bad-output/.auro-bundle-stage"
 
 echo "=== 5b. Bundle compiler diagnostics escape control bytes ==="
 mkdir -p "$WORK_DIR/diag"
@@ -83,6 +85,7 @@ set +e
 DIAG_RC=$?
 set -e
 [ "$DIAG_RC" -ne 0 ] || { echo "Expected the invalid source bundle to fail" >&2; exit 1; }
+test ! -e "$WORK_DIR/diag-out/.auro-bundle-stage"
 grep -q 'bundle failed (release build failed)' "$WORK_DIR/diag.err"
 grep -qF '\u001b' "$WORK_DIR/diag.err"
 if grep -q $'\033' "$WORK_DIR/diag.err"; then
