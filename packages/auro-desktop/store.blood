@@ -1,0 +1,258 @@
+namespace auro_desktop
+
+const STORE_MAX_BYTES: u64 = 1_048_576u64
+
+@derive(std.Json)
+struct StoreEntryJson {
+    key: str
+    kind: str
+    str_value: str = ""
+    int_value: i64 = 0i64
+    bool_value: bool = false
+}
+
+@derive(std.Json)
+struct StoreFileJson {
+    version: u32 = 1u32
+    entries: Vec<StoreEntryJson>
+}
+
+/// Typed per-application configuration store persisted as bounded JSON.
+@derive(Eq)
+pub struct AppStore {
+    strs: Map<str, str>
+    ints: Map<str, i64>
+    bools: Map<str, bool>
+}
+
+fn validate_store_key(key: str) -> Result<(), DesktopError> {
+    if key.is_empty() || has_control_bytes(key) {
+        return .Err(.InvalidArgument)
+    }
+    .Ok(())
+}
+
+fn has_traversal_segment(path: str, separator: str) -> bool {
+    let parts = path.split(separator)
+    for i in 0..parts.len() {
+        let part = parts[i]
+        if part == ".." || part == "." {
+            return true
+        }
+    }
+    false
+}
+
+fn validate_store_path(path: str) -> Result<(), DesktopError> {
+    validate_safe_path(path)?
+    if has_traversal_segment(path, "/") || has_traversal_segment(path, "\\") {
+        return .Err(.InvalidArgument)
+    }
+    if path.contains("\0") || has_control_bytes(path) {
+        return .Err(.InvalidArgument)
+    }
+    .Ok(())
+}
+
+pub fn AppStore.empty() -> AppStore {
+    AppStore {
+        strs: std.Map.new<str, str>()
+        ints: std.Map.new<str, i64>()
+        bools: std.Map.new<str, bool>()
+    }
+}
+
+pub fn AppStore.set_str(mut store: AppStore, key: str, value: str) -> Result<(), DesktopError> {
+    validate_store_key(key)?
+    let _ = store.ints.remove(key.clone())
+    let _ = store.bools.remove(key.clone())
+    let stored = value.clone()
+    std.Map.insert(mut store.strs, key.clone(), move stored)
+    .Ok(())
+}
+
+pub fn AppStore.set_i64(mut store: AppStore, key: str, value: i64) -> Result<(), DesktopError> {
+    validate_store_key(key)?
+    let _ = store.strs.remove(key.clone())
+    let _ = store.bools.remove(key.clone())
+    let stored = value
+    std.Map.insert(mut store.ints, key.clone(), move stored)
+    .Ok(())
+}
+
+pub fn AppStore.set_bool(mut store: AppStore, key: str, value: bool) -> Result<(), DesktopError> {
+    validate_store_key(key)?
+    let _ = store.strs.remove(key.clone())
+    let _ = store.ints.remove(key.clone())
+    let stored = value
+    std.Map.insert(mut store.bools, key.clone(), move stored)
+    .Ok(())
+}
+
+pub fn AppStore.get_str(store: AppStore, key: str) -> Option<str> {
+    std.Map.get_cloned_str(store.strs, key)
+}
+
+pub fn AppStore.get_i64(store: AppStore, key: str) -> Option<i64> {
+    std.Map.get_cloned_str(store.ints, key)
+}
+
+pub fn AppStore.get_bool(store: AppStore, key: str) -> Option<bool> {
+    std.Map.get_cloned_str(store.bools, key)
+}
+
+pub fn AppStore.has(store: AppStore, key: str) -> bool {
+    std.Map.contains_str(store.strs, key)
+        || std.Map.contains_str(store.ints, key)
+        || std.Map.contains_str(store.bools, key)
+}
+
+pub fn AppStore.remove(mut store: AppStore, key: str) -> bool {
+    if validate_store_key(key).is_err() {
+        return false
+    }
+    let s = store.strs.remove(key.clone())
+    let i = store.ints.remove(key.clone())
+    let b = store.bools.remove(key)
+    s.is_some() || i.is_some() || b.is_some()
+}
+
+pub fn AppStore.keys(store: AppStore) -> Vec<str> {
+    let out = store.strs.keys()
+    let int_keys = store.ints.keys()
+    for k in int_keys {
+        out.push(k.clone())
+    }
+    let bool_keys = store.bools.keys()
+    for k in bool_keys {
+        out.push(k.clone())
+    }
+    out
+}
+
+fn store_entries(store: AppStore) -> Vec<StoreEntryJson> {
+    let entries = Vec.with_capacity<StoreEntryJson>(store.strs.len() + store.ints.len() + store.bools.len())
+    let skeys = store.strs.keys()
+    for i in 0..skeys.len() {
+        let key = skeys[i].clone()
+        match std.Map.get_cloned_str(store.strs, key.clone()) {
+            .Some(value) => entries.push(StoreEntryJson {
+                key: key
+                kind: "s"
+                str_value: value
+                int_value: 0i64
+                bool_value: false
+            })
+            .None => {}
+        }
+    }
+    let ikeys = store.ints.keys()
+    for i in 0..ikeys.len() {
+        let key = ikeys[i].clone()
+        match std.Map.get_cloned_str(store.ints, key.clone()) {
+            .Some(value) => entries.push(StoreEntryJson {
+                key: key
+                kind: "i"
+                str_value: ""
+                int_value: value
+                bool_value: false
+            })
+            .None => {}
+        }
+    }
+    let bkeys = store.bools.keys()
+    for i in 0..bkeys.len() {
+        let key = bkeys[i].clone()
+        match std.Map.get_cloned_str(store.bools, key.clone()) {
+            .Some(value) => entries.push(StoreEntryJson {
+                key: key
+                kind: "b"
+                str_value: ""
+                int_value: 0i64
+                bool_value: value
+            })
+            .None => {}
+        }
+    }
+    entries
+}
+
+/// Atomically persists the store, creating parent directories when needed.
+pub fn AppStore.save(store: AppStore, path: str) -> Result<(), DesktopError> needs { std.sys.Fs } {
+    validate_store_path(path)?
+    let file = StoreFileJson {
+        version: 1u32
+        entries: store_entries(store)
+    }
+    let text = std.json.encode(file)
+    if text.len() > STORE_MAX_BYTES {
+        return .Err(.InvalidArgument)
+    }
+    let parent_opt: Option<str> = try { .Some(std.path.parent(path)?) } catch {
+        std.NotFound { .. } => .None
+    }
+    match parent_opt {
+        .Some(dir) => {
+            if !dir.is_empty() {
+                std.sys.Fs.make_dir_all(dir) catch {
+                    std.sys.IoError { .. } => return .Err(.BackendFailed)
+                }
+            }
+        }
+        .None => {}
+    }
+    let bytes = std.bytes.of_str(text)
+    std.sys.Fs.write_atomic(path, bytes.view_of()) catch {
+        std.sys.IoError { .. } => return .Err(.BackendFailed)
+    }
+    .Ok(())
+}
+
+/// Loads a store from disk. Missing files produce an empty store; corrupt JSON is rejected.
+pub fn AppStore.load(path: str) -> Result<AppStore, DesktopError> needs { std.sys.Fs } {
+    validate_store_path(path)?
+    let exists = std.sys.Fs.exists(path) catch {
+        std.sys.IoError { .. } => return .Err(.BackendFailed)
+    }
+    if !exists {
+        return .Ok(AppStore.empty())
+    }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .Err(.BackendFailed)
+        std.Malformed { .. } => return .Err(.InvalidArgument)
+    }
+    if text.len() > STORE_MAX_BYTES {
+        return .Err(.InvalidArgument)
+    }
+    let file = std.json.decode<StoreFileJson>(text) catch {
+        std.json.Bad { .. } => return .Err(.InvalidArgument)
+    }
+    if file.version != 1u32 {
+        return .Err(.InvalidArgument)
+    }
+    let store = AppStore.empty()
+    for i in 0..file.entries.len() {
+        let key = file.entries[i].key.clone()
+        let kind = file.entries[i].kind.clone()
+        let str_value = file.entries[i].str_value.clone()
+        let int_value = file.entries[i].int_value
+        let bool_value = file.entries[i].bool_value
+        match validate_store_key(key) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
+        }
+        if AppStore.has(store, key) {
+            return .Err(.InvalidArgument)
+        }
+        if kind == "s" {
+            std.Map.insert(mut store.strs, key, move str_value)
+        } else if kind == "i" {
+            std.Map.insert(mut store.ints, key, move int_value)
+        } else if kind == "b" {
+            std.Map.insert(mut store.bools, key, move bool_value)
+        } else {
+            return .Err(.InvalidArgument)
+        }
+    }
+    .Ok(store)
+}

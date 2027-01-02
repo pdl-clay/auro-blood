@@ -378,3 +378,63 @@ layer WindowsProcessIoFail: std.sys.Process {
         ()
     }
 }
+
+// REG-103w: Windows DesktopHost dialog scripts escape literals and map Yes/No results.
+test "REG-103w: Windows DesktopHost renders safe message box scripts and maps results" {
+    match render_windows_dialog_script(
+        auro_desktop.DialogOp.Message,
+        "Auro's Dialog",
+        "Build completed",
+        auro_desktop.DialogKind.Info,
+    ) {
+        .Ok(script) => {
+            assert script.contains("System.Windows.Forms.MessageBox")
+            assert script.contains("'Auro''s Dialog'")
+            assert script.contains("'Build completed'")
+            assert script.contains("MessageBoxButtons]::OK")
+            assert script.contains("MessageBoxIcon]::Information")
+            assert script.contains("exit 0")
+        }
+        .Err(_) => assert false
+    }
+    match render_windows_ask_script("Continue?", "Apply changes", auro_desktop.DialogKind.Warning) {
+        .Ok(script) => {
+            assert script.contains("MessageBoxButtons]::YesNo")
+            assert script.contains("MessageBoxIcon]::Warning")
+            assert script.contains("DialogResult]::Yes")
+        }
+        .Err(_) => assert false
+    }
+    match render_windows_confirm_script("Delete?", "Remove file", auro_desktop.DialogKind.Error) {
+        .Ok(script) => {
+            assert script.contains("MessageBoxButtons]::YesNo")
+            assert script.contains("MessageBoxIcon]::Error")
+        }
+        .Err(_) => assert false
+    }
+    assert render_windows_dialog_script(
+        auro_desktop.DialogOp.Message,
+        "Bad\nTitle",
+        "Body",
+        auro_desktop.DialogKind.Info,
+    ) is .Err(auro_desktop.DesktopError.InvalidArgument)
+    assert render_windows_dialog_script(
+        auro_desktop.DialogOp.Ask,
+        "Title",
+        "Bad\rBody",
+        auro_desktop.DialogKind.Info,
+    ) is .Err(auro_desktop.DesktopError.InvalidArgument)
+
+    provide { WindowsHostSuccessProcess, std.sys.Env.Test, DesktopHost.Windows } {
+        std.sys.Env.Test.set("SystemRoot", r#"C:\Windows"#)
+        assert auro_desktop.DesktopHost.message("Title", "Body", auro_desktop.DialogKind.Info) is .Ok(true)
+        assert auro_desktop.DesktopHost.ask("Title", "Body", auro_desktop.DialogKind.Warning) is .Ok(true)
+        assert auro_desktop.DesktopHost.confirm("Title", "Body", auro_desktop.DialogKind.Error) is .Ok(true)
+        assert auro_desktop.DesktopHost.message("", "Body", auro_desktop.DialogKind.Info) is .Err(auro_desktop.DesktopError.InvalidArgument)
+    }
+    provide { WindowsDialogCancelProcess, std.sys.Env.Test, DesktopHost.Windows } {
+        std.sys.Env.Test.set("SystemRoot", r#"C:\Windows"#)
+        assert auro_desktop.DesktopHost.ask("Title", "Body", auro_desktop.DialogKind.Info) == .Ok(false)
+        assert auro_desktop.DesktopHost.confirm("Title", "Body", auro_desktop.DialogKind.Info) == .Ok(false)
+    }
+}

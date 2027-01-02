@@ -222,6 +222,91 @@ fn powershell_program() -> str needs { std.sys.Env } {
     }
 }
 
+/// Renders the PowerShell script for a native message box dialog.
+/// `DesktopHost.message` shows OK; `ask`/`confirm` use Yes/No and exit 1 on No/Cancel.
+pub fn render_windows_dialog_script(
+    op: auro_desktop.DialogOp,
+    title: str,
+    body: str,
+    kind: auro_desktop.DialogKind,
+) -> Result<str, auro_desktop.DesktopError> {
+    validate_script_title(title)?
+    if has_script_unsafe_chars(body) {
+        return .Err(auro_desktop.DesktopError.InvalidArgument)
+    }
+    let title_lit = powershell_quote(title)?
+    let body_lit = powershell_quote(body)?
+    let icon = match kind {
+        auro_desktop.DialogKind.Info => "Information"
+        auro_desktop.DialogKind.Warning => "Warning"
+        auro_desktop.DialogKind.Error => "Error"
+    }
+    let buttons = match op {
+        auro_desktop.DialogOp.Message => "OK"
+        auro_desktop.DialogOp.Ask | auro_desktop.DialogOp.Confirm => "YesNo"
+    }
+    let out = std.text.Builder.new()
+    out.push_str(r#"Add-Type -AssemblyName System.Windows.Forms"#)
+    out.push_byte(10u8)
+    out.push_str(r#"$r = [System.Windows.Forms.MessageBox]::Show("#)
+    out.push_str(body_lit)
+    out.push_str(", ")
+    out.push_str(title_lit)
+    out.push_str(", [System.Windows.Forms.MessageBoxButtons]::")
+    out.push_str(buttons)
+    out.push_str(", [System.Windows.Forms.MessageBoxIcon]::")
+    out.push_str(icon)
+    out.push_str(")")
+    out.push_byte(10u8)
+    match op {
+        auro_desktop.DialogOp.Message => {
+            out.push_str(r#"if ($r -eq [System.Windows.Forms.DialogResult]::OK) { exit 0 } else { exit 1 }"#)
+        }
+        auro_desktop.DialogOp.Ask | auro_desktop.DialogOp.Confirm => {
+            out.push_str(r#"if ($r -eq [System.Windows.Forms.DialogResult]::Yes) { exit 0 } else { exit 1 }"#)
+        }
+    }
+    out.push_byte(10u8)
+    .Ok(out.finish())
+}
+
+pub fn render_windows_message_script(
+    title: str,
+    body: str,
+    kind: auro_desktop.DialogKind,
+) -> Result<str, auro_desktop.DesktopError> {
+    render_windows_dialog_script(auro_desktop.DialogOp.Message, title, body, kind)
+}
+
+pub fn render_windows_ask_script(
+    title: str,
+    body: str,
+    kind: auro_desktop.DialogKind,
+) -> Result<str, auro_desktop.DesktopError> {
+    render_windows_dialog_script(auro_desktop.DialogOp.Ask, title, body, kind)
+}
+
+pub fn render_windows_confirm_script(
+    title: str,
+    body: str,
+    kind: auro_desktop.DialogKind,
+) -> Result<str, auro_desktop.DesktopError> {
+    render_windows_dialog_script(auro_desktop.DialogOp.Confirm, title, body, kind)
+}
+
+fn run_bool_script(cmd: std.sys.Command) -> Result<bool, auro_desktop.DesktopError> needs { std.sys.Process } {
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .Err(auro_desktop.DesktopError.Unsupported)
+        std.sys.Nonzero { output } => {
+            match output.status {
+                std.sys.Exit.Code { code: 1u8 } => return .Ok(false)
+                _ => return .Err(auro_desktop.DesktopError.BackendFailed)
+            }
+        }
+    }
+    .Ok(true)
+}
+
 /// Builds a direct `powershell.exe` command whose script is passed as UTF-16LE base64.
 /// Never invokes `cmd.exe` or any shell command string.
 pub fn render_powershell_command(script: str) -> std.sys.Command needs { std.sys.Env } {
@@ -298,5 +383,20 @@ pub layer DesktopHost.Windows: auro_desktop.DesktopHost needs { std.sys.Process,
     fn reveal_path(path: str) -> Result<(), auro_desktop.DesktopError> {
         let script = render_windows_reveal_path_script(path)?
         run_void_script(render_powershell_command(script))
+    }
+
+    fn message(title: str, body: str, kind: auro_desktop.DialogKind) -> Result<bool, auro_desktop.DesktopError> {
+        let script = render_windows_dialog_script(auro_desktop.DialogOp.Message, title, body, kind)?
+        run_bool_script(render_powershell_command(script))
+    }
+
+    fn ask(title: str, body: str, kind: auro_desktop.DialogKind) -> Result<bool, auro_desktop.DesktopError> {
+        let script = render_windows_dialog_script(auro_desktop.DialogOp.Ask, title, body, kind)?
+        run_bool_script(render_powershell_command(script))
+    }
+
+    fn confirm(title: str, body: str, kind: auro_desktop.DialogKind) -> Result<bool, auro_desktop.DesktopError> {
+        let script = render_windows_dialog_script(auro_desktop.DialogOp.Confirm, title, body, kind)?
+        run_bool_script(render_powershell_command(script))
     }
 }

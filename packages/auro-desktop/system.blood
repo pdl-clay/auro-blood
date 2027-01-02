@@ -1,0 +1,297 @@
+namespace auro_desktop
+
+/// Operating-system appearance preference.
+@derive(Copy, Eq)
+pub enum SystemTheme {
+    Light,
+    Dark,
+    Unknown,
+}
+
+/// Parses `gsettings get org.gnome.desktop.interface color-scheme` output.
+pub fn parse_gsettings_color_scheme(output: str) -> SystemTheme {
+    let lower = std.text.ascii_lower_str(output)
+    if lower.contains("prefer-dark") {
+        return .Dark
+    }
+    if lower.contains("prefer-light") {
+        return .Light
+    }
+    if lower.contains("default") {
+        return .Light
+    }
+    .Unknown
+}
+
+/// Parses `GTK_THEME` values such as `Adwaita-dark` or `Adwaita:dark`.
+pub fn parse_gtk_theme(theme: str) -> SystemTheme {
+    let trimmed = theme.trim()
+    if trimmed.is_empty() {
+        return .Unknown
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    if lower.contains("dark") {
+        .Dark
+    } else {
+        .Light
+    }
+}
+
+/// Parses `COLORFGBG` (foreground;background) using the background ANSI index.
+pub fn parse_colorfgbg(value: str) -> SystemTheme {
+    let trimmed = value.trim()
+    if trimmed.is_empty() {
+        return .Unknown
+    }
+    let sep: u64 = 0u64
+    let found = false
+    for i in 0..trimmed.len() {
+        if trimmed.byte(i) == 59u8 {
+            sep = i + 1u64
+            found = true
+        }
+    }
+    let start = if found { sep } else { 0u64 }
+    if start >= trimmed.len() {
+        return .Unknown
+    }
+    let token = trimmed[start..trimmed.len()].trim()
+    if token.is_empty() {
+        return .Unknown
+    }
+    let index = std.num.parse_u64(token) catch {
+        std.Malformed { .. } => return .Unknown
+        std.Overflow { .. } => return .Unknown
+    }
+    if index <= 6u64 {
+        .Dark
+    } else if index <= 15u64 {
+        .Light
+    } else {
+        .Unknown
+    }
+}
+
+/// Parses `reg query HKCU\\...\\Personalize /v AppsUseLightTheme` output.
+/// `0x0` (light theme disabled) is Dark; `0x1` is Light.
+pub fn parse_windows_apps_use_light_theme(output: str) -> SystemTheme {
+    let lower = std.text.ascii_lower_str(output)
+    let name_at = lower.find("appsuselighttheme") ?? 0u64
+    let hex_at = lower.find_from("0x", name_at) catch {
+        std.NotFound { .. } => return .Unknown
+    }
+    let start = hex_at + 2u64
+    let end = start
+    while end < lower.len() {
+        let b = lower.byte(end)
+        let is_hex = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
+        if !is_hex {
+            break
+        }
+        end += 1u64
+    }
+    if end == start {
+        return .Unknown
+    }
+    let value: u64 = 0u64
+    for i in start..end {
+        let b = lower.byte(i)
+        let digit = if b >= 48u8 && b <= 57u8 {
+            b.to_u64() - 48u64
+        } else {
+            b.to_u64() - 87u64
+        }
+        value = value * 16u64 + digit
+    }
+    if value == 0u64 {
+        .Dark
+    } else if value == 1u64 {
+        .Light
+    } else {
+        .Unknown
+    }
+}
+
+/// Resolves a theme from explicit source strings, honoring Linux source priority.
+pub fn resolve_theme_from_sources(
+    gsettings_output: Option<str>,
+    gtk_theme: Option<str>,
+    colorfgbg: Option<str>,
+    windows_reg_output: Option<str>,
+    os_name: str,
+) -> SystemTheme {
+    let os = std.text.ascii_lower_str(os_name)
+    if os == "linux" {
+        match gsettings_output {
+            .Some(value) => {
+                let parsed = parse_gsettings_color_scheme(value)
+                if parsed != .Unknown {
+                    return parsed
+                }
+            }
+            .None => {}
+        }
+        match gtk_theme {
+            .Some(value) => {
+                let parsed = parse_gtk_theme(value)
+                if parsed != .Unknown {
+                    return parsed
+                }
+            }
+            .None => {}
+        }
+        match colorfgbg {
+            .Some(value) => return parse_colorfgbg(value),
+            .None => {}
+        }
+        return .Unknown
+    }
+    if os == "windows" {
+        match windows_reg_output {
+            .Some(value) => return parse_windows_apps_use_light_theme(value),
+            .None => {}
+        }
+        return .Unknown
+    }
+    .Unknown
+}
+
+fn ascii_upper(segment: str) -> str {
+    let out = std.text.Builder.with_capacity(segment.len())
+    for c in segment.chars() {
+        let scalar: u32 = c
+        if scalar >= 97u32 && scalar <= 122u32 {
+            out.push_scalar(scalar - 32u32)
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.finish()
+}
+
+/// Normalizes a POSIX/BCP-47 locale tag (`pt_BR.UTF-8` -> `pt-BR`).
+/// Returns `None` for empty, `C`, and `POSIX` locales.
+pub fn normalize_locale(raw: str) -> Option<str> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let end = trimmed.len()
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if b == 46u8 || b == 64u8 {
+            end = i
+            break
+        }
+    }
+    let base = trimmed[0..end].clone()
+    if base.is_empty() {
+        return .None
+    }
+    let lower_base = std.text.ascii_lower_str(base)
+    if lower_base == "c" || lower_base == "posix" {
+        return .None
+    }
+    let cleaned = base.replace("_", "-")
+    let parts = cleaned.split("-")
+    let out = std.text.Builder.with_capacity(cleaned.len() + 2u64)
+    let emitted: u64 = 0u64
+    for i in 0..parts.len() {
+        let segment = parts[i]
+        if segment.is_empty() {
+            continue
+        }
+        if emitted > 0u64 {
+            out.push_byte(45u8)
+        }
+        if emitted == 0u64 {
+            out.push_str(std.text.ascii_lower_str(segment))
+        } else if segment.len() == 2u64 {
+            out.push_str(ascii_upper(segment))
+        } else {
+            out.push_str(std.text.ascii_lower_str(segment))
+        }
+        emitted += 1u64
+    }
+    if emitted == 0u64 {
+        return .None
+    }
+    .Some(out.finish())
+}
+
+/// Chooses the first usable locale from LC_ALL, LC_MESSAGES, then LANG.
+pub fn detect_locale_from_env(
+    lc_all: Option<str>,
+    lc_messages: Option<str>,
+    lang: Option<str>,
+) -> Option<str> {
+    match lc_all {
+        .Some(value) => match normalize_locale(value) {
+            .Some(normalized) => return .Some(normalized)
+            .None => {}
+        }
+        .None => {}
+    }
+    match lc_messages {
+        .Some(value) => match normalize_locale(value) {
+            .Some(normalized) => return .Some(normalized)
+            .None => {}
+        }
+        .None => {}
+    }
+    match lang {
+        .Some(value) => normalize_locale(value),
+        .None => .None
+    }
+}
+
+/// Reads the live process locale using LC_ALL -> LC_MESSAGES -> LANG.
+pub fn detect_locale() -> Option<str> needs { std.sys.Env } {
+    detect_locale_from_env(
+        std.sys.Env.var("LC_ALL"),
+        std.sys.Env.var("LC_MESSAGES"),
+        std.sys.Env.var("LANG"),
+    )
+}
+
+fn run_optional_output(cmd: std.sys.Command) -> Option<str> needs { std.sys.Process } {
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .None
+        std.sys.Nonzero { .. } => return .None
+    }
+    .Some(out.stdout)
+}
+
+/// Detects the live OS theme from gsettings/GTK/COLORFGBG on Linux or the registry on Windows.
+pub fn detect_theme() -> SystemTheme needs { std.sys.Env, std.sys.Process } {
+    match std.os.target() {
+        .Linux => {
+            let gs_cmd = std.sys.Command {
+                args: ["get", "org.gnome.desktop.interface", "color-scheme"]
+                ..std.sys.command("gsettings")
+            }
+            let gsettings_output = run_optional_output(gs_cmd)
+            resolve_theme_from_sources(
+                gsettings_output,
+                std.sys.Env.var("GTK_THEME"),
+                std.sys.Env.var("COLORFGBG"),
+                .None,
+                "linux",
+            )
+        }
+        .Windows => {
+            let reg_cmd = std.sys.Command {
+                args: [
+                    "query",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    "/v",
+                    "AppsUseLightTheme",
+                ]
+                ..std.sys.command("reg")
+            }
+            let reg_output = run_optional_output(reg_cmd)
+            resolve_theme_from_sources(.None, .None, .None, reg_output, "windows")
+        }
+        _ => .Unknown
+    }
+}

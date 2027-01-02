@@ -371,3 +371,313 @@ test "REG-092: relaunch_current_process validates exe path and spawns detached" 
         assert relaunch_current_process(exe, args) is .Ok(())
     }
 }
+
+// REG-102: Standard per-app directories follow XDG Base Directory on Linux and
+// %APPDATA%/%LOCALAPPDATA% on Windows, rejecting unsafe app identifiers.
+test "REG-102: app directories resolve Linux XDG and Windows AppData layouts" {
+    let linux = resolve_app_dirs_for_os(
+        "com.auro.demo",
+        "linux",
+        .Some("/home/u"),
+        .Some("/home/u/.config"),
+        .None,
+        .None,
+        .None,
+        .None,
+        .None,
+    )?
+    assert linux.config_dir == "/home/u/.config/com.auro.demo"
+    assert linux.data_dir == "/home/u/.local/share/com.auro.demo"
+    assert linux.cache_dir == "/home/u/.cache/com.auro.demo"
+    assert linux.log_dir == "/home/u/.local/state/com.auro.demo/logs"
+
+    let linux_xdg = resolve_app_dirs_for_os(
+        "com.auro.demo",
+        "linux",
+        .Some("/home/u"),
+        .Some("/x/cfg"),
+        .Some("/x/data"),
+        .Some("/x/cache"),
+        .Some("/x/state"),
+        .None,
+        .None,
+    )?
+    assert linux_xdg.config_dir == "/x/cfg/com.auro.demo"
+    assert linux_xdg.data_dir == "/x/data/com.auro.demo"
+    assert linux_xdg.cache_dir == "/x/cache/com.auro.demo"
+    assert linux_xdg.log_dir == "/x/state/com.auro.demo/logs"
+
+    let windows = resolve_app_dirs_for_os(
+        "com.auro.demo",
+        "windows",
+        .Some(r#"C:\Users\u"#),
+        .None,
+        .None,
+        .None,
+        .None,
+        .None,
+        .None,
+    )?
+    assert windows.config_dir == r#"C:\Users\u\AppData\Roaming\com.auro.demo\config"#
+    assert windows.data_dir == r#"C:\Users\u\AppData\Roaming\com.auro.demo\data"#
+    assert windows.cache_dir == r#"C:\Users\u\AppData\Local\com.auro.demo\cache"#
+    assert windows.log_dir == r#"C:\Users\u\AppData\Local\com.auro.demo\logs"#
+
+    let windows_appdata = resolve_app_dirs_for_os(
+        "com.auro.demo",
+        "windows",
+        .Some(r#"C:\Users\u"#),
+        .None,
+        .None,
+        .None,
+        .None,
+        .Some(r#"D:\Roaming"#),
+        .Some(r#"E:\Local"#),
+    )?
+    assert windows_appdata.config_dir == r#"D:\Roaming\com.auro.demo\config"#
+    assert windows_appdata.data_dir == r#"D:\Roaming\com.auro.demo\data"#
+    assert windows_appdata.cache_dir == r#"E:\Local\com.auro.demo\cache"#
+    assert windows_appdata.log_dir == r#"E:\Local\com.auro.demo\logs"#
+
+    for bad in ["", ".", "..", "a/b", r#"a\b"#, "a b", "a\tb", "a\nb", "a\0b"] {
+        assert resolve_app_dirs_for_os(bad, "linux", .Some("/home/u"), .None, .None, .None, .None, .None, .None) is .Err(.InvalidArgument)
+        assert resolve_app_dirs_for_os(bad, "windows", .Some(r#"C:\Users\u"#), .None, .None, .None, .None, .None, .None) is .Err(.InvalidArgument)
+    }
+    assert resolve_app_dirs_for_os("com.auro.demo", "macos", .Some("/home/u"), .None, .None, .None, .None, .None, .None) is .Err(.Unsupported)
+    assert resolve_app_dirs_for_os("com.auro.demo", "linux", .None, .None, .None, .None, .None, .None, .None) is .Err(.InvalidArgument)
+    assert resolve_app_dirs_for_os("com.auro.demo", "windows", .None, .None, .None, .None, .None, .None, .None) is .Err(.InvalidArgument)
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/u")
+        std.sys.Env.Test.set("USERPROFILE", r#"C:\Users\u"#)
+        std.sys.Env.Test.set("APPDATA", r#"C:\Users\u\AppData\Roaming"#)
+        std.sys.Env.Test.set("LOCALAPPDATA", r#"C:\Users\u\AppData\Local"#)
+        assert resolve_app_dirs("") is .Err(.InvalidArgument)
+        assert resolve_app_dirs("com.auro.demo") is .Ok(_)
+    }
+}
+
+// REG-103: DesktopHost native message/ask/confirm dialogs on Memory and Linux
+// enforce guards, deterministic answers, and zenity/kdialog argument rendering.
+test "REG-103: DesktopHost message, ask, and confirm dialogs validate and render per OS" {
+    provide { DesktopHost.Memory } {
+        memory_dialog_reset()
+        assert DesktopHost.message("Auro", "Done", .Info) == .Ok(true)
+        assert memory_dialog_call_count() == 1u64
+        assert memory_dialog_last_title() == .Some("Auro")
+        assert memory_dialog_last_kind() == .Some(.Info)
+        memory_dialog_set_answer(false)
+        assert DesktopHost.ask("Continue?", "Apply changes", .Warning) == .Ok(false)
+        assert DesktopHost.confirm("Delete?", "Remove file", .Error) == .Ok(false)
+        assert memory_dialog_call_count() == 3u64
+        assert DesktopHost.message("", "body", .Info) is .Err(.InvalidArgument)
+        assert DesktopHost.ask("title", "bad\0body", .Info) is .Err(.InvalidArgument)
+        assert DesktopHost.confirm("bad\ntitle", "body", .Info) is .Err(.InvalidArgument)
+        memory_dialog_set_answer(true)
+        memory_dialog_reset()
+        assert memory_dialog_call_count() == 0u64
+    }
+    assert zenity_dialog_args(.Message, "Auro", "Done", .Info) == .Ok(["--info", "--title", "Auro", "--text", "Done"])
+    assert zenity_dialog_args(.Message, "Auro", "Careful", .Warning) == .Ok(["--warning", "--title", "Auro", "--text", "Careful"])
+    assert zenity_dialog_args(.Message, "Auro", "Failed", .Error) == .Ok(["--error", "--title", "Auro", "--text", "Failed"])
+    assert zenity_dialog_args(.Ask, "Continue?", "Apply changes", .Warning) == .Ok(["--question", "--title", "Continue?", "--text", "Apply changes"])
+    assert zenity_dialog_args(.Confirm, "Delete?", "Remove file", .Error) == .Ok(["--question", "--title", "Delete?", "--text", "Remove file"])
+    assert zenity_dialog_args(.Message, "", "Done", .Info) is .Err(.InvalidArgument)
+    assert kdialog_dialog_args(.Message, "Auro", "Done", .Info) == .Ok(["--title", "Auro", "--msgbox", "Done"])
+    assert kdialog_dialog_args(.Message, "Auro", "Careful", .Warning) == .Ok(["--title", "Auro", "--sorry", "Careful"])
+    assert kdialog_dialog_args(.Message, "Auro", "Failed", .Error) == .Ok(["--title", "Auro", "--error", "Failed"])
+    assert kdialog_dialog_args(.Confirm, "Delete?", "Remove file", .Error) == .Ok(["--title", "Delete?", "--yesno", "Remove file"])
+    provide { std.sys.Process.Test, DesktopHost.LinuxFreedesktop } {
+        assert DesktopHost.message("Auro", "Done", .Info) is .Ok(true)
+        assert DesktopHost.ask("Continue?", "Apply", .Info) is .Ok(true)
+        assert DesktopHost.confirm("Delete?", "File", .Warning) is .Ok(true)
+        assert DesktopHost.message("", "Done", .Info) is .Err(.InvalidArgument)
+    }
+}
+
+// REG-104: Per-app JSON store persists typed values atomically under MemFs and
+// rejects corrupt JSON, path traversal, oversized payloads, and invalid keys.
+test "REG-104: AppStore persists typed values atomically and rejects invalid input" {
+    provide { std.sys.MemFs } {
+        let store = AppStore.empty()
+        assert !AppStore.has(store, "theme")
+        assert AppStore.get_str(store, "theme") == .None
+        assert AppStore.set_str(mut store, "theme", "dark") is .Ok(())
+        assert AppStore.set_i64(mut store, "count", 42i64) is .Ok(())
+        assert AppStore.set_i64(mut store, "negative", -7i64) is .Ok(())
+        assert AppStore.set_bool(mut store, "enabled", true) is .Ok(())
+        assert AppStore.has(store, "theme")
+        assert AppStore.get_str(store, "theme") == .Some("dark")
+        assert AppStore.get_i64(store, "count") == .Some(42i64)
+        assert AppStore.get_i64(store, "negative") == .Some(-7i64)
+        assert AppStore.get_bool(store, "enabled") == .Some(true)
+        assert AppStore.set_str(mut store, "count", "overwritten") is .Ok(())
+        assert AppStore.get_i64(store, "count") == .None
+        assert AppStore.remove(mut store, "enabled") == true
+        assert !AppStore.has(store, "enabled")
+        assert AppStore.remove(mut store, "missing") == false
+        assert AppStore.keys(store).contains("theme")
+        assert AppStore.keys(store).contains("count")
+
+        assert AppStore.save(store, "/cfg/app/store.json") is .Ok(())
+        assert std.sys.Fs.exists("/cfg/app/store.json")?
+        let loaded = AppStore.load("/cfg/app/store.json")?
+        assert AppStore.get_str(loaded, "theme") == .Some("dark")
+        assert AppStore.get_str(loaded, "count") == .Some("overwritten")
+        assert AppStore.get_i64(loaded, "negative") == .Some(-7i64)
+        assert !AppStore.has(loaded, "enabled")
+
+        std.sys.write_text("/cfg/app/store.json", "pre-existing")?
+        assert AppStore.save(loaded, "/cfg/app/store.json") is .Ok(())
+        let reloaded = AppStore.load("/cfg/app/store.json")?
+        assert AppStore.get_str(reloaded, "theme") == .Some("dark")
+
+        let missing = AppStore.load("/cfg/missing.json")?
+        assert AppStore.keys(missing).len() == 0u64
+
+        std.sys.write_text("/cfg/corrupt.json", "{not valid json")?
+        assert AppStore.load("/cfg/corrupt.json") is .Err(.InvalidArgument)
+        std.sys.write_text("/cfg/wrong-version.json", r#"{"version":2,"entries":[]}"#)?
+        assert AppStore.load("/cfg/wrong-version.json") is .Err(.InvalidArgument)
+
+        assert AppStore.save(store, "../escape.json") is .Err(.InvalidArgument)
+        assert AppStore.save(store, "/cfg/bad\0.json") is .Err(.InvalidArgument)
+        assert AppStore.save(store, "-bad.json") is .Err(.InvalidArgument)
+        assert AppStore.set_str(mut store, "", "x") is .Err(.InvalidArgument)
+        assert AppStore.set_str(mut store, "bad\0key", "x") is .Err(.InvalidArgument)
+
+        let huge = std.text.repeat("x", 1_048_577u64)
+        assert AppStore.set_str(mut store, "huge", huge) is .Ok(())
+        assert AppStore.save(store, "/cfg/huge.json") is .Err(.InvalidArgument)
+    }
+}
+
+// REG-105: Theme and locale detection parses Linux/Windows sources and normalizes
+// locale tags deterministically.
+test "REG-105: theme and locale detection parses OS sources and normalizes tags" {
+    assert parse_gsettings_color_scheme("'prefer-dark'\n") == .Dark
+    assert parse_gsettings_color_scheme("'prefer-light'\n") == .Light
+    assert parse_gsettings_color_scheme("'default'") == .Light
+    assert parse_gsettings_color_scheme("nonsense") == .Unknown
+    assert parse_gtk_theme("Adwaita-dark") == .Dark
+    assert parse_gtk_theme("Adwaita") == .Light
+    assert parse_gtk_theme("") == .Unknown
+    assert parse_colorfgbg("15;0") == .Dark
+    assert parse_colorfgbg("0;15") == .Light
+    assert parse_colorfgbg("garbage") == .Unknown
+    assert parse_windows_apps_use_light_theme("    AppsUseLightTheme    REG_DWORD    0x0\n") == .Dark
+    assert parse_windows_apps_use_light_theme("    AppsUseLightTheme    REG_DWORD    0x1\n") == .Light
+    assert parse_windows_apps_use_light_theme("") == .Unknown
+    assert resolve_theme_from_sources(.Some("'prefer-dark'"), .Some("Adwaita"), .Some("0;15"), .None, "linux") == .Dark
+    assert resolve_theme_from_sources(.Some("'prefer-light'"), .Some("Adwaita-dark"), .None, .None, "linux") == .Light
+    assert resolve_theme_from_sources(.None, .Some("Adwaita-dark"), .None, .None, "linux") == .Dark
+    assert resolve_theme_from_sources(.None, .None, .Some("0;15"), .None, "linux") == .Light
+    assert resolve_theme_from_sources(.None, .None, .None, .Some("    AppsUseLightTheme    REG_DWORD    0x0\n"), "windows") == .Dark
+    assert resolve_theme_from_sources(.None, .None, .None, .None, "windows") == .Unknown
+
+    assert normalize_locale("pt_BR.UTF-8") == .Some("pt-BR")
+    assert normalize_locale("en_US@euro") == .Some("en-US")
+    assert normalize_locale("zh_CN.GB18030") == .Some("zh-CN")
+    assert normalize_locale("fr") == .Some("fr")
+    assert normalize_locale("C") == .None
+    assert normalize_locale("POSIX") == .None
+    assert normalize_locale("") == .None
+    assert detect_locale_from_env(.Some("C"), .Some("pt_BR.UTF-8"), .Some("en_US")) == .Some("pt-BR")
+    assert detect_locale_from_env(.None, .None, .Some("de_DE.UTF-8")) == .Some("de-DE")
+    assert detect_locale_from_env(.None, .None, .None) == .None
+
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("LC_ALL", "pt_BR.UTF-8")
+        assert detect_locale() == .Some("pt-BR")
+        std.sys.Env.Test.unset("LC_ALL")
+        std.sys.Env.Test.set("LANG", "de_DE.UTF-8")
+        assert detect_locale() == .Some("de-DE")
+    }
+    provide { std.sys.Env.Test, std.sys.Process.Test } {
+        assert detect_theme() == .Unknown
+    }
+}
+
+// REG-106: Deep link registration validates schemes against dangerous/reserved
+// schemes and renders escaped XDG .desktop handlers and Windows registry values.
+test "REG-106: deep link registration validates schemes and renders Linux/Windows handlers" {
+    assert validate_deeplink_scheme("auro") is .Ok(())
+    assert validate_deeplink_scheme("auro-app+v1.2") is .Ok(())
+    for bad in ["", "Auro", "1auro", "auro link", "auro\n", "auro/x", "http", "https", "file", "javascript", "data", "mailto", "cmd", "ms-msdt", "search-ms"] {
+        assert validate_deeplink_scheme(bad) is .Err(.InvalidScheme)
+    }
+    let entry = DeepLinkEntry {
+        scheme: "auro"
+        app_id: "com.auro.demo"
+        display_name: "Auro Demo"
+        exec_path: "/opt/My App/run"
+    }
+    let desktop = format_linux_deeplink_handler(entry)?
+    assert desktop.contains("[Desktop Entry]")
+    assert desktop.contains("Name=Auro Demo\n")
+    assert desktop.contains("Exec=\"/opt/My App/run\" %u\n")
+    assert desktop.contains("MimeType=x-scheme-handler/auro;\n")
+    assert desktop.contains("Type=Application\n")
+    assert format_linux_deeplink_handler(DeepLinkEntry {
+        scheme: "http"
+        app_id: "com.auro.demo"
+        display_name: "Auro Demo"
+        exec_path: "/opt/app"
+    }) is .Err(.InvalidScheme)
+    assert format_linux_deeplink_handler(DeepLinkEntry {
+        scheme: "auro"
+        app_id: "../evil"
+        display_name: "Auro Demo"
+        exec_path: "/opt/app"
+    }) is .Err(.InvalidArgument)
+    assert format_linux_deeplink_handler(DeepLinkEntry {
+        scheme: "auro"
+        app_id: "com.auro.demo"
+        display_name: "Bad\nName"
+        exec_path: "/opt/app"
+    }) is .Err(.InvalidArgument)
+    assert format_linux_deeplink_handler(DeepLinkEntry {
+        scheme: "auro"
+        app_id: "com.auro.demo"
+        display_name: "Auro Demo"
+        exec_path: "/opt/bad%path"
+    }) is .Err(.InvalidArgument)
+
+    provide { std.sys.MemFs } {
+        let installed = install_linux_deeplink_handler("/data", entry)?
+        assert installed == "/data/applications/com.auro.demo-auro.desktop"
+        let text = std.sys.Fs.read_text(installed)?
+        assert text.contains("MimeType=x-scheme-handler/auro;")
+        assert text.contains("Exec=\"/opt/My App/run\" %u")
+    }
+
+    assert format_windows_deeplink_command(entry) == .Ok("\"/opt/My App/run\" \"%1\"")
+    let values = windows_deeplink_registry_values(entry)?
+    assert values.len() == 3u64
+    assert values[0].key == r#"HKCU\Software\Classes\auro"#
+    assert values[0].name == .None
+    assert values[0].value == "Auro Demo"
+    assert values[1].key == r#"HKCU\Software\Classes\auro"#
+    assert values[1].name == .Some("URL Protocol")
+    assert values[1].value == ""
+    assert values[2].key == r#"HKCU\Software\Classes\auro\shell\open\command"#
+    assert values[2].name == .None
+    assert values[2].value == "\"/opt/My App/run\" \"%1\""
+    assert windows_deeplink_registry_values(DeepLinkEntry {
+        scheme: "ms-msdt"
+        app_id: "com.auro.demo"
+        display_name: "Auro Demo"
+        exec_path: "/opt/app"
+    }) is .Err(.InvalidScheme)
+    let apostrophe_script = render_windows_deeplink_script(DeepLinkEntry {
+        scheme: "auro"
+        app_id: "com.auro.demo"
+        display_name: "Auro's Demo"
+        exec_path: "/opt/app"
+    })?
+    assert apostrophe_script.contains("'Auro''s Demo'")
+
+    let script = render_windows_deeplink_script(entry)?
+    assert script.contains(r#"HKCU:\Software\Classes\auro"#)
+    assert script.contains("'URL Protocol'")
+    assert script.contains("\"/opt/My App/run\" \"%1\"")
+}

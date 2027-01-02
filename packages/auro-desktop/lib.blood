@@ -285,6 +285,98 @@ pub fn relaunch_current_process(exe_path: str, args: Vec<str>) -> Result<(), Des
     }
 }
 
+/// Visual weight of a native message dialog.
+@derive(Copy, Eq)
+pub enum DialogKind {
+    Info,
+    Warning,
+    Error,
+}
+
+/// Native dialog operation kind.
+@derive(Copy, Eq)
+pub enum DialogOp {
+    Message,
+    Ask,
+    Confirm,
+}
+
+/// Recorded call for `DesktopHost.Memory` dialog tests.
+@derive(Eq)
+pub struct DialogRecord {
+    pub op: DialogOp
+    pub kind: DialogKind
+    pub title: str
+    pub body: str
+}
+
+/// Test control surface for `DesktopHost.Memory` dialogs.
+pub service DialogMemoryControl {
+    fn set_answer(answer: bool)
+    fn call_count() -> u64
+    fn last_title() -> Option<str>
+    fn last_kind() -> Option<DialogKind>
+    fn reset()
+}
+
+pub fn memory_dialog_set_answer(answer: bool) needs { DialogMemoryControl } {
+    DialogMemoryControl.set_answer(answer)
+}
+
+pub fn memory_dialog_call_count() -> u64 needs { DialogMemoryControl } {
+    DialogMemoryControl.call_count()
+}
+
+pub fn memory_dialog_last_title() -> Option<str> needs { DialogMemoryControl } {
+    DialogMemoryControl.last_title()
+}
+
+pub fn memory_dialog_last_kind() -> Option<DialogKind> needs { DialogMemoryControl } {
+    DialogMemoryControl.last_kind()
+}
+
+pub fn memory_dialog_reset() needs { DialogMemoryControl } {
+    DialogMemoryControl.reset()
+}
+
+struct MemoryDialogState {
+    answer: bool
+    count: u64
+    last: Option<DialogRecord>
+}
+
+fn validate_dialog_text(title: str, body: str) -> Result<(), DesktopError> {
+    if title.is_empty() || has_control_bytes(title) || has_control_bytes(body) {
+        return .Err(.InvalidArgument)
+    }
+    .Ok(())
+}
+
+fn record_memory_dialog(
+    state: view std.sync.Shared<std.sync.Mutex<MemoryDialogState>>,
+    op: DialogOp,
+    kind: DialogKind,
+    title: str,
+    body: str,
+) -> Result<bool, DesktopError> {
+    match validate_dialog_text(title, body) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    let record = DialogRecord {
+        op: op
+        kind: kind
+        title: title.clone()
+        body: body.clone()
+    }
+    std.sync.Shared.with_mutex(state, { mut s => {
+        s.count += 1u64
+        s.last = .Some(record)
+    } })
+    let answer = std.sync.Shared.with_mutex(state, { s => s.answer })
+    .Ok(answer)
+}
+
 /// Capability-scoped desktop platform service.
 ///
 /// Swap between `DesktopHost.LinuxFreedesktop` in production and `DesktopHost.Memory`
@@ -295,10 +387,19 @@ pub service DesktopHost {
     fn notify(title: str, body: str) -> Result<(), DesktopError>
     fn open_url(url: str) -> Result<(), DesktopError>
     fn reveal_path(path: str) -> Result<(), DesktopError>
+    fn message(title: str, body: str, kind: DialogKind) -> Result<bool, DesktopError>
+    fn ask(title: str, body: str, kind: DialogKind) -> Result<bool, DesktopError>
+    fn confirm(title: str, body: str, kind: DialogKind) -> Result<bool, DesktopError>
 }
 
 /// Deterministic in-memory test double for `DesktopHost` (zero OS side effects).
-pub layer DesktopHost.Memory: DesktopHost {
+pub layer DesktopHost.Memory: DesktopHost, DialogMemoryControl {
+    let state: std.sync.Shared<std.sync.Mutex<MemoryDialogState>> =
+        std.sync.Shared.new_mutex<MemoryDialogState>(MemoryDialogState {
+            answer: true
+            count: 0u64
+            last: .None
+        })
     fn open_file(title: str, default_dir: Option<str>) -> Result<str, DesktopError> {
         if title.is_empty() || has_control_bytes(title) {
             return .Err(.InvalidArgument)
@@ -341,6 +442,118 @@ pub layer DesktopHost.Memory: DesktopHost {
 
     fn reveal_path(path: str) -> Result<(), DesktopError> {
         validate_safe_path(path)
+    }
+
+    fn message(title: str, body: str, kind: DialogKind) -> Result<bool, DesktopError> {
+        record_memory_dialog(state, .Message, kind, title, body)
+    }
+
+    fn ask(title: str, body: str, kind: DialogKind) -> Result<bool, DesktopError> {
+        record_memory_dialog(state, .Ask, kind, title, body)
+    }
+
+    fn confirm(title: str, body: str, kind: DialogKind) -> Result<bool, DesktopError> {
+        record_memory_dialog(state, .Confirm, kind, title, body)
+    }
+
+    fn set_answer(answer: bool) {
+        std.sync.Shared.with_mutex(state, { mut s => { s.answer = answer } })
+    }
+
+    fn call_count() -> u64 {
+        std.sync.Shared.with_mutex(state, { s => s.count })
+    }
+
+    fn last_title() -> Option<str> {
+        std.sync.Shared.with_mutex(state, { s => match s.last {
+            .Some(record) => .Some(record.title.clone())
+            .None => .None
+        } })
+    }
+
+    fn last_kind() -> Option<DialogKind> {
+        std.sync.Shared.with_mutex(state, { s => match s.last {
+            .Some(record) => .Some(record.kind)
+            .None => .None
+        } })
+    }
+
+    fn reset() {
+        std.sync.Shared.with_mutex(state, { mut s => {
+            s.count = 0u64
+            s.last = .None
+        } })
+    }
+}
+
+/// Builds zenity dialog arguments for a native message/ask/confirm dialog.
+pub fn zenity_dialog_args(
+    op: DialogOp,
+    title: str,
+    body: str,
+    kind: DialogKind,
+) -> Result<Vec<str>, DesktopError> {
+    validate_dialog_text(title, body)?
+    let flag = match op {
+        .Message => match kind {
+            .Info => "--info"
+            .Warning => "--warning"
+            .Error => "--error"
+        }
+        .Ask | .Confirm => "--question"
+    }
+    .Ok([flag, "--title", title.clone(), "--text", body.clone()])
+}
+
+/// Builds kdialog dialog arguments used as the fallback when zenity is unavailable.
+pub fn kdialog_dialog_args(
+    op: DialogOp,
+    title: str,
+    body: str,
+    kind: DialogKind,
+) -> Result<Vec<str>, DesktopError> {
+    validate_dialog_text(title, body)?
+    let flag = match op {
+        .Message => match kind {
+            .Info => "--msgbox"
+            .Warning => "--sorry"
+            .Error => "--error"
+        }
+        .Ask | .Confirm => "--yesno"
+    }
+    .Ok(["--title", title.clone(), flag, body.clone()])
+}
+
+fn run_linux_dialog(program: str, args: Vec<str>) -> Result<bool, DesktopError> needs { std.sys.Process } {
+    let cmd = std.sys.Command { args: args.clone(), ..std.sys.command(program) }
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .Err(.Unsupported)
+        std.sys.Nonzero { output } => {
+            match output.status {
+                std.sys.Exit.Code { code: 1u8 } => return .Ok(false)
+                _ => return .Err(.BackendFailed)
+            }
+        }
+    }
+    .Ok(true)
+}
+
+fn run_linux_dialog_with_fallback(
+    op: DialogOp,
+    title: str,
+    body: str,
+    kind: DialogKind,
+) -> Result<bool, DesktopError> needs { std.sys.Process } {
+    let zargs = zenity_dialog_args(op, title, body, kind)?
+    match run_linux_dialog("zenity", zargs) {
+        .Ok(value) => .Ok(value)
+        .Err(err) => match err {
+            .Unsupported => {
+                let kargs = kdialog_dialog_args(op, title, body, kind)?
+                run_linux_dialog("kdialog", kargs)
+            }
+            _ => .Err(err)
+        }
     }
 }
 
@@ -463,6 +676,18 @@ pub layer DesktopHost.LinuxFreedesktop: DesktopHost needs { std.sys.Process } {
             std.sys.Nonzero { .. } => return .Err(.BackendFailed)
         }
         .Ok(())
+    }
+
+    fn message(title: str, body: str, kind: DialogKind) -> Result<bool, DesktopError> {
+        run_linux_dialog_with_fallback(.Message, title, body, kind)
+    }
+
+    fn ask(title: str, body: str, kind: DialogKind) -> Result<bool, DesktopError> {
+        run_linux_dialog_with_fallback(.Ask, title, body, kind)
+    }
+
+    fn confirm(title: str, body: str, kind: DialogKind) -> Result<bool, DesktopError> {
+        run_linux_dialog_with_fallback(.Confirm, title, body, kind)
     }
 }
 

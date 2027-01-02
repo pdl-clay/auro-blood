@@ -1,0 +1,183 @@
+namespace auro_desktop
+
+/// Custom URI scheme registration descriptor for Linux XDG handlers and Windows registry entries.
+@derive(Eq)
+pub struct DeepLinkEntry {
+    pub scheme: str
+    pub app_id: str
+    pub display_name: str
+    pub exec_path: str
+}
+
+/// One Windows registry value emitted for a deep link handler.
+@derive(Eq)
+pub struct WindowsRegValue {
+    pub key: str
+    pub name: Option<str>
+    pub value: str
+}
+
+fn is_reserved_deeplink_scheme(scheme: str) -> bool {
+    match scheme {
+        "about" | "blob" | "cmd" | "data" | "fax" | "file" | "ftp" | "gopher"
+        | "http" | "https" | "irc" | "ircs" | "javascript" | "ldap" | "mailto"
+        | "mms" | "ms-msdt" | "news" | "nntp" | "search-ms" | "shell" | "smb"
+        | "sms" | "ssh" | "tel" | "vbscript" | "ws" | "wss" => true,
+        _ => false,
+    }
+}
+
+/// Validates an RFC 3986 custom scheme and rejects dangerous/reserved schemes.
+pub fn validate_deeplink_scheme(scheme: str) -> Result<(), DesktopError> {
+    if scheme.is_empty() {
+        return .Err(.InvalidScheme)
+    }
+    let first = scheme.byte(0u64)
+    if first < 97u8 || first > 122u8 {
+        return .Err(.InvalidScheme)
+    }
+    for i in 0..scheme.len() {
+        let b = scheme.byte(i)
+        let lower = b >= 97u8 && b <= 122u8
+        let digit = b >= 48u8 && b <= 57u8
+        let extra = b == 43u8 || b == 45u8 || b == 46u8
+        if !(lower || digit || extra) {
+            return .Err(.InvalidScheme)
+        }
+    }
+    if is_reserved_deeplink_scheme(scheme) {
+        return .Err(.InvalidScheme)
+    }
+    .Ok(())
+}
+
+fn validate_deeplink_entry(entry: DeepLinkEntry) -> Result<(), DesktopError> {
+    validate_deeplink_scheme(entry.scheme)?
+    validate_app_dir_id(entry.app_id)?
+    if entry.display_name.is_empty() || has_control_bytes(entry.display_name) {
+        return .Err(.InvalidArgument)
+    }
+    validate_safe_path(entry.exec_path)?
+    if entry.exec_path.contains("%") || entry.exec_path.contains("\"") {
+        return .Err(.InvalidArgument)
+    }
+    .Ok(())
+}
+
+/// Renders an XDG `.desktop` handler declaring `MimeType=x-scheme-handler/<scheme>;`.
+pub fn format_linux_deeplink_handler(entry: DeepLinkEntry) -> Result<str, DesktopError> {
+    validate_deeplink_entry(entry)?
+    let name = escape_desktop_name(entry.display_name)
+    let exec = format_desktop_exec(entry.exec_path)
+    .Ok("[Desktop Entry]\nType=Application\nName=${name}\nExec=${exec} %u\nMimeType=x-scheme-handler/${entry.scheme};\nNoDisplay=true\nTerminal=false\n")
+}
+
+/// Installs the Linux handler under `<data_dir>/applications/<app-id>-<scheme>.desktop`.
+pub fn install_linux_deeplink_handler(data_dir: str, entry: DeepLinkEntry) -> Result<str, DesktopError> needs { std.sys.Fs } {
+    validate_safe_path(data_dir)?
+    if has_traversal_segment(data_dir, "/") || has_traversal_segment(data_dir, "\\") {
+        return .Err(.InvalidArgument)
+    }
+    let body = format_linux_deeplink_handler(entry)?
+    let apps_dir = std.path.join(data_dir, "applications")
+    let path = std.path.join(apps_dir, "${entry.app_id}-${entry.scheme}.desktop")
+    std.sys.Fs.make_dir_all(apps_dir) catch {
+        std.sys.IoError { .. } => return .Err(.BackendFailed)
+    }
+    let bytes = std.bytes.of_str(body)
+    std.sys.Fs.write_atomic(path, bytes.view_of()) catch {
+        std.sys.IoError { .. } => return .Err(.BackendFailed)
+    }
+    .Ok(path)
+}
+
+/// Renders the Windows `shell\open\command` value with safely quoted executable and `%1`.
+pub fn format_windows_deeplink_command(entry: DeepLinkEntry) -> Result<str, DesktopError> {
+    validate_deeplink_entry(entry)?
+    .Ok("\"${entry.exec_path}\" \"%1\"")
+}
+
+/// Builds the ordered HKCU registry values for a Windows custom URI scheme handler.
+pub fn windows_deeplink_registry_values(entry: DeepLinkEntry) -> Result<Vec<WindowsRegValue>, DesktopError> {
+    validate_deeplink_entry(entry)?
+    let base = "HKCU\\Software\\Classes\\${entry.scheme}"
+    let command_key = "${base}\\shell\\open\\command"
+    let command = "\"${entry.exec_path}\" \"%1\""
+    let values = Vec.with_capacity<WindowsRegValue>(3u64)
+    values.push(WindowsRegValue {
+        key: base.clone()
+        name: .None
+        value: entry.display_name.clone()
+    })
+    values.push(WindowsRegValue {
+        key: base.clone()
+        name: .Some("URL Protocol")
+        value: ""
+    })
+    values.push(WindowsRegValue {
+        key: command_key
+        name: .None
+        value: command
+    })
+    .Ok(values)
+}
+
+fn powershell_literal(value: str) -> Result<str, DesktopError> {
+    if has_control_bytes(value) {
+        return .Err(.InvalidArgument)
+    }
+    for c in value.chars() {
+        let scalar: u32 = c
+        if scalar == 0x2028u32 || scalar == 0x2029u32 {
+            return .Err(.InvalidArgument)
+        }
+    }
+    let out = std.text.Builder.with_capacity(value.len() + 8u64)
+    out.push_byte(39u8)
+    for c in value.chars() {
+        let scalar: u32 = c
+        if scalar == 39u32 {
+            out.push_byte(39u8)
+            out.push_byte(39u8)
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.push_byte(39u8)
+    .Ok(out.finish())
+}
+
+/// Renders a PowerShell script that writes the HKCU URI-scheme registry values.
+pub fn render_windows_deeplink_script(entry: DeepLinkEntry) -> Result<str, DesktopError> {
+    validate_deeplink_entry(entry)?
+    let base = "HKCU:\\Software\\Classes\\${entry.scheme}"
+    let command_key = "${base}\\shell\\open\\command"
+    let display_lit = powershell_literal(entry.display_name)?
+    let command_lit = powershell_literal("\"${entry.exec_path}\" \"%1\"")?
+    let base_lit = powershell_literal(base)?
+    let command_key_lit = powershell_literal(command_key)?
+    let out = std.text.Builder.new()
+    out.push_str("New-Item -Path ")
+    out.push_str(base_lit)
+    out.push_str(" -Force | Out-Null")
+    out.push_byte(10u8)
+    out.push_str("Set-ItemProperty -Path ")
+    out.push_str(base_lit)
+    out.push_str(" -Name '(default)' -Value ")
+    out.push_str(display_lit)
+    out.push_byte(10u8)
+    out.push_str("Set-ItemProperty -Path ")
+    out.push_str(base_lit)
+    out.push_str(" -Name 'URL Protocol' -Value ''")
+    out.push_byte(10u8)
+    out.push_str("New-Item -Path ")
+    out.push_str(command_key_lit)
+    out.push_str(" -Force | Out-Null")
+    out.push_byte(10u8)
+    out.push_str("Set-ItemProperty -Path ")
+    out.push_str(command_key_lit)
+    out.push_str(" -Name '(default)' -Value ")
+    out.push_str(command_lit)
+    out.push_byte(10u8)
+    .Ok(out.finish())
+}
