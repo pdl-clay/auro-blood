@@ -12,6 +12,9 @@ pub enum Command {
         out_dir: str,
         include_wgpu: bool,
         include_deb: bool,
+        include_rpm: bool,
+        include_arch_pkg: bool,
+        include_installer: bool,
     },
     Update { action: UpdateAction },
     Doctor { setup_gpu: bool },
@@ -79,6 +82,9 @@ fn parse_bundle_args(args: [str]) -> Command {
     let out_dir: str = "dist"
     let include_wgpu: bool = false
     let include_deb: bool = false
+    let include_rpm: bool = false
+    let include_arch_pkg: bool = false
+    let include_installer: bool = false
 
     let i: u64 = 1u64
     while i < args.len() {
@@ -88,6 +94,15 @@ fn parse_bundle_args(args: [str]) -> Command {
             i += 1u64
         } else if arg == "--deb" {
             include_deb = true
+            i += 1u64
+        } else if arg == "--rpm" {
+            include_rpm = true
+            i += 1u64
+        } else if arg == "--arch-pkg" {
+            include_arch_pkg = true
+            i += 1u64
+        } else if arg == "--installer" {
+            include_installer = true
             i += 1u64
         } else if arg == "--entry" {
             if i + 1u64 >= args.len() || args[i + 1u64].is_empty() || args[i + 1u64].starts_with("-") {
@@ -123,7 +138,7 @@ fn parse_bundle_args(args: [str]) -> Command {
             return .Unknown { arg: arg.clone() }
         }
     }
-    .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb }
+    .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer }
 }
 
 @derive(Eq)
@@ -1049,6 +1064,9 @@ struct BundleCliRequest {
     out_dir: str
     include_wgpu: bool
     include_deb: bool
+    include_rpm: bool
+    include_arch_pkg: bool
+    include_installer: bool
 }
 
 fn deb_target_supported(platform: std.os.Os, arch: Option<std.os.CpuArch>) -> bool {
@@ -1103,6 +1121,36 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
             return 1u8
         }
     }
+    if req.include_rpm {
+        if !(platform is .Linux) {
+            std.sys.Stdio.eprintln("error: --rpm is Linux-only; build RPM packages on Linux")
+            return 1u8
+        }
+        if !deb_target_supported(platform, std.os.host_arch_raw()) {
+            std.sys.Stdio.eprintln("error: --rpm requires an x86_64 host")
+            return 1u8
+        }
+    }
+    if req.include_arch_pkg {
+        if !(platform is .Linux) {
+            std.sys.Stdio.eprintln("error: --arch-pkg is Linux-only; build Arch packages on Linux")
+            return 1u8
+        }
+        if !deb_target_supported(platform, std.os.host_arch_raw()) {
+            std.sys.Stdio.eprintln("error: --arch-pkg requires an x86_64 host")
+            return 1u8
+        }
+    }
+    if req.include_installer {
+        if !(platform is .Windows) {
+            std.sys.Stdio.eprintln("error: --installer is Windows-only; build self-extracting installers on Windows")
+            return 1u8
+        }
+        if !(std.os.host_arch_raw() is .Some(.X86_64)) {
+            std.sys.Stdio.eprintln("error: --installer requires an x86_64 host")
+            return 1u8
+        }
+    }
     if windows && !(std.os.host_arch_raw() is .Some(.X86_64)) {
         std.sys.Stdio.eprintln("error: Windows bundling supports x86_64 only")
         return 1u8
@@ -1144,6 +1192,24 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
             }
         }
     }
+    if req.include_rpm {
+        match auro_bundle.validate_rpm_spec(spec) {
+            .Ok(()) => {}
+            .Err(err) => {
+                report_bundle_error(err, false)
+                return 1u8
+            }
+        }
+    }
+    if req.include_arch_pkg {
+        match auro_bundle.validate_arch_pkg_spec(spec) {
+            .Ok(()) => {}
+            .Err(err) => {
+                report_bundle_error(err, false)
+                return 1u8
+            }
+        }
+    }
     let deb_spec: Option<auro_bundle.BundleSpec> = if req.include_deb {
         .Some(auro_bundle.BundleSpec {
             display_name: req.app_name.clone()
@@ -1156,6 +1222,43 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
     } else {
         .None
     }
+    let rpm_spec: Option<auro_bundle.BundleSpec> = if req.include_rpm {
+        .Some(auro_bundle.BundleSpec {
+            display_name: req.app_name.clone()
+            app_name: req.app_name.clone()
+            version: req.app_version.clone()
+            entry: req.entry.clone()
+            category: "Utility"
+            include_wgpu: req.include_wgpu
+        })
+    } else {
+        .None
+    }
+    let arch_spec: Option<auro_bundle.BundleSpec> = if req.include_arch_pkg {
+        .Some(auro_bundle.BundleSpec {
+            display_name: req.app_name.clone()
+            app_name: req.app_name.clone()
+            version: req.app_version.clone()
+            entry: req.entry.clone()
+            category: "Utility"
+            include_wgpu: req.include_wgpu
+        })
+    } else {
+        .None
+    }
+    let installer_spec: Option<auro_bundle.BundleSpec> = if req.include_installer {
+        .Some(auro_bundle.BundleSpec {
+            display_name: req.app_name.clone()
+            app_name: req.app_name.clone()
+            version: req.app_version.clone()
+            entry: req.entry.clone()
+            category: "Utility"
+            include_wgpu: req.include_wgpu
+        })
+    } else {
+        .None
+    }
+    let bundle_dir = req.dir.clone()
     let dir_info = std.sys.Fs.stat(req.dir) catch { std.sys.IoError { .. } => {
         std.sys.Stdio.eprintln(escape_env_value("error: project directory '${req.dir}' does not exist"))
         return 1u8
@@ -1178,6 +1281,42 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
                         .Ok(d) => .Some(d)
                         .Err(err) => {
                             report_bundle_error(err, false)
+                            return 1u8
+                        }
+                    }
+                }
+                .None => .None
+            }
+            let rpm: Option<auro_bundle.RpmOutput> = match rpm_spec {
+                .Some(rspec) => {
+                    match auro_bundle.build_linux_rpm(deb_out_dir, out.appdir_path, rspec) {
+                        .Ok(r) => .Some(r)
+                        .Err(err) => {
+                            report_bundle_error(err, false)
+                            return 1u8
+                        }
+                    }
+                }
+                .None => .None
+            }
+            let arch_pkg: Option<auro_bundle.ArchPkgOutput> = match arch_spec {
+                .Some(aspec) => {
+                    match auro_bundle.build_linux_arch_pkg(deb_out_dir, out.appdir_path, aspec) {
+                        .Ok(a) => .Some(a)
+                        .Err(err) => {
+                            report_bundle_error(err, false)
+                            return 1u8
+                        }
+                    }
+                }
+                .None => .None
+            }
+            let installer: Option<auro_bundle.InstallerOutput> = match installer_spec {
+                .Some(ispec) => {
+                    match auro_bundle.build_windows_installer(bundle_dir, ispec, deb_out_dir, out.archive_path) {
+                        .Ok(i) => .Some(i)
+                        .Err(err) => {
+                            report_bundle_error(err, windows)
                             return 1u8
                         }
                     }
@@ -1213,6 +1352,45 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
                         return 1u8
                     } }
                     std.sys.Stdio.write_out("  deb-sum:  ${escape_env_value(d.checksum_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                }
+                .None => {}
+            }
+            match rpm {
+                .Some(r) => {
+                    std.sys.Stdio.write_out("  rpm:      ${escape_env_value(r.rpm_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                    std.sys.Stdio.write_out("  rpm-sum:  ${escape_env_value(r.checksum_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                }
+                .None => {}
+            }
+            match arch_pkg {
+                .Some(a) => {
+                    std.sys.Stdio.write_out("  arch-pkg: ${escape_env_value(a.pkg_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                    std.sys.Stdio.write_out("  arch-sum: ${escape_env_value(a.checksum_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                }
+                .None => {}
+            }
+            match installer {
+                .Some(i) => {
+                    std.sys.Stdio.write_out("  installer: ${escape_env_value(i.installer_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                    std.sys.Stdio.write_out("  installer-sum: ${escape_env_value(i.checksum_path)}\n") catch { err => {
                         std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                         return 1u8
                     } }
@@ -1455,7 +1633,7 @@ fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("Commands:\n")?
     std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/hot/host)\n")?
     std.sys.Stdio.write_out("  dev [dir] [--watch]    Reload the native view on Linux; rebuild and restart on Windows\n")?
-    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz/.deb or Windows x86_64 .zip and .blake3 (--entry, --name, --app-version, --out, --wgpu, --deb [Linux only])\n")?
+    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz/.deb/.rpm/.pkg.tar.zst or Windows x86_64 .zip/setup.exe and .blake3 (--entry, --name, --app-version, --out, --wgpu, --deb, --rpm, --arch-pkg [Linux only], --installer [Windows only])\n")?
     std.sys.Stdio.write_out("  update <action>        Verify, install, inspect, or roll back signed release manifests (verify|install|rollback|status)\n")?
     std.sys.Stdio.write_out("  doctor [--setup-gpu]   Inspect environment or install Linux wgpu-native v29 + wgpu-clang\n")?
     std.sys.Stdio.write_out("  version                Print Auro-Blood and pinned Blood versions\n")?
@@ -1493,8 +1671,8 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
                 run_dev(dir)
             }
         }
-        .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb } => {
-            let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb }
+        .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer } => {
+            let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer }
             run_bundle(move req, std.os.target())
         }
         .Update { action } => run_update(move action),

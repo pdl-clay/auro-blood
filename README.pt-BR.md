@@ -49,7 +49,7 @@ O `pkg/ui` do Blood já entrega um renderer acelerado por GPU, widgets (`ui.kit`
 - **Sem servidor `dev` com hot reload pronto:** o Blood fornece `--export-rt`, `--emit dylib`, `std.hot` e `pkg/watch` como primitivas de baixo nível, não como um loop pronto de salvar-e-ver.
 - **Setup manual de GPU no Linux:** compilar um app `pkg/ui` no Linux hoje exige baixar o `wgpu-native v29` manualmente e criar um wrapper `BLOOD_CC` para o Clang.
 - **Integração de desktop incompleta:** o `ui.desktop` hoje é um stub `Unsupported` no Linux (sem diálogos de arquivo, notificações ou keychain).
-- **Sem bundler nem updater assinado:** empacotar `.AppImage`/`.deb`/`.rpm`, `.app`/`.dmg` ou `.msi` com `rpath` correto e atualizações assinadas fica por conta de cada app.
+- **Lacunas no ecossistema de pacotes nativos:** AppImage, `.app`/`.dmg` para macOS, instaladores MSI/NSIS e um pipeline de atualização totalmente auditado continuam fora do escopo atual; o Auro-Blood cobre Linux `.tar.gz`/`.deb`/`.rpm`/`.pkg.tar.zst` e Windows `.zip`/`setup.exe` autoextraível.
 
 O Auro-Blood resolve exatamente essa camada, sem forkear o `pkg/ui`.
 
@@ -111,9 +111,9 @@ blood lint
 blood run auro_cli.main -- doctor
 ```
 
-Para distribuir um app GPU no Linux x86_64, siga o [guia de empacotamento GPU](docs/reference/platform-support.md#bundle-a-linux-gpu-app). O destino precisa das bibliotecas gráficas e do driver do sistema, mas não do Blood nem de uma instalação separada do wgpu-native. Adicione `--deb` ao `auro bundle` para também gerar um pacote Debian instalável (`.deb` + `.blake3`).
+Para distribuir um app GPU no Linux x86_64, siga o [guia de empacotamento GPU](docs/reference/platform-support.md#bundle-a-linux-gpu-app). O destino precisa das bibliotecas gráficas e do driver do sistema, mas não do Blood nem de uma instalação separada do wgpu-native. Adicione `--deb`, `--rpm` ou `--arch-pkg` ao `auro bundle` para também gerar pacotes instaláveis Debian (`.deb`), RPM (`.rpm`) ou Arch Linux (`.pkg.tar.zst`) com sidecars `.blake3`.
 
-No Windows x86_64, veja [desenvolvimento e ZIPs portáteis](docs/reference/platform-support.md#develop-and-bundle-on-windows). O `auro dev --watch` recompila e reinicia o processo em vez de recarregá-lo no mesmo processo.
+No Windows x86_64, veja [desenvolvimento e ZIPs portáteis](docs/reference/platform-support.md#develop-and-bundle-on-windows). Passe `--installer` para também gerar um instalador `.exe` autoextraível com sidecar `.blake3`; o `auro dev --watch` recompila e reinicia o processo em vez de recarregá-lo no mesmo processo.
 
 ---
 

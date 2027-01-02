@@ -12,7 +12,7 @@ fn is_windows_device_name(name: str) -> bool {
 }
 
 
-fn write_windows_archive(out: str, stage: str, spec: BundleSpec, binary: str) -> Result<BundleOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
+fn write_windows_archive(out: str, stage: str, spec: BundleSpec, binary: str) -> Result<BundleOutput, BundleError> needs { std.sys.Fs } {
     let executable = std.path.join(stage, binary)
     let bytes = std.sys.Fs.read(executable) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     if bytes.len() == 0u64 { return .Err(.EmptyBinary) }
@@ -21,23 +21,22 @@ fn write_windows_archive(out: str, stage: str, spec: BundleSpec, binary: str) ->
         entry: spec.entry.clone(), rpath: "", binary_rel: binary.clone(), includes_wgpu: false,
         binary_blake3: hash_bytes_blake3_hex(bytes.view_of()),
     }
-    std.sys.write_text(std.path.join(stage, "bundle-manifest.json"), encode_manifest(manifest)) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let manifest_json = encode_manifest(manifest)
+    std.sys.write_text(std.path.join(stage, "bundle-manifest.json"), manifest_json) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     let name = "${spec.app_name}-${spec.version}-${WINDOWS_X64_TARGET}.zip"
-    let temp_zip = std.path.join(stage, name)
-    let tar = std.sys.Command {
-        args: ["-a", "-cf", temp_zip.clone(), "--", binary.clone(), "bundle-manifest.json"]
-        cwd: stage.clone()
-        ..std.sys.command("tar.exe")
+    let manifest_bytes = std.bytes.of_str(manifest_json)
+    let entries: Vec<ZipEntry> = [
+        ZipEntry { name: binary.clone(), data: bytes },
+        ZipEntry { name: "bundle-manifest.json", data: manifest_bytes },
+    ]
+    let zip_vec = match build_zip_archive(move entries) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
     }
-    let _ = std.sys.Process.run(tar) catch {
-        std.sys.IoError { .. } => return .Err(.ArchiveFailed { detail: "could not start tar.exe; check that Windows bsdtar is on PATH" })
-        std.sys.Nonzero { output } => return .Err(.ArchiveFailed { detail: output.stderr })
-    }
-    let zip_bytes = std.sys.Fs.read(temp_zip) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
-    let archive_blake3 = hash_bytes_blake3_hex(zip_bytes.view_of())
+    let archive_blake3 = hash_bytes_blake3_hex(zip_vec.view_of())
     let archive_path = std.path.join(out, name)
     let checksum_path = "${archive_path}.blake3"
-    std.sys.Fs.rename(temp_zip, archive_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.Fs.write(archive_path, zip_vec) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     std.sys.write_text(checksum_path, "${archive_blake3}  ${name}\n") catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     .Ok(BundleOutput { archive_path, checksum_path, archive_blake3, manifest, appdir_path: "" })
 }

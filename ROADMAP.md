@@ -67,7 +67,7 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 
 #### Deferred distribution work
 
-- Native package formats: Linux `.deb` packages are available via `auro bundle --deb`; AppImage/RPM for Linux, `.app`/`.dmg` for macOS, and MSI/NSIS for Windows remain deferred.
+- Native package formats: Linux `.tar.gz`, `.deb` (`--deb`), `.rpm` (`--rpm`), and `.pkg.tar.zst` (`--arch-pkg`); Windows portable `.zip` and self-extracting `setup.exe` (`--installer`) are available via `auro bundle`. AppImage and `.app`/`.dmg` for macOS, and MSI/NSIS for Windows remain deferred.
 - Clean-install Windows validation, and true Windows hot reload once the Blood toolchain supports the host/guest DLL link.
 - Network transport, archive extraction automation, and an audited cryptographic/TLS foundation for `auro-update` remain deferred; Blood `0.0.28` crypto is pre-alpha/unaudited.
 

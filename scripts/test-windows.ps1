@@ -67,6 +67,29 @@ try {
     if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch 'count=1 label=v2') { throw 'Extracted Windows executable failed' }
     Write-Host 'PASS: REG-035 portable Windows ZIP runs with no Blood on PATH'
 
+    $env:PATH = $originalPath
+    & $Auro bundle demo --entry host.main --name demo --app-version 2.4.1 --out dist-installer --installer
+    if ($LASTEXITCODE -ne 0) { throw 'Windows installer bundle failed' }
+    $installer = Join-Path $work 'dist-installer/demo-2.4.1-windows-x86_64-setup.exe'
+    if (-not (Test-Path -LiteralPath $installer)) { throw 'Installer executable missing' }
+    $installerChecksum = Get-Content -LiteralPath "$installer.blake3" -Raw
+    if ($installerChecksum -notmatch '^[a-f0-9]{64}  demo-2\.4\.1-windows-x86_64-setup\.exe\s*$') { throw 'Wrong installer sidecar' }
+    & $installer --verify-only
+    if ($LASTEXITCODE -ne 0) { throw 'Installer --verify-only failed' }
+    $installDir = Join-Path $work 'installed demo'
+    & $installer --silent --dir $installDir
+    if ($LASTEXITCODE -ne 0) { throw 'Installer --silent install failed' }
+    if (-not (Test-Path -LiteralPath (Join-Path $installDir 'demo.exe'))) { throw 'Installed demo.exe missing' }
+    $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+    if (Get-Command blood -ErrorAction SilentlyContinue) { throw 'Blood is on the clean runtime PATH' }
+    $installedOutput = & (Join-Path $installDir 'demo.exe')
+    if ($LASTEXITCODE -ne 0 -or ($installedOutput -join "`n") -notmatch 'count=1 label=v2') { throw 'Installed Windows executable failed' }
+    & $installer --uninstall --silent --dir $installDir
+    if ($LASTEXITCODE -ne 0) { throw 'Installer --uninstall failed' }
+    if (Test-Path -LiteralPath (Join-Path $installDir 'demo.exe')) { throw 'Installed demo.exe was not removed' }
+    if (Test-Path -LiteralPath (Join-Path $installDir 'bundle-manifest.json')) { throw 'Installed bundle manifest was not removed' }
+    Write-Host 'PASS: REG-089 Windows --installer verifies, installs, runs standalone, and uninstalls'
+
     $updateFixtures = Join-Path $PSScriptRoot 'fixtures/update'
     $pubkey = (Get-Content -LiteralPath (Join-Path $updateFixtures 'pubkey.hex') -Raw).Trim()
     $manifest1 = Join-Path $updateFixtures 'manifest-1.0.0.json'

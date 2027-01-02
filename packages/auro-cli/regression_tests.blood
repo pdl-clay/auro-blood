@@ -108,6 +108,9 @@ test "REG-022: parse_command handles bundle flags and rejects missing values or 
         out_dir: "dist"
         include_wgpu: false
         include_deb: false
+        include_rpm: false
+        include_arch_pkg: false
+        include_installer: false
     }
     assert parse_command(["bundle", "demo", "--entry", "log_viewer.main", "--name", "log-viewer", "--out", "/tmp/out", "--wgpu"]) == .Bundle {
         dir: "demo"
@@ -117,6 +120,9 @@ test "REG-022: parse_command handles bundle flags and rejects missing values or 
         out_dir: "/tmp/out"
         include_wgpu: true
         include_deb: false
+        include_rpm: false
+        include_arch_pkg: false
+        include_installer: false
     }
     assert parse_command(["bundle", "--entry"]) is .Unknown { .. }
     assert parse_command(["bundle", "--name", ""]) is .Unknown { .. }
@@ -150,6 +156,9 @@ test "REG-024: cached wgpu headers alone do not make doctor or GPU bundling read
             out_dir: "/dist"
             include_wgpu: true
             include_deb: false
+            include_rpm: false
+            include_arch_pkg: false
+            include_installer: false
         }
         let code = run_bundle(move req, .Linux)
         assert code == 1u8
@@ -211,6 +220,9 @@ test "REG-038: parse_command accepts --deb and Windows rejects it before output"
             out_dir: "/dist"
             include_wgpu: false
             include_deb: true
+            include_rpm: false
+            include_arch_pkg: false
+            include_installer: false
         }
         let code = run_bundle(move req, .Windows)
         assert code == 1u8
@@ -258,6 +270,9 @@ test "REG-046: doctor, GPU setup, and bundle diagnostics escape HOME-derived pat
             out_dir: "/dist"
             include_wgpu: true
             include_deb: false
+            include_rpm: false
+            include_arch_pkg: false
+            include_installer: false
         }
         assert run_bundle(req, .Linux) == 1u8
         let bundle_diag = std.sys.Stdio.Capture.stderr_text()?
@@ -308,6 +323,9 @@ test "REG-049: Debian target check rejects non-Linux and non-x86_64 builds" {
             out_dir: "/dist"
             include_wgpu: false
             include_deb: true
+            include_rpm: false
+            include_arch_pkg: false
+            include_installer: false
         }
         assert run_bundle(req, .MacOs) == 1u8
         assert !std.sys.Fs.exists("/dist")?
@@ -427,6 +445,9 @@ test "REG-060: run_bundle rejects nonexistent project directory before creating 
             out_dir: "/dist"
             include_wgpu: false
             include_deb: false
+            include_rpm: false
+            include_arch_pkg: false
+            include_installer: false
         }
         assert run_bundle(move req, .Linux) == 1u8
         let diagnostics = std.sys.Stdio.Capture.stderr_text()?
@@ -672,5 +693,96 @@ test "REG-081: update subcommands parse and execute verify/install/rollback/stat
         assert std.sys.Stdio.Capture.stderr_text()?.contains("error: update failed (file I/O failed)")
         assert run_update_install(UpdateInstallRequest { root: "/install", manifest: "/fx/m1.json", signature: "/fx/m1.sig", pubkey: pubkey.clone(), artifact: a1.clone(), payload: "/fx/missing.bin" }) == 1u8
         assert std.sys.Stdio.Capture.stderr_text()?.contains("error: update failed (file I/O failed)")
+    }
+}
+
+// REG-086: bundle --rpm and --arch-pkg parse flags and are rejected on Windows before output.
+test "REG-086: bundle --rpm and --arch-pkg parse flags and are rejected on Windows" {
+    match parse_command(["bundle", "demo", "--rpm"]) {
+        .Bundle { dir, include_rpm, include_arch_pkg, .. } => {
+            assert dir == "demo"
+            assert include_rpm
+            assert !include_arch_pkg
+        }
+        _ => assert false
+    }
+    match parse_command(["bundle", "demo", "--arch-pkg"]) {
+        .Bundle { include_rpm, include_arch_pkg, .. } => {
+            assert !include_rpm
+            assert include_arch_pkg
+        }
+        _ => assert false
+    }
+    match parse_command(["bundle", "demo", "--rpm", "--arch-pkg"]) {
+        .Bundle { include_rpm, include_arch_pkg, .. } => {
+            assert include_rpm
+            assert include_arch_pkg
+        }
+        _ => assert false
+    }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        let req = BundleCliRequest {
+            dir: "."
+            entry: "demo.main"
+            app_name: "demo"
+            app_version: auro_core.AURO_VERSION
+            out_dir: "/dist-rpm"
+            include_wgpu: false
+            include_deb: false
+            include_rpm: true
+            include_arch_pkg: false
+            include_installer: false
+        }
+        assert run_bundle(move req, .Windows) == 1u8
+        assert !std.sys.Fs.exists("/dist-rpm")?
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--rpm is Linux-only")
+
+        let req2 = BundleCliRequest {
+            dir: "."
+            entry: "demo.main"
+            app_name: "demo"
+            app_version: auro_core.AURO_VERSION
+            out_dir: "/dist-arch"
+            include_wgpu: false
+            include_deb: false
+            include_rpm: false
+            include_arch_pkg: true
+            include_installer: false
+        }
+        assert run_bundle(move req2, .Windows) == 1u8
+        assert !std.sys.Fs.exists("/dist-arch")?
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--arch-pkg is Linux-only")
+    }
+}
+
+// REG-088: bundle --installer parses the flag and is rejected on Linux before output.
+test "REG-088: bundle --installer parses the flag and is rejected on Linux" {
+    match parse_command(["bundle", "demo", "--installer"]) {
+        .Bundle { dir, include_installer, .. } => {
+            assert dir == "demo"
+            assert include_installer
+        }
+        _ => assert false
+    }
+    match parse_command(["bundle", "demo", "--deb", "--installer"]) {
+        .Bundle { include_installer, .. } => assert include_installer
+        _ => assert false
+    }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        let req = BundleCliRequest {
+            dir: "."
+            entry: "demo.main"
+            app_name: "demo"
+            app_version: auro_core.AURO_VERSION
+            out_dir: "/dist-installer"
+            include_wgpu: false
+            include_deb: false
+            include_rpm: false
+            include_arch_pkg: false
+            include_installer: true
+        }
+        assert run_bundle(move req, .Linux) == 1u8
+        assert !std.sys.Fs.exists("/dist-installer")?
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--installer is Windows-only")
     }
 }

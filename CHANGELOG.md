@@ -13,6 +13,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Synchronized the bilingual root documentation with the implemented codebase: Linux (`x86_64`) and Windows (`x86_64`) first-class platform wording, accurate architecture diagram (`auro-cli` commands and `auro-desktop` layers), honest Phase 1/Phase 2 roadmap scope and deferred work, contributor verification gates and append-only regression suites, plus refreshed technical specs, AI indexes, and static docs portal.
 
 ### Added
+- Pure-Blood Linux package exporters: `auro bundle --rpm` writes RPM v4 `.rpm` packages (lead, signature/main headers with SHA-256 and file digests, SVR4 `newc` cpio payload compressed with gzip) and `--arch-pkg` writes Arch Linux `.pkg.tar.zst` packages (`.PKGINFO`, POSIX ustar tar, zstd); both share the Debian install layout (including app-private `--wgpu` paths) and emit `.blake3` sidecars; `REG-083`–`REG-085`.
+- Pure-Blood Windows packaging and self-extracting installer: a deterministic ZIP writer (STORE/DEFLATE + CRC32) replaces the `tar.exe` dependency; `auro bundle --installer` builds `<app>-<version>-windows-x86_64-setup.exe` with an `AUROSFX1` trailer (ZIP offset/length + BLAKE3), a generated std-only Blood setup stub (`--verify-only`, `--silent`/`/S`, `--dir`, `--uninstall`), and a `.blake3` sidecar; `REG-087`, `REG-088`, and Windows E2E `REG-089`.
 - Windows desktop parity: `auro_desktop_windows.DesktopHost.Windows` (direct `powershell.exe -EncodedCommand` scripts with validated quoted literals, shared URL/path guards, no shell) and HKCU Run autostart (`format_windows_autostart_command`, `enable_windows_autostart`, `disable_windows_autostart`, `is_windows_autostart_enabled`); `REG-073`–`REG-076`.
 - Signed updates: `packages/auro-update` (detached Ed25519 manifest signatures, strict schema, BLAKE3 artifact checks, SemVer downgrade protection, atomic staged install, atomic state pointer, and rollback), `auro update verify|install|rollback|status` CLI subcommand, deterministic `scripts/fixtures/update/` fixtures, `REG-077`–`REG-081`, and Windows E2E `REG-082` in `scripts/test-windows.ps1`; Blood `0.0.28` crypto is pre-alpha/unaudited.
 - Tier-2 performance budgets: `scripts/check-perf.py` enforces the first `auro dev` cycle latency (`dev_reload_ms`), bundled reference-app cold start (`cold_start_ms`), binary payload (`binary_payload_bytes`), and idle PSS RAM (`idle_pss_kb`) limits from `scripts/perf-budgets.json`, with a standalone checker regression test.
@@ -64,6 +66,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `.github/dependabot.yml`, `.github/CODEOWNERS`, YAML issue forms, and PR template.
 
 ### Changed
+- `auro bundle` accepts `--rpm` and `--arch-pkg` on Linux x86_64 and `--installer` on Windows x86_64; Windows ZIP creation no longer requires `tar.exe`; `scripts/test-bundle.sh` verifies RPM with `file`/`bsdtar`/`7z` and Arch packages with `pacman -Qip`/`bsdtar`; `scripts/test-windows.ps1` verifies the installer verify/install/run/uninstall lifecycle.
 - Updated the `ReloadTrace` doc comment to describe its actual fields instead of the old build pipeline stages.
 
 ### Fixed

@@ -1,0 +1,122 @@
+namespace auro_bundle
+
+pub struct ZipEntry {
+    pub name: str
+    pub data: Vec<u8>
+}
+
+// Fixed DOS timestamp: 1980-01-01 00:00:00, matching the deterministic archive contract.
+const ZIP_DOS_TIME: u16 = 0u16
+const ZIP_DOS_DATE: u16 = 0x0021u16
+const ZIP_LOCAL_SIG: u32 = 0x04034b50u32
+const ZIP_CENTRAL_SIG: u32 = 0x02014b50u32
+const ZIP_EOCD_SIG: u32 = 0x06054b50u32
+const ZIP_MAX_U16: u64 = 65535u64
+const ZIP_MAX_U32: u64 = 4294967295u64
+
+fn is_valid_zip_name(name: str) -> bool {
+    let n = name.len()
+    if n == 0u64 || n > 255u64 {
+        return false
+    }
+    if name.starts_with("/") || name.contains("\\") || name.contains("..") {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b = name.byte(i)
+        // Printable ASCII only: avoids UTF-8 flag ambiguity for bundle payload names.
+        if b < 0x20u8 || b >= 0x7fu8 {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Builds a deterministic ZIP archive using raw DEFLATE (`method 8`) with a STORE
+/// fallback (`method 0`) when compression does not shrink the entry.
+pub fn build_zip_archive(move entries: Vec<ZipEntry>) -> Result<Vec<u8>, BundleError> {
+    let entry_count = entries.len()
+    if entry_count > ZIP_MAX_U16 {
+        return .Err(.ArchiveFailed { detail: "too many ZIP entries" })
+    }
+
+    let out = std.bytes.Bytes.new()
+    let central = std.bytes.Bytes.new()
+    let written: u64 = 0u64
+
+    for entry in move entries {
+        if !is_valid_zip_name(entry.name) {
+            return .Err(.ArchiveFailed { detail: "invalid ZIP entry name" })
+        }
+        let data = entry.data.view_of()
+        if data.len() > ZIP_MAX_U32 {
+            return .Err(.ArchiveFailed { detail: "ZIP entry too large" })
+        }
+        let name_len = entry.name.len()
+        let crc: u32 = std.hash.crc32(data)
+        let deflated = std.compress.deflate.deflate(data)
+        let use_deflate = deflated.len() < data.len()
+        let method: u16 = if use_deflate { 8u16 } else { 0u16 }
+        let compressed_len: u64 = if use_deflate { deflated.len() } else { data.len() }
+        let offset = out.len()
+        if offset > ZIP_MAX_U32 {
+            return .Err(.ArchiveFailed { detail: "ZIP archive too large" })
+        }
+
+        out.push_u32_le(ZIP_LOCAL_SIG)
+        out.push_u16_le(20u16)
+        out.push_u16_le(0u16)
+        out.push_u16_le(method)
+        out.push_u16_le(ZIP_DOS_TIME)
+        out.push_u16_le(ZIP_DOS_DATE)
+        out.push_u32_le(crc)
+        out.push_u32_le(compressed_len.to_u32())
+        out.push_u32_le(data.len().to_u32())
+        out.push_u16_le(name_len.to_u16())
+        out.push_u16_le(0u16)
+        out.push_str(entry.name)
+        if use_deflate {
+            out.push_bytes(deflated.view_of())
+        } else {
+            out.push_bytes(data)
+        }
+
+        central.push_u32_le(ZIP_CENTRAL_SIG)
+        central.push_u16_le(20u16)
+        central.push_u16_le(20u16)
+        central.push_u16_le(0u16)
+        central.push_u16_le(method)
+        central.push_u16_le(ZIP_DOS_TIME)
+        central.push_u16_le(ZIP_DOS_DATE)
+        central.push_u32_le(crc)
+        central.push_u32_le(compressed_len.to_u32())
+        central.push_u32_le(data.len().to_u32())
+        central.push_u16_le(name_len.to_u16())
+        central.push_u16_le(0u16)
+        central.push_u16_le(0u16)
+        central.push_u16_le(0u16)
+        central.push_u16_le(0u16)
+        central.push_u32_le(0u32)
+        central.push_u32_le(offset.to_u32())
+        central.push_str(entry.name)
+        written += 1u64
+    }
+
+    if out.len() > ZIP_MAX_U32 || central.len() > ZIP_MAX_U32 {
+        return .Err(.ArchiveFailed { detail: "ZIP archive too large" })
+    }
+    let cd_offset = out.len().to_u32()
+    let cd_size = central.len().to_u32()
+    out.push_bytes(central.view_of())
+    out.push_u32_le(ZIP_EOCD_SIG)
+    out.push_u16_le(0u16)
+    out.push_u16_le(0u16)
+    out.push_u16_le(written.to_u16())
+    out.push_u16_le(written.to_u16())
+    out.push_u32_le(cd_size)
+    out.push_u32_le(cd_offset)
+    out.push_u16_le(0u16)
+    .Ok(out.into_vec())
+}

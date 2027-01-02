@@ -1,0 +1,206 @@
+namespace auro_bundle
+
+pub struct ArchPkgOutput {
+    pub pkg_path: str
+    pub checksum_path: str
+    pub archive_blake3: str
+}
+
+/// Maps the shared BundleSpec version into the Arch pkgver grammar: hyphens are
+/// forbidden in pkgver, so `-` and `~` become `_`, and `+` becomes `.`.
+pub fn sanitize_arch_version(version: str) -> Result<str, BundleError> {
+    let n = version.len()
+    if n == 0u64 || n > 48u64 {
+        return .Err(.InvalidVersion)
+    }
+    let out = std.text.Builder.with_capacity(n)
+    let i: u64 = 0u64
+    while i < n {
+        let b = version.byte(i)
+        if b == 0x2du8 || b == 0x7eu8 {
+            out.push_byte(0x5fu8)
+        } else if b == 0x2bu8 {
+            out.push_byte(0x2eu8)
+        } else if (b >= 0x61u8 && b <= 0x7au8)
+            || (b >= 0x41u8 && b <= 0x5au8)
+            || (b >= 0x30u8 && b <= 0x39u8)
+            || b == 0x2eu8
+            || b == 0x5fu8
+        {
+            out.push_byte(b)
+        } else {
+            return .Err(.InvalidVersion)
+        }
+        i += 1u64
+    }
+    .Ok(out.finish())
+}
+
+pub fn validate_arch_pkg_spec(spec: BundleSpec) -> Result<(), BundleError> {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    if !is_valid_deb_package_name(spec.app_name) {
+        return .Err(.InvalidAppName)
+    }
+    match sanitize_arch_version(spec.version) {
+        .Ok(_) => {}
+        .Err(err) => return .Err(err)
+    }
+    .Ok(())
+}
+
+pub fn arch_pkg_archive_filename(spec: BundleSpec) -> Result<str, BundleError> {
+    match validate_arch_pkg_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    let version = match sanitize_arch_version(spec.version) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    .Ok("${spec.app_name}-${version}-1-x86_64.pkg.tar.zst")
+}
+
+pub fn render_arch_pkginfo(spec: BundleSpec, installed_size: u64) -> Result<str, BundleError> {
+    match validate_arch_pkg_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    let version = match sanitize_arch_version(spec.version) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    .Ok("pkgname = ${spec.app_name}\npkgbase = ${spec.app_name}\npkgver = ${version}-1\npkgdesc = ${spec.display_name}\narch = x86_64\nsize = ${installed_size}\nbuilddate = 0\n")
+}
+
+fn tar_set_ascii(mut header: std.bytes.Bytes, at: u64, text: str) {
+    let i: u64 = 0u64
+    while i < text.len() {
+        header.set(at + i, text.byte(i))
+        i += 1u64
+    }
+}
+
+fn tar_set_octal_digits(mut header: std.bytes.Bytes, at: u64, value: u64, digits: u64) {
+    let k: u64 = 0u64
+    while k < digits {
+        let shift = (digits - 1u64 - k) * 3u64
+        let digit = ((value >> shift) & 7u64).to_u8()
+        header.set(at + k, 0x30u8 + digit)
+        k += 1u64
+    }
+}
+
+fn tar_append(mut out: std.bytes.Bytes, path: str, mode: u32, is_dir: bool, data: [u8]) -> Result<(), BundleError> {
+    if path.len() == 0u64 || path.len() >= 100u64 {
+        return .Err(.ArchiveFailed { detail: "tar entry path length out of range" })
+    }
+    let header = std.bytes.Bytes.zeroed(512u64)
+    tar_set_ascii(mut header, 0u64, path)
+    tar_set_octal_digits(mut header, 100u64, mode.to_u64(), 7u64)
+    tar_set_octal_digits(mut header, 108u64, 0u64, 7u64)
+    tar_set_octal_digits(mut header, 116u64, 0u64, 7u64)
+    tar_set_octal_digits(mut header, 124u64, data.len(), 11u64)
+    tar_set_octal_digits(mut header, 136u64, 0u64, 11u64)
+    let c: u64 = 0u64
+    while c < 8u64 {
+        header.set(148u64 + c, 0x20u8)
+        c += 1u64
+    }
+    header.set(156u64, if is_dir { 0x35u8 } else { 0x30u8 })
+    tar_set_ascii(mut header, 257u64, "ustar")
+    header.set(262u64, 0u8)
+    tar_set_ascii(mut header, 263u64, "00")
+    tar_set_ascii(mut header, 265u64, "root")
+    tar_set_ascii(mut header, 297u64, "root")
+    tar_set_octal_digits(mut header, 329u64, 0u64, 7u64)
+    tar_set_octal_digits(mut header, 337u64, 0u64, 7u64)
+
+    let sum: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 512u64 {
+        sum += header.byte(i).to_u64()
+        i += 1u64
+    }
+    tar_set_octal_digits(mut header, 148u64, sum, 6u64)
+    header.set(154u64, 0u8)
+    header.set(155u64, 0x20u8)
+
+    out.push_bytes(header.view_of())
+    out.push_bytes(data)
+    while (out.len() % 512u64) != 0u64 {
+        out.push_byte(0u8)
+    }
+    .Ok(())
+}
+
+fn build_arch_tar(move files: Vec<PackageFile>, pkginfo: str) -> Result<Vec<u8>, BundleError> {
+    let out = std.bytes.Bytes.new()
+    let info_bytes = std.bytes.of_str(pkginfo)
+    match tar_append(mut out, ".PKGINFO", PACKAGE_MODE_644, false, info_bytes.view_of()) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    for file in move files {
+        let data = file.data.view_of()
+        if file.is_dir {
+            let path = "${file.rel_path}/"
+            match tar_append(mut out, path, file.mode, true, data) {
+                .Ok(()) => {}
+                .Err(err) => return .Err(err)
+            }
+        } else {
+            match tar_append(mut out, file.rel_path, file.mode, false, data) {
+                .Ok(()) => {}
+                .Err(err) => return .Err(err)
+            }
+        }
+    }
+    let zeros = std.bytes.Bytes.zeroed(1024u64)
+    out.push_bytes(zeros.view_of())
+    .Ok(out.into_vec())
+}
+
+/// Builds a pure-Blood Arch Linux `.pkg.tar.zst` package and BLAKE3 sidecar from an AppDir.
+pub fn build_linux_arch_pkg(out_dir: str, appdir: str, spec: BundleSpec) -> Result<ArchPkgOutput, BundleError> needs { std.sys.Fs } {
+    match validate_arch_pkg_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let out = std.sys.Fs.resolve(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let appdir_abs = std.sys.Fs.resolve(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let files = match collect_linux_package_files(appdir_abs, spec) {
+        .Ok(f) => f
+        .Err(err) => return .Err(err)
+    }
+    let installed_size: u64 = 0u64
+    for file in files {
+        if !file.is_dir {
+            installed_size += file.data.len()
+        }
+    }
+    let pkginfo = match render_arch_pkginfo(spec, installed_size) {
+        .Ok(s) => s
+        .Err(err) => return .Err(err)
+    }
+    let tar_bytes = match build_arch_tar(move files, pkginfo) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let zstd_bytes = std.compress.zstd.compress(tar_bytes.view_of())
+    let name = match arch_pkg_archive_filename(spec) {
+        .Ok(n) => n
+        .Err(err) => return .Err(err)
+    }
+    let pkg_path = std.path.join(out, name)
+    let archive_blake3 = hash_bytes_blake3_hex(zstd_bytes.view_of())
+    std.sys.Fs.write(pkg_path, zstd_bytes) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let checksum_path = "${pkg_path}.blake3"
+    std.sys.write_text(checksum_path, "${archive_blake3}  ${name}\n") catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(ArchPkgOutput { pkg_path, checksum_path, archive_blake3 })
+}

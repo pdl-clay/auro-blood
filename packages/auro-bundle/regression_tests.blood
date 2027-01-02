@@ -363,16 +363,17 @@ test "REG-065: bundle builders validate project_dir before creating out_dir and 
     }
     provide { std.sys.MemFs, BundleFailingProcess } {
         std.sys.Fs.make_dir_all("/stage")?
+        std.sys.Fs.make_dir_all("/out")?
         std.sys.Fs.write("/stage/demo-app.exe", [0x4du8, 0x5au8])?
         match write_windows_archive("/out", "/stage", base_spec(), "demo-app.exe") {
-            .Ok(_) => assert false
-            .Err(err) => match err {
-                .ArchiveFailed { detail } => {
-                    assert !detail.is_empty()
-                    assert detail.contains("tar.exe")
-                }
-                _ => assert false
+            .Ok(out) => {
+                assert out.archive_path == "/out/demo-app-0.1.0-alpha.1-windows-x86_64.zip"
+                assert std.sys.Fs.exists(out.archive_path)?
+                assert std.sys.Fs.exists(out.checksum_path)?
+                let zip_bytes = std.sys.Fs.read(out.archive_path)?
+                assert zip_bytes.len() > 4u64 && zip_bytes[0] == 0x50u8 && zip_bytes[1] == 0x4bu8
             }
+            .Err(_) => assert false
         }
     }
 }
@@ -392,5 +393,311 @@ test "REG-069: stage_appdir preserves existing AppDir when wgpu library input is
         assert std.sys.Fs.exists("/dist/demo-app.AppDir/bundle-manifest.json")?
         assert !std.sys.Fs.exists("/dist/demo-app.AppDir/usr/bin/demo-app")?
         assert std.sys.Fs.read_text("/dist/demo-app.AppDir/bundle-manifest.json")? == "old\n"
+    }
+}
+
+fn test_le16(b: [u8], at: u64) -> u64 {
+    b[at].to_u64() | (b[at + 1u64].to_u64() << 8u64)
+}
+
+fn test_le32(b: [u8], at: u64) -> u64 {
+    b[at].to_u64()
+        | (b[at + 1u64].to_u64() << 8u64)
+        | (b[at + 2u64].to_u64() << 16u64)
+        | (b[at + 3u64].to_u64() << 24u64)
+}
+
+fn test_be32(b: [u8], at: u64) -> u64 {
+    (b[at].to_u64() << 24u64)
+        | (b[at + 1u64].to_u64() << 16u64)
+        | (b[at + 2u64].to_u64() << 8u64)
+        | b[at + 3u64].to_u64()
+}
+
+fn test_bytes_contains(hay: [u8], needle: str) -> bool {
+    let nl = needle.len()
+    if nl == 0u64 || hay.len() < nl {
+        return false
+    }
+    let limit = hay.len() - nl
+    let i: u64 = 0u64
+    while i <= limit {
+        let j: u64 = 0u64
+        while j < nl && hay[i + j] == needle.byte(j) {
+            j += 1u64
+        }
+        if j == nl {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+fn test_make_zip() -> Result<Vec<u8>, BundleError> {
+    let big_vec = std.bytes.of_str(std.text.repeat("auro-zip-", 40u64))
+    let entries: Vec<ZipEntry> = [
+        ZipEntry { name: "demo.exe", data: big_vec },
+        ZipEntry { name: "bundle-manifest.json", data: b"{}" },
+    ]
+    build_zip_archive(move entries)
+}
+
+test "REG-083: pure-Blood ZIP archive writes valid headers and round-trips entries" {
+    let expected_text = std.text.repeat("auro-zip-", 40u64)
+    let expected_bytes = std.bytes.of_str(expected_text)
+    let expected_crc = std.hash.crc32(expected_bytes.view_of())
+    let first = test_make_zip()
+    let second = test_make_zip()
+    match first {
+        .Ok(zip) => {
+            let b = zip.view_of()
+            assert b.len() > 30u64
+            assert b[0] == 0x50u8 && b[1] == 0x4bu8 && b[2] == 0x03u8 && b[3] == 0x04u8
+            let method = test_le16(b, 8u64)
+            let crc = test_le32(b, 14u64)
+            let comp_size = test_le32(b, 18u64)
+            let name_len = test_le16(b, 26u64)
+            let extra_len = test_le16(b, 28u64)
+            let data_start = 30u64 + name_len + extra_len
+            assert method == 8u64
+            assert crc == expected_crc
+            assert name_len == 8u64
+            let payload = b[data_start..data_start + comp_size]
+            let decoded = std.compress.deflate.inflate(payload, std.compress.deflate.Options.default())?
+            assert hash_bytes_blake3_hex(decoded.view_of()) == hash_bytes_blake3_hex(expected_bytes.view_of())
+
+            let next = data_start + comp_size
+            assert b[next] == 0x50u8 && b[next + 1u64] == 0x4bu8 && b[next + 2u64] == 0x03u8 && b[next + 3u64] == 0x04u8
+            let second_name_len = test_le16(b, next + 26u64)
+            let second_extra_len = test_le16(b, next + 28u64)
+            let second_start = next + 30u64 + second_name_len + second_extra_len
+            assert test_le16(b, next + 8u64) == 0u64
+            assert test_le32(b, next + 18u64) == 2u64
+            assert b[second_start] == 0x7bu8 && b[second_start + 1u64] == 0x7du8
+
+            let eocd = b.len() - 22u64
+            assert b[eocd] == 0x50u8 && b[eocd + 1u64] == 0x4bu8 && b[eocd + 2u64] == 0x05u8 && b[eocd + 3u64] == 0x06u8
+            assert test_le16(b, eocd + 10u64) == 2u64
+            let cd_size = test_le32(b, eocd + 12u64)
+            let cd_off = test_le32(b, eocd + 16u64)
+            assert cd_off + cd_size == eocd
+            assert b[cd_off] == 0x50u8 && b[cd_off + 1u64] == 0x4bu8 && b[cd_off + 2u64] == 0x01u8 && b[cd_off + 3u64] == 0x02u8
+            match second {
+                .Ok(zip2) => assert hash_bytes_blake3_hex(zip.view_of()) == hash_bytes_blake3_hex(zip2.view_of())
+                .Err(_) => assert false
+            }
+        }
+        .Err(_) => assert false
+    }
+    let bad: Vec<ZipEntry> = [ZipEntry { name: "../evil", data: b"x" }]
+    assert build_zip_archive(move bad) is .Err(_)
+    let empty_name: Vec<ZipEntry> = [ZipEntry { name: "", data: b"x" }]
+    assert build_zip_archive(move empty_name) is .Err(_)
+}
+
+test "REG-084: RPM v4 validation builds lead, headers, and cpio.gz payload" {
+    let spec = base_spec()
+    assert validate_rpm_spec(spec) is .Ok(())
+    assert rpm_archive_filename(spec) == .Ok("demo-app-0.1.0~alpha.1-1.x86_64.rpm")
+    assert sanitize_rpm_version("0.1.0-alpha.1+build.7") == .Ok("0.1.0~alpha.1+build.7")
+    assert validate_rpm_spec(BundleSpec { version: "1.0 beta", ..base_spec() }) is .Err(.InvalidVersion)
+    assert validate_rpm_spec(BundleSpec { app_name: "Bad_Name", ..base_spec() }) is .Err(.InvalidAppName)
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/app/usr/bin")?
+        std.sys.Fs.make_dir_all("/app/usr/share/applications")?
+        std.sys.Fs.write("/app/usr/bin/demo-app", [0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x3eu8, 0x00u8])?
+        std.sys.write_text("/app/demo-app.desktop", "[Desktop Entry]\nType=Application\nName=Demo App\nExec=demo-app\nCategories=Utility;\nTerminal=false\n")?
+        match build_linux_rpm("/out", "/app", spec) {
+            .Ok(out) => {
+                assert out.rpm_path == "/out/demo-app-0.1.0~alpha.1-1.x86_64.rpm"
+                assert std.sys.Fs.exists(out.rpm_path)?
+                let raw = std.sys.Fs.read(out.rpm_path)?
+                let b = raw.view_of()
+                assert b.len() > 196u64
+                assert b[0] == 0xedu8 && b[1] == 0xabu8 && b[2] == 0xeeu8 && b[3] == 0xdbu8
+                assert b[4] == 3u8 && b[5] == 0u8
+                assert b[96] == 0x8eu8 && b[97] == 0xadu8 && b[98] == 0xe8u8 && b[99] == 1u8
+                let sig_nindex = test_be32(b, 104u64)
+                let sig_hsize = test_be32(b, 108u64)
+                let sig_len = 16u64 + sig_nindex * 16u64 + sig_hsize
+                let main_off = 96u64 + ((sig_len + 7u64) / 8u64) * 8u64
+                assert b[main_off] == 0x8eu8 && b[main_off + 1u64] == 0xadu8 && b[main_off + 2u64] == 0xe8u8 && b[main_off + 3u64] == 1u8
+                let main_nindex = test_be32(b, main_off + 8u64)
+                let main_hsize = test_be32(b, main_off + 12u64)
+                let main_len = 16u64 + main_nindex * 16u64 + main_hsize
+                let payload_off = main_off + main_len
+                assert b[payload_off] == 0x1fu8 && b[payload_off + 1u64] == 0x8bu8
+                let cpio = std.compress.gzip.decompress(b[payload_off..b.len()], 2_000_000u64)?
+                assert cpio.len() > 110u64
+                assert cpio[0] == 0x30u8 && cpio[1] == 0x37u8 && cpio[2] == 0x30u8 && cpio[3] == 0x37u8
+                assert test_bytes_contains(cpio, "TRAILER!!!")
+                assert test_bytes_contains(cpio, "usr/bin/demo-app")
+                assert test_bytes_contains(cpio, "usr/share/applications/demo-app.desktop")
+                assert test_bytes_contains(b, "0.1.0~alpha.1")
+                assert test_bytes_contains(b, "cpio")
+                assert test_bytes_contains(b, "gzip")
+            }
+            .Err(_) => assert false
+        }
+    }
+}
+
+test "REG-085: Arch .pkg.tar.zst contains valid PKGINFO, ustar tar, and zstd payload" {
+    let spec = base_spec()
+    assert validate_arch_pkg_spec(spec) is .Ok(())
+    assert arch_pkg_archive_filename(spec) == .Ok("demo-app-0.1.0_alpha.1-1-x86_64.pkg.tar.zst")
+    assert sanitize_arch_version("0.1.0-alpha.1+build.7") == .Ok("0.1.0_alpha.1.build.7")
+    match render_arch_pkginfo(spec, 1234u64) {
+        .Ok(info) => {
+            assert info.contains("pkgname = demo-app\n")
+            assert info.contains("pkgbase = demo-app\n")
+            assert info.contains("pkgver = 0.1.0_alpha.1-1\n")
+            assert info.contains("pkgdesc = Demo App\n")
+            assert info.contains("arch = x86_64\n")
+            assert info.contains("size = 1234\n")
+            assert info.contains("builddate = 0\n")
+        }
+        .Err(_) => assert false
+    }
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/app/usr/bin")?
+        std.sys.Fs.make_dir_all("/app/usr/share/applications")?
+        std.sys.Fs.write("/app/usr/bin/demo-app", [0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x3eu8, 0x00u8])?
+        std.sys.write_text("/app/demo-app.desktop", "[Desktop Entry]\nType=Application\nName=Demo App\nExec=demo-app\nCategories=Utility;\nTerminal=false\n")?
+        match build_linux_arch_pkg("/out", "/app", spec) {
+            .Ok(out) => {
+                assert out.pkg_path == "/out/demo-app-0.1.0_alpha.1-1-x86_64.pkg.tar.zst"
+                assert std.sys.Fs.exists(out.pkg_path)?
+                let raw = std.sys.Fs.read(out.pkg_path)?
+                let b = raw.view_of()
+                assert b.len() > 4u64
+                assert b[0] == 0x28u8 && b[1] == 0xb5u8 && b[2] == 0x2fu8 && b[3] == 0xfdu8
+                let tar = std.compress.zstd.decompress(b, 3_000_000u64)?
+                assert tar.len() >= 512u64
+                assert test_bytes_contains(tar, "ustar")
+                assert test_bytes_contains(tar, ".PKGINFO")
+                assert test_bytes_contains(tar, "pkgname = demo-app\n")
+                assert test_bytes_contains(tar, "pkgver = 0.1.0_alpha.1-1\n")
+                assert test_bytes_contains(tar, "usr/bin/demo-app")
+            }
+            .Err(_) => assert false
+        }
+    }
+}
+
+fn test_raw_stored_zip(name: str, data: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let name_bytes = std.bytes.of_str(name)
+    let name_view = name_bytes.view_of()
+    let crc = std.hash.crc32(data)
+    let size = data.len().to_u32()
+    let nlen = name_view.len().to_u16()
+    let cd_off = 0u64
+    out.push_u32_le(0x04034b50u32)
+    out.push_u16_le(20u16)
+    out.push_u16_le(0u16)
+    out.push_u16_le(0u16)
+    out.push_u16_le(0u16)
+    out.push_u16_le(0x0021u16)
+    out.push_u32_le(crc)
+    out.push_u32_le(size)
+    out.push_u32_le(size)
+    out.push_u16_le(nlen)
+    out.push_u16_le(0u16)
+    out.push_bytes(name_view)
+    out.push_bytes(data)
+    let cd_size = (46u64 + name_view.len()).to_u32()
+    out.push_u32_le(0x02014b50u32)
+    out.push_u16_le(20u16)
+    out.push_u16_le(20u16)
+    out.push_u16_le(0u16)
+    out.push_u16_le(0u16)
+    out.push_u16_le(0u16)
+    out.push_u16_le(0x0021u16)
+    out.push_u32_le(crc)
+    out.push_u32_le(size)
+    out.push_u32_le(size)
+    out.push_u16_le(nlen)
+    out.push_u16_le(0u16)
+    out.push_u16_le(0u16)
+    out.push_u16_le(0u16)
+    out.push_u16_le(0u16)
+    out.push_u32_le(0u32)
+    out.push_u32_le(cd_off.to_u32())
+    out.push_bytes(name_view)
+    let cd_offset = (30u64 + name_view.len() + data.len()).to_u32()
+    out.push_u32_le(0x06054b50u32)
+    out.push_u16_le(0u16)
+    out.push_u16_le(0u16)
+    out.push_u16_le(1u16)
+    out.push_u16_le(1u16)
+    out.push_u32_le(cd_size)
+    out.push_u32_le(cd_offset)
+    out.push_u16_le(0u16)
+    out.into_vec()
+}
+
+test "REG-087: SFX trailer verifies BLAKE3, extracts ZIP entries, and rejects Zip-Slip" {
+    let stub: Vec<u8> = [0x4du8, 0x5au8, 0u8]
+    let zip_bytes = match test_make_zip() {
+        .Ok(z) => z
+        .Err(_) => assert false
+    }
+    let image = assemble_sfx_installer(stub.view_of(), zip_bytes.view_of())
+    match parse_and_verify_sfx_trailer(image.view_of()) {
+        .Ok(info) => {
+            assert info.zip_offset == 3u64
+            assert info.zip_len == zip_bytes.len()
+            assert image.len() == stub.len() + zip_bytes.len() + 56u64
+            assert test_bytes_contains(image, "AUROSFX1")
+        }
+        .Err(_) => assert false
+    }
+    let tampered_bytes = std.bytes.Bytes.with_capacity(image.len())
+    tampered_bytes.push_bytes(image.view_of())
+    tampered_bytes.set(3u64, 0x51u8)
+    let tampered = tampered_bytes.into_vec()
+    assert parse_and_verify_sfx_trailer(tampered.view_of()) is .Err(_)
+    let bad_magic_bytes = std.bytes.Bytes.with_capacity(image.len())
+    bad_magic_bytes.push_bytes(image.view_of())
+    bad_magic_bytes.set(image.len() - 56u64, 0x58u8)
+    let bad_magic = bad_magic_bytes.into_vec()
+    assert parse_and_verify_sfx_trailer(bad_magic.view_of()) is .Err(_)
+    assert parse_and_verify_sfx_trailer(image.view_of()[0..image.len() - 1u64]) is .Err(_)
+
+    match extract_zip_entries(zip_bytes.view_of()) {
+        .Ok(entries) => {
+            assert entries.len() == 2u64
+            assert entries[0].name == "demo.exe"
+            assert entries[1].name == "bundle-manifest.json"
+            assert test_bytes_contains(entries[0].data.view_of(), "auro-zip-")
+            assert entries[1].data.view_of()[0] == 0x7bu8
+        }
+        .Err(_) => assert false
+    }
+    let bad_slash = test_raw_stored_zip("/absolute", b"x")
+    assert extract_zip_entries(bad_slash.view_of()) is .Err(_)
+    let bad_backslash = test_raw_stored_zip("bad\\name", b"x")
+    assert extract_zip_entries(bad_backslash.view_of()) is .Err(_)
+    let bad_parent = test_raw_stored_zip("../escape", b"x")
+    assert extract_zip_entries(bad_parent.view_of()) is .Err(_)
+    let bad_control = test_raw_stored_zip("bad\nname", b"x")
+    assert extract_zip_entries(bad_control.view_of()) is .Err(_)
+    let bad_empty = test_raw_stored_zip("", b"x")
+    assert extract_zip_entries(bad_empty.view_of()) is .Err(_)
+
+    match render_windows_installer_source(base_spec()) {
+        .Ok(source) => {
+            assert source.contains("AUROSFX1")
+            assert source.contains("--verify-only")
+            assert source.contains("--silent")
+            assert source.contains("/S")
+            assert source.contains("--uninstall")
+            assert source.contains("--dir")
+            assert source.contains("demo-app.exe")
+            assert source.contains("bundle-manifest.json")
+        }
+        .Err(_) => assert false
     }
 }

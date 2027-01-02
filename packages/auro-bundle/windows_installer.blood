@@ -1,0 +1,748 @@
+namespace auro_bundle
+
+pub const SFX_MAGIC: str = "AUROSFX1"
+pub const SFX_TRAILER_LEN: u64 = 56u64
+
+@derive(Copy)
+pub struct SfxSlice {
+    pub zip_offset: u64
+    pub zip_len: u64
+    pub zip_blake3: [u8; 32]
+}
+
+pub struct InstallerOutput {
+    pub installer_path: str
+    pub checksum_path: str
+    pub archive_blake3: str
+}
+
+fn u16_le(b: [u8], at: u64) -> u64 {
+    b[at].to_u64() | (b[at + 1u64].to_u64() << 8u64)
+}
+
+fn u32_le(b: [u8], at: u64) -> u64 {
+    b[at].to_u64()
+        | (b[at + 1u64].to_u64() << 8u64)
+        | (b[at + 2u64].to_u64() << 16u64)
+        | (b[at + 3u64].to_u64() << 24u64)
+}
+
+fn u64_le(b: [u8], at: u64) -> u64 {
+    b[at].to_u64()
+        | (b[at + 1u64].to_u64() << 8u64)
+        | (b[at + 2u64].to_u64() << 16u64)
+        | (b[at + 3u64].to_u64() << 24u64)
+        | (b[at + 4u64].to_u64() << 32u64)
+        | (b[at + 5u64].to_u64() << 40u64)
+        | (b[at + 6u64].to_u64() << 48u64)
+        | (b[at + 7u64].to_u64() << 56u64)
+}
+
+fn digest_bytes(digest: [u8; 32]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(32u64)
+    let i: u64 = 0u64
+    while i < 32u64 {
+        out.push_byte(digest[i])
+        i += 1u64
+    }
+    out
+}
+
+/// Appends a 56-byte `AUROSFX1` trailer to `[stub][zip]` with its ZIP offset,
+/// length, and BLAKE3 digest.
+pub fn assemble_sfx_installer(stub_bytes: [u8], zip_bytes: [u8]) -> Vec<u8> {
+    let zip_offset = stub_bytes.len()
+    let zip_len = zip_bytes.len()
+    let digest = std.hash.blake3(zip_bytes)
+    let digest_buf = digest_bytes(digest)
+    let magic = std.bytes.of_str(SFX_MAGIC)
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(stub_bytes)
+    out.push_bytes(zip_bytes)
+    out.push_bytes(magic.view_of())
+    out.push_u64_le(zip_offset)
+    out.push_u64_le(zip_len)
+    out.push_bytes(digest_buf.view_of())
+    out.into_vec()
+}
+
+/// Verifies the `AUROSFX1` trailer magic, bounds, and constant-time BLAKE3
+/// digest of the embedded ZIP payload.
+pub fn parse_and_verify_sfx_trailer(image: [u8]) -> Result<SfxSlice, BundleError> {
+    if image.len() < SFX_TRAILER_LEN {
+        return .Err(.ArchiveFailed { detail: "SFX image shorter than trailer" })
+    }
+    let trailer_off = image.len() - SFX_TRAILER_LEN
+    let trailer = image[trailer_off..image.len()]
+    let magic = std.bytes.of_str(SFX_MAGIC)
+    let magic_view = magic.view_of()
+    let i: u64 = 0u64
+    while i < 8u64 {
+        if trailer[i] != magic_view[i] {
+            return .Err(.ArchiveFailed { detail: "bad SFX trailer magic" })
+        }
+        i += 1u64
+    }
+    let zip_offset = u64_le(trailer, 8u64)
+    let zip_len = u64_le(trailer, 16u64)
+    if zip_offset > trailer_off || zip_len > trailer_off - zip_offset || zip_offset + zip_len != trailer_off {
+        return .Err(.ArchiveFailed { detail: "SFX trailer bounds mismatch" })
+    }
+    let payload = image[zip_offset..zip_offset + zip_len]
+    let digest = std.hash.blake3(payload)
+    let digest_buf = digest_bytes(digest)
+    if !std.crypto.ct_eq_fixed(trailer[24u64..56u64], digest_buf.view_of()) {
+        return .Err(.ArchiveFailed { detail: "SFX payload BLAKE3 mismatch" })
+    }
+    .Ok(SfxSlice { zip_offset, zip_len, zip_blake3: digest })
+}
+
+fn is_safe_entry_name_bytes(name: [u8]) -> bool {
+    let n = name.len()
+    if n == 0u64 || n > 255u64 {
+        return false
+    }
+    let i: u64 = 0u64
+    let prev_dot = false
+    while i < n {
+        let b = name[i]
+        if b < 0x20u8 || b >= 0x7fu8 || b == 0x2fu8 || b == 0x5cu8 || b == 0x3au8 {
+            return false
+        }
+        if b == 0x2eu8 && prev_dot {
+            return false
+        }
+        prev_dot = b == 0x2eu8
+        i += 1u64
+    }
+    true
+}
+
+fn find_eocd(data: [u8]) -> Option<u64> {
+    let len = data.len()
+    if len < 22u64 {
+        return .None
+    }
+    let pos = len - 22u64
+    loop {
+        if u32_le(data, pos) == 0x06054b50u64 {
+            let comment_len = u16_le(data, pos + 20u64)
+            if pos + 22u64 + comment_len == len {
+                return .Some(pos)
+            }
+        }
+        if pos == 0u64 {
+            return .None
+        }
+        pos -= 1u64
+    }
+}
+
+/// Extracts ZIP entries in central-directory order, accepting STORE (0) and
+/// DEFLATE (8), validating CRCs/sizes and rejecting Zip-Slip names.
+pub fn extract_zip_entries(zip_bytes: [u8]) -> Result<Vec<ZipEntry>, BundleError> {
+    let len = zip_bytes.len()
+    let eocd = match find_eocd(zip_bytes) {
+        .Some(pos) => pos
+        .None => return .Err(.ArchiveFailed { detail: "ZIP end-of-central-directory missing" })
+    }
+    if u16_le(zip_bytes, eocd + 4u64) != 0u64 || u16_le(zip_bytes, eocd + 6u64) != 0u64 {
+        return .Err(.ArchiveFailed { detail: "multi-disk ZIP is unsupported" })
+    }
+    let entries_total = u16_le(zip_bytes, eocd + 10u64)
+    let cd_size = u32_le(zip_bytes, eocd + 12u64)
+    let cd_offset = u32_le(zip_bytes, eocd + 16u64)
+    let comment_len = u16_le(zip_bytes, eocd + 20u64)
+    if eocd + 22u64 + comment_len != len {
+        return .Err(.ArchiveFailed { detail: "ZIP EOCD comment length mismatch" })
+    }
+    if cd_offset > eocd || cd_size > eocd - cd_offset || cd_offset + cd_size != eocd {
+        return .Err(.ArchiveFailed { detail: "ZIP central directory bounds mismatch" })
+    }
+    let end_cd = cd_offset + cd_size
+    let entries: Vec<ZipEntry> = []
+    let cursor: u64 = cd_offset
+    let idx: u64 = 0u64
+    while idx < entries_total {
+        if cursor + 46u64 > end_cd || u32_le(zip_bytes, cursor) != 0x02014b50u64 {
+            return .Err(.ArchiveFailed { detail: "bad ZIP central directory entry" })
+        }
+        let flags = u16_le(zip_bytes, cursor + 8u64)
+        if (flags & 0x0001u64) != 0u64 {
+            return .Err(.ArchiveFailed { detail: "encrypted ZIP entry is unsupported" })
+        }
+        let method = u16_le(zip_bytes, cursor + 10u64)
+        if method != 0u64 && method != 8u64 {
+            return .Err(.ArchiveFailed { detail: "unsupported ZIP compression method" })
+        }
+        let crc = u32_le(zip_bytes, cursor + 16u64)
+        let comp_size = u32_le(zip_bytes, cursor + 20u64)
+        let uncomp_size = u32_le(zip_bytes, cursor + 24u64)
+        let name_len = u16_le(zip_bytes, cursor + 28u64)
+        let extra_len = u16_le(zip_bytes, cursor + 30u64)
+        let comment_len = u16_le(zip_bytes, cursor + 32u64)
+        let local_off = u32_le(zip_bytes, cursor + 42u64)
+        let rec_len = 46u64 + name_len + extra_len + comment_len
+        if name_len == 0u64 || cursor + rec_len > end_cd {
+            return .Err(.ArchiveFailed { detail: "bad ZIP central entry length" })
+        }
+        let name_start = cursor + 46u64
+        let name_slice = zip_bytes[name_start..name_start + name_len]
+        if !is_safe_entry_name_bytes(name_slice) {
+            return .Err(.ArchiveFailed { detail: "unsafe ZIP entry name" })
+        }
+        let name = std.bytes.to_str(name_slice) catch { std.Malformed { .. } => return .Err(.ArchiveFailed { detail: "invalid ZIP entry name" }) }
+        if local_off + 30u64 > cd_offset || u32_le(zip_bytes, local_off) != 0x04034b50u64 {
+            return .Err(.ArchiveFailed { detail: "bad ZIP local header" })
+        }
+        let local_method = u16_le(zip_bytes, local_off + 8u64)
+        let local_crc = u32_le(zip_bytes, local_off + 14u64)
+        let local_comp = u32_le(zip_bytes, local_off + 18u64)
+        let local_uncomp = u32_le(zip_bytes, local_off + 22u64)
+        let local_name_len = u16_le(zip_bytes, local_off + 26u64)
+        let local_extra_len = u16_le(zip_bytes, local_off + 28u64)
+        if local_method != method || local_crc != crc || local_comp != comp_size || local_uncomp != uncomp_size || local_name_len != name_len {
+            return .Err(.ArchiveFailed { detail: "ZIP local/central metadata mismatch" })
+        }
+        let local_name_start = local_off + 30u64
+        if local_name_start + local_name_len + local_extra_len > cd_offset {
+            return .Err(.ArchiveFailed { detail: "ZIP local header out of bounds" })
+        }
+        let n: u64 = 0u64
+        while n < name_len {
+            if zip_bytes[local_name_start + n] != name_slice[n] {
+                return .Err(.ArchiveFailed { detail: "ZIP local/central name mismatch" })
+            }
+            n += 1u64
+        }
+        let data_start = local_name_start + local_name_len + local_extra_len
+        if data_start > cd_offset || comp_size > cd_offset - data_start {
+            return .Err(.ArchiveFailed { detail: "ZIP payload out of bounds" })
+        }
+        let compressed = zip_bytes[data_start..data_start + comp_size]
+        let decoded: Vec<u8> = []
+        if method == 0u64 {
+            if comp_size != uncomp_size {
+                return .Err(.ArchiveFailed { detail: "ZIP STORE size mismatch" })
+            }
+            let j: u64 = 0u64
+            while j < compressed.len() {
+                decoded.push(compressed[j])
+                j += 1u64
+            }
+        } else {
+            let opts = std.compress.deflate.Options {
+                max_out: uncomp_size
+                max_blocks: std.compress.deflate.DEFAULT_MAX_BLOCKS
+                size_hint: uncomp_size
+            }
+            let inflated = std.compress.deflate.inflate(compressed, opts) catch {
+                _ => return .Err(.ArchiveFailed { detail: "ZIP DEFLATE decompression failed" })
+            }
+            let j: u64 = 0u64
+            while j < inflated.len() {
+                decoded.push(inflated[j])
+                j += 1u64
+            }
+        }
+        if decoded.len() != uncomp_size || std.hash.crc32(decoded.view_of()).to_u64() != crc {
+            return .Err(.ArchiveFailed { detail: "ZIP entry CRC or size mismatch" })
+        }
+        entries.push(ZipEntry { name, data: decoded })
+        cursor += rec_len
+        idx += 1u64
+    }
+    if cursor != end_cd {
+        return .Err(.ArchiveFailed { detail: "ZIP central directory trailing bytes" })
+    }
+    .Ok(entries)
+}
+
+/// Generates the self-contained, std-only Blood installer stub source.
+pub fn render_windows_installer_source(spec: BundleSpec) -> Result<str, BundleError> {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    .Ok("""
+namespace main
+
+const APP_NAME: str = "${spec.app_name}"
+const APP_VERSION: str = "${spec.version}"
+const TRAILER_LEN: u64 = 56u64
+
+struct SfxInfo {
+    zip_offset: u64
+    zip_len: u64
+}
+
+struct ZipFile {
+    name: str
+    data: Vec<u8>
+}
+
+fn read_u16_le(b: [u8], at: u64) -> u64 {
+    b[at].to_u64() | (b[at + 1u64].to_u64() << 8u64)
+}
+
+fn read_u32_le(b: [u8], at: u64) -> u64 {
+    b[at].to_u64() | (b[at + 1u64].to_u64() << 8u64) | (b[at + 2u64].to_u64() << 16u64) | (b[at + 3u64].to_u64() << 24u64)
+}
+
+fn read_u64_le(b: [u8], at: u64) -> u64 {
+    b[at].to_u64()
+        | (b[at + 1u64].to_u64() << 8u64)
+        | (b[at + 2u64].to_u64() << 16u64)
+        | (b[at + 3u64].to_u64() << 24u64)
+        | (b[at + 4u64].to_u64() << 32u64)
+        | (b[at + 5u64].to_u64() << 40u64)
+        | (b[at + 6u64].to_u64() << 48u64)
+        | (b[at + 7u64].to_u64() << 56u64)
+}
+
+fn digest_bytes(digest: [u8; 32]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(32u64)
+    let i: u64 = 0u64
+    while i < 32u64 {
+        out.push_byte(digest[i])
+        i += 1u64
+    }
+    out
+}
+
+fn say_line(s: str) -> bool needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.with_capacity(s.len() + 1u64)
+    b.push_str(s)
+    b.push_byte(0x0au8)
+    std.sys.Stdio.write_out(b.view_of()) catch {
+        std.sys.IoError { .. } => return false
+    }
+    true
+}
+
+fn fail_msg(s: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(s)
+    1u8
+}
+
+fn verify_sfx(image: [u8]) -> Result<SfxInfo, str> {
+    let len = image.len()
+    if len < TRAILER_LEN {
+        return .Err("installer image is truncated")
+    }
+    let trailer_off = len - TRAILER_LEN
+    let trailer = image[trailer_off..len]
+    let magic = std.bytes.of_str("AUROSFX1")
+    let mv = magic.view_of()
+    let i: u64 = 0u64
+    while i < 8u64 {
+        if trailer[i] != mv[i] {
+            return .Err("bad installer trailer magic")
+        }
+        i += 1u64
+    }
+    let zip_offset = read_u64_le(trailer, 8u64)
+    let zip_len = read_u64_le(trailer, 16u64)
+    if zip_offset > trailer_off || zip_len > trailer_off - zip_offset || zip_offset + zip_len != trailer_off {
+        return .Err("bad installer trailer bounds")
+    }
+    let payload = image[zip_offset..zip_offset + zip_len]
+    let digest = std.hash.blake3(payload)
+    let digest_buf = digest_bytes(digest)
+    if !std.crypto.ct_eq_fixed(trailer[24u64..56u64], digest_buf.view_of()) {
+        return .Err("installer BLAKE3 mismatch")
+    }
+    .Ok(SfxInfo { zip_offset, zip_len })
+}
+
+fn is_safe_entry_name_bytes(name: [u8]) -> bool {
+    let n = name.len()
+    if n == 0u64 || n > 255u64 {
+        return false
+    }
+    let i: u64 = 0u64
+    let prev_dot = false
+    while i < n {
+        let b = name[i]
+        if b < 0x20u8 || b >= 0x7fu8 || b == 0x2fu8 || b == 0x5cu8 || b == 0x3au8 {
+            return false
+        }
+        if b == 0x2eu8 && prev_dot {
+            return false
+        }
+        prev_dot = b == 0x2eu8
+        i += 1u64
+    }
+    true
+}
+
+fn find_eocd(data: [u8]) -> Option<u64> {
+    let len = data.len()
+    if len < 22u64 {
+        return .None
+    }
+    let pos = len - 22u64
+    loop {
+        if read_u32_le(data, pos) == 0x06054b50u64 {
+            let comment_len = read_u16_le(data, pos + 20u64)
+            if pos + 22u64 + comment_len == len {
+                return .Some(pos)
+            }
+        }
+        if pos == 0u64 {
+            return .None
+        }
+        pos -= 1u64
+    }
+}
+
+fn extract_zip_entries(zip_bytes: [u8]) -> Result<Vec<ZipFile>, str> {
+    let len = zip_bytes.len()
+    let eocd = match find_eocd(zip_bytes) {
+        .Some(pos) => pos
+        .None => return .Err("ZIP end-of-central-directory missing")
+    }
+    if read_u16_le(zip_bytes, eocd + 4u64) != 0u64 || read_u16_le(zip_bytes, eocd + 6u64) != 0u64 {
+        return .Err("multi-disk ZIP is unsupported")
+    }
+    let entries_total = read_u16_le(zip_bytes, eocd + 10u64)
+    let cd_size = read_u32_le(zip_bytes, eocd + 12u64)
+    let cd_offset = read_u32_le(zip_bytes, eocd + 16u64)
+    let comment_len = read_u16_le(zip_bytes, eocd + 20u64)
+    if eocd + 22u64 + comment_len != len {
+        return .Err("ZIP EOCD comment length mismatch")
+    }
+    if cd_offset > eocd || cd_size > eocd - cd_offset || cd_offset + cd_size != eocd {
+        return .Err("ZIP central directory bounds mismatch")
+    }
+    let end_cd = cd_offset + cd_size
+    let entries: Vec<ZipFile> = []
+    let cursor: u64 = cd_offset
+    let idx: u64 = 0u64
+    while idx < entries_total {
+        if cursor + 46u64 > end_cd || read_u32_le(zip_bytes, cursor) != 0x02014b50u64 {
+            return .Err("bad ZIP central directory entry")
+        }
+        let flags = read_u16_le(zip_bytes, cursor + 8u64)
+        if (flags & 0x0001u64) != 0u64 {
+            return .Err("encrypted ZIP entry is unsupported")
+        }
+        let method = read_u16_le(zip_bytes, cursor + 10u64)
+        if method != 0u64 && method != 8u64 {
+            return .Err("unsupported ZIP compression method")
+        }
+        let crc = read_u32_le(zip_bytes, cursor + 16u64)
+        let comp_size = read_u32_le(zip_bytes, cursor + 20u64)
+        let uncomp_size = read_u32_le(zip_bytes, cursor + 24u64)
+        let name_len = read_u16_le(zip_bytes, cursor + 28u64)
+        let extra_len = read_u16_le(zip_bytes, cursor + 30u64)
+        let comment_len = read_u16_le(zip_bytes, cursor + 32u64)
+        let local_off = read_u32_le(zip_bytes, cursor + 42u64)
+        let rec_len = 46u64 + name_len + extra_len + comment_len
+        if name_len == 0u64 || cursor + rec_len > end_cd {
+            return .Err("bad ZIP central entry length")
+        }
+        let name_start = cursor + 46u64
+        let name_slice = zip_bytes[name_start..name_start + name_len]
+        if !is_safe_entry_name_bytes(name_slice) {
+            return .Err("unsafe ZIP entry name")
+        }
+        let name = std.bytes.to_str(name_slice) catch {
+            std.Malformed { .. } => return .Err("invalid ZIP entry name")
+        }
+        if local_off + 30u64 > cd_offset || read_u32_le(zip_bytes, local_off) != 0x04034b50u64 {
+            return .Err("bad ZIP local header")
+        }
+        let local_method = read_u16_le(zip_bytes, local_off + 8u64)
+        let local_crc = read_u32_le(zip_bytes, local_off + 14u64)
+        let local_comp = read_u32_le(zip_bytes, local_off + 18u64)
+        let local_uncomp = read_u32_le(zip_bytes, local_off + 22u64)
+        let local_name_len = read_u16_le(zip_bytes, local_off + 26u64)
+        let local_extra_len = read_u16_le(zip_bytes, local_off + 28u64)
+        if local_method != method || local_crc != crc || local_comp != comp_size || local_uncomp != uncomp_size || local_name_len != name_len {
+            return .Err("ZIP local/central metadata mismatch")
+        }
+        let local_name_start = local_off + 30u64
+        if local_name_start + local_name_len + local_extra_len > cd_offset {
+            return .Err("ZIP local header out of bounds")
+        }
+        let n: u64 = 0u64
+        while n < name_len {
+            if zip_bytes[local_name_start + n] != name_slice[n] {
+                return .Err("ZIP local/central name mismatch")
+            }
+            n += 1u64
+        }
+        let data_start = local_name_start + local_name_len + local_extra_len
+        if data_start > cd_offset || comp_size > cd_offset - data_start {
+            return .Err("ZIP payload out of bounds")
+        }
+        let compressed = zip_bytes[data_start..data_start + comp_size]
+        let decoded: Vec<u8> = []
+        if method == 0u64 {
+            if comp_size != uncomp_size {
+                return .Err("ZIP STORE size mismatch")
+            }
+            let j: u64 = 0u64
+            while j < compressed.len() {
+                decoded.push(compressed[j])
+                j += 1u64
+            }
+        } else {
+            let opts = std.compress.deflate.Options {
+                max_out: uncomp_size
+                max_blocks: std.compress.deflate.DEFAULT_MAX_BLOCKS
+                size_hint: uncomp_size
+            }
+            let inflated = std.compress.deflate.inflate(compressed, opts) catch {
+                _ => return .Err("ZIP DEFLATE decompression failed")
+            }
+            let j: u64 = 0u64
+            while j < inflated.len() {
+                decoded.push(inflated[j])
+                j += 1u64
+            }
+        }
+        if decoded.len() != uncomp_size || std.hash.crc32(decoded.view_of()).to_u64() != crc {
+            return .Err("ZIP entry CRC or size mismatch")
+        }
+        entries.push(ZipFile { name, data: decoded })
+        cursor += rec_len
+        idx += 1u64
+    }
+    if cursor != end_cd {
+        return .Err("ZIP central directory trailing bytes")
+    }
+    .Ok(entries)
+}
+
+fn locate_exe() -> Result<str, str> needs { std.sys.Env, std.sys.Fs } {
+    let raw = match std.os.argv0_bytes() {
+        .Some(b) => b
+        .None => return .Err("missing argv0")
+    }
+    let path = std.bytes.to_str(raw.view_of()) catch {
+        std.Malformed { .. } => return .Err("argv0 is not UTF-8")
+    }
+    let resolved = std.path.resolve(path) catch {
+        std.sys.IoError { .. } => path
+    }
+    .Ok(resolved)
+}
+
+fn default_target() -> Result<str, str> needs { std.sys.Env } {
+    match std.sys.Env.var_non_empty("LOCALAPPDATA") {
+        .Some(base) => .Ok(std.path.join_in(std.path.host_flavor(), base, APP_NAME)),
+        .None => .Err("LOCALAPPDATA is not set; pass --dir <target_dir>"),
+    }
+}
+
+fn do_uninstall(target_dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let exe_path = std.path.join_in(std.path.host_flavor(), target_dir, "${spec.app_name}.exe")
+    let manifest_path = std.path.join_in(std.path.host_flavor(), target_dir, "bundle-manifest.json")
+    let exe_exists = std.sys.Fs.exists(exe_path) catch {
+        std.sys.IoError { .. } => return fail_msg("error: could not inspect install directory")
+    }
+    if exe_exists {
+        std.sys.Fs.remove(exe_path) catch {
+            std.sys.IoError { .. } => return fail_msg("error: could not remove installed executable")
+        }
+    }
+    let manifest_exists = std.sys.Fs.exists(manifest_path) catch {
+        std.sys.IoError { .. } => return fail_msg("error: could not inspect install directory")
+    }
+    if manifest_exists {
+        std.sys.Fs.remove(manifest_path) catch {
+            std.sys.IoError { .. } => return fail_msg("error: could not remove bundle manifest")
+        }
+    }
+    if !say_line("uninstalled $${APP_NAME} from $${target_dir}") {
+        return 1u8
+    }
+    0u8
+}
+
+fn do_install(target_dir: str, move entries: Vec<ZipFile>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    std.sys.Fs.make_dir_all(target_dir) catch {
+        std.sys.IoError { .. } => return fail_msg("error: could not create install directory")
+    }
+    let exe_name = "${spec.app_name}.exe"
+    let saw_exe = false
+    let saw_manifest = false
+    for entry in move entries {
+        let out_path = std.path.join_in(std.path.host_flavor(), target_dir, entry.name)
+        std.sys.Fs.write(out_path, entry.data) catch {
+            std.sys.IoError { .. } => return fail_msg("error: could not write installed file")
+        }
+        if entry.name == exe_name {
+            saw_exe = true
+        }
+        if entry.name == "bundle-manifest.json" {
+            saw_manifest = true
+        }
+    }
+    if !saw_exe || !saw_manifest {
+        return fail_msg("error: installer payload is incomplete")
+    }
+    if !say_line("installed $${APP_NAME} $${APP_VERSION} -> $${target_dir}") {
+        return 1u8
+    }
+    0u8
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    let verify_only = false
+    let silent = false
+    let uninstall = false
+    let dir_opt: Option<str> = .None
+    let ai: u64 = 0u64
+    while ai < args.len() {
+        let a = args[ai]
+        if a == "--verify-only" {
+            verify_only = true
+            ai += 1u64
+        } else if a == "--silent" || a == "/S" || a == "/s" {
+            silent = true
+            ai += 1u64
+        } else if a == "--uninstall" {
+            uninstall = true
+            ai += 1u64
+        } else if a == "--dir" {
+            if ai + 1u64 >= args.len() || args[ai + 1u64].is_empty() {
+                return fail_msg("error: --dir requires a value")
+            }
+            dir_opt = .Some(args[ai + 1u64].clone())
+            ai += 2u64
+        } else {
+            return fail_msg("error: unknown argument $${a}")
+        }
+    }
+    let _ = silent
+    let exe_path = match locate_exe() {
+        .Ok(p) => p
+        .Err(e) => return fail_msg("error: $${e}")
+    }
+    let image = std.sys.Fs.read(exe_path) catch {
+        std.sys.IoError { .. } => return fail_msg("error: could not read installer image")
+    }
+    let info = match verify_sfx(image.view_of()) {
+        .Ok(v) => v
+        .Err(e) => return fail_msg("error: $${e}")
+    }
+    let payload = image[info.zip_offset..info.zip_offset + info.zip_len]
+    let entries = match extract_zip_entries(payload) {
+        .Ok(f) => f
+        .Err(e) => return fail_msg("error: $${e}")
+    }
+    if verify_only {
+        if !say_line("verified $${APP_NAME} $${APP_VERSION}") {
+            return 1u8
+        }
+        return 0u8
+    }
+    let target_dir = match dir_opt {
+        .Some(d) => d
+        .None => match default_target() {
+            .Ok(d) => d
+            .Err(e) => return fail_msg("error: $${e}")
+        }
+    }
+    if uninstall {
+        return do_uninstall(target_dir)
+    }
+    do_install(target_dir, move entries)
+}
+""")
+}
+
+const SFX_PACKAGE_TEXT: str = "Package {\n    name: \"auro_sfx_stub\"\n    entry: \"main.main\"\n    caps: [.Env, .Fs, .Stdio]\n}\n"
+
+struct InstallerStagePaths {
+    out: str
+    stage: str
+    zip_path: str
+    source: str
+}
+
+fn build_windows_installer_stage(project_dir: str, spec: BundleSpec, paths: InstallerStagePaths) -> Result<InstallerOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
+    let stage = paths.stage
+    let out = paths.out
+    let zip_path = paths.zip_path
+    let source = paths.source
+    std.sys.write_text(std.path.join(stage, "package.blood"), SFX_PACKAGE_TEXT) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    std.sys.write_text(std.path.join(stage, "main.blood"), source) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    let stub_path = std.path.join(stage, "stub.exe")
+    let build_cmd = std.sys.Command {
+        args: ["build", "--release", "main.main", "-o", stub_path.clone()]
+        cwd: stage.clone()
+        ..std.sys.command("blood")
+    }
+    let _ = std.sys.Process.run(build_cmd) catch {
+        std.sys.IoError { .. } => return .Err(.BuildFailed { detail: "could not start blood build; check that blood is on PATH" })
+        std.sys.Nonzero { output } => return .Err(.BuildFailed { detail: output.stderr })
+    }
+    let _ = project_dir
+    let stub_bytes = std.sys.Fs.read(stub_path) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    if stub_bytes.len() == 0u64 {
+        return .Err(.EmptyBinary)
+    }
+    let zip_bytes = std.sys.Fs.read(zip_path) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    if zip_bytes.len() == 0u64 {
+        return .Err(.EmptyBinary)
+    }
+    let image = assemble_sfx_installer(stub_bytes.view_of(), zip_bytes.view_of())
+    let name = "${spec.app_name}-${spec.version}-windows-x86_64-setup.exe"
+    let installer_path = std.path.join(out, name)
+    let archive_blake3 = hash_bytes_blake3_hex(image.view_of())
+    std.sys.Fs.write(installer_path, image) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    let checksum_path = "${installer_path}.blake3"
+    std.sys.write_text(checksum_path, "${archive_blake3}  ${name}\n") catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(InstallerOutput { installer_path, checksum_path, archive_blake3 })
+}
+
+/// Builds a pure-Blood self-extracting Windows installer from the bundled ZIP.
+pub fn build_windows_installer(project_dir: str, spec: BundleSpec, out_dir: str, zip_path: str) -> Result<InstallerOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
+    if !(std.os.target() is .Windows) || !(std.os.host_arch_raw() is .Some(.X86_64)) {
+        return .Err(.UnsupportedTarget)
+    }
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    if !is_existing_directory(project_dir) {
+        return .Err(.BuildFailed { detail: "project directory does not exist or is not a directory" })
+    }
+    let source = match render_windows_installer_source(spec) {
+        .Ok(s) => s
+        .Err(err) => return .Err(err)
+    }
+    std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let out = std.sys.Fs.resolve(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let stage = std.path.join(out, ".auro-sfx-stage-${spec.app_name}")
+    let stage_exists = std.sys.Fs.exists(stage) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    if stage_exists {
+        std.sys.Fs.remove_tree(stage) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    }
+    std.sys.Fs.create_dir(stage) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let stage_paths = InstallerStagePaths { out, stage: stage.clone(), zip_path: zip_path.clone(), source }
+    let result = build_windows_installer_stage(project_dir, spec, stage_paths)
+    std.sys.Fs.remove_tree(stage) catch { std.sys.IoError { .. } => {
+        if result is .Ok(_) {
+            return .Err(.IoFailed)
+        }
+    } }
+    result
+}

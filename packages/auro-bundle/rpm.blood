@@ -1,0 +1,428 @@
+namespace auro_bundle
+
+pub struct RpmOutput {
+    pub rpm_path: str
+    pub checksum_path: str
+    pub archive_blake3: str
+}
+
+const RPM_TYPE_INT16: u32 = 3u32
+const RPM_TYPE_INT32: u32 = 4u32
+const RPM_TYPE_STRING: u32 = 6u32
+const RPM_TYPE_BIN: u32 = 7u32
+const RPM_TYPE_STRING_ARRAY: u32 = 8u32
+const RPM_TAG_HEADERSIGNATURES: u32 = 62u32
+const RPM_TAG_HEADERIMMUTABLE: u32 = 63u32
+const RPM_SIG_SHA256: u32 = 273u32
+const RPM_SIG_SIZE: u32 = 1000u32
+const RPM_SIG_PAYLOADSIZE: u32 = 1007u32
+const RPM_TAG_FILEDIGESTALGO: u32 = 5011u32
+const RPM_DIGEST_SHA256: u32 = 8u32
+
+fn is_valid_rpm_package_name(name: str) -> bool {
+    is_valid_deb_package_name(name)
+}
+
+/// Converts the shared BundleSpec version into the RPM VERSION grammar:
+/// `-` is illegal there, so pre-release dashes become `~` (RPM's pre-release marker).
+pub fn sanitize_rpm_version(version: str) -> Result<str, BundleError> {
+    let n = version.len()
+    if n == 0u64 || n > 48u64 {
+        return .Err(.InvalidVersion)
+    }
+    let out = std.text.Builder.with_capacity(n)
+    let i: u64 = 0u64
+    while i < n {
+        let b = version.byte(i)
+        if b == 0x2du8 {
+            out.push_byte(0x7eu8)
+        } else if (b >= 0x61u8 && b <= 0x7au8)
+            || (b >= 0x41u8 && b <= 0x5au8)
+            || (b >= 0x30u8 && b <= 0x39u8)
+            || b == 0x2eu8
+            || b == 0x5fu8
+            || b == 0x2bu8
+            || b == 0x7eu8
+            || b == 0x5eu8
+        {
+            out.push_byte(b)
+        } else {
+            return .Err(.InvalidVersion)
+        }
+        i += 1u64
+    }
+    .Ok(out.finish())
+}
+
+pub fn validate_rpm_spec(spec: BundleSpec) -> Result<(), BundleError> {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    if !is_valid_rpm_package_name(spec.app_name) {
+        return .Err(.InvalidAppName)
+    }
+    match sanitize_rpm_version(spec.version) {
+        .Ok(_) => {}
+        .Err(err) => return .Err(err)
+    }
+    .Ok(())
+}
+
+pub fn rpm_archive_filename(spec: BundleSpec) -> Result<str, BundleError> {
+    match validate_rpm_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    let version = match sanitize_rpm_version(spec.version) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    .Ok("${spec.app_name}-${version}-1.x86_64.rpm")
+}
+
+@derive(Copy)
+struct RpmIndexEntry {
+    tag: u32
+    kind: u32
+    offset: u32
+    count: u32
+}
+
+struct RpmHeaderBuilder {
+    region_tag: u32
+    entries: Vec<RpmIndexEntry>
+    data: std.bytes.Bytes
+}
+
+fn rpm_header_new(region_tag: u32) -> RpmHeaderBuilder {
+    let data = std.bytes.Bytes.new()
+    data.resize(16u64, 0u8)
+    RpmHeaderBuilder {
+        region_tag
+        entries: Vec.new<RpmIndexEntry>()
+        data
+    }
+}
+
+fn rpm_type_align(kind: u32) -> u64 {
+    if kind == RPM_TYPE_INT16 { 2u64 }
+    else if kind == RPM_TYPE_INT32 { 4u64 }
+    else if kind == 5u32 { 8u64 }
+    else { 1u64 }
+}
+
+fn rpm_header_add(mut h: RpmHeaderBuilder, tag: u32, kind: u32, count: u32, payload: [u8]) {
+    let align = rpm_type_align(kind)
+    while (h.data.len() % align) != 0u64 {
+        h.data.push_byte(0u8)
+    }
+    let offset = h.data.len().to_u32()
+    h.data.push_bytes(payload)
+    h.entries.push(RpmIndexEntry { tag, kind, offset, count })
+}
+
+fn rpm_add_string(mut h: RpmHeaderBuilder, tag: u32, value: str) {
+    let payload = std.bytes.Bytes.new()
+    payload.push_str(value)
+    payload.push_byte(0u8)
+    rpm_header_add(mut h, tag, RPM_TYPE_STRING, 1u32, payload.view_of())
+}
+
+fn rpm_add_u32(mut h: RpmHeaderBuilder, tag: u32, value: u32) {
+    let payload = std.bytes.Bytes.new()
+    payload.push_u32_be(value)
+    rpm_header_add(mut h, tag, RPM_TYPE_INT32, 1u32, payload.view_of())
+}
+
+fn rpm_add_u16_array(mut h: RpmHeaderBuilder, tag: u32, values: Vec<u16>) {
+    let payload = std.bytes.Bytes.new()
+    let count = values.len().to_u32()
+    for v in values {
+        payload.push_u16_be(v)
+    }
+    rpm_header_add(mut h, tag, RPM_TYPE_INT16, count, payload.view_of())
+}
+
+fn rpm_add_u32_array(mut h: RpmHeaderBuilder, tag: u32, values: Vec<u32>) {
+    let payload = std.bytes.Bytes.new()
+    let count = values.len().to_u32()
+    for v in values {
+        payload.push_u32_be(v)
+    }
+    rpm_header_add(mut h, tag, RPM_TYPE_INT32, count, payload.view_of())
+}
+
+fn rpm_add_string_array(mut h: RpmHeaderBuilder, tag: u32, values: Vec<str>) {
+    let payload = std.bytes.Bytes.new()
+    let count = values.len().to_u32()
+    for v in values {
+        payload.push_str(v)
+        payload.push_byte(0u8)
+    }
+    rpm_header_add(mut h, tag, RPM_TYPE_STRING_ARRAY, count, payload.view_of())
+}
+
+@overflow(wrap)
+fn rpm_header_finish(mut h: RpmHeaderBuilder) -> Vec<u8> {
+    let nindex = h.entries.len() + 1u64
+    let neg_region_len: u32 = 0u32 - (nindex * 16u64).to_u32()
+    h.data.put_u32_be(0u64, h.region_tag)
+    h.data.put_u32_be(4u64, RPM_TYPE_BIN)
+    h.data.put_u32_be(8u64, neg_region_len)
+    h.data.put_u32_be(12u64, 16u32)
+
+    let out = std.bytes.Bytes.new()
+    out.push_bytes([0x8eu8, 0xadu8, 0xe8u8, 0x01u8])
+    out.push_u32_be(0u32)
+    out.push_u32_be(nindex.to_u32())
+    out.push_u32_be(h.data.len().to_u32())
+    // Region entry (first index entry) points at the region trailer at data offset 0.
+    out.push_u32_be(h.region_tag)
+    out.push_u32_be(RPM_TYPE_BIN)
+    out.push_u32_be(0u32)
+    out.push_u32_be(16u32)
+    for e in h.entries {
+        out.push_u32_be(e.tag)
+        out.push_u32_be(e.kind)
+        out.push_u32_be(e.offset)
+        out.push_u32_be(e.count)
+    }
+    out.push_bytes(h.data.view_of())
+    out.into_vec()
+}
+
+fn rpm_cpio_entry(mut out: std.bytes.Bytes, name: str, ino: u32, mode: u32, nlink: u32, data: [u8]) {
+    let namesize = name.len() + 1u64
+    out.push_str("070701")
+    out.push_hex(ino.to_u64(), 8u64, .Lower)
+    out.push_hex(mode.to_u64(), 8u64, .Lower)
+    out.push_hex(0u64, 8u64, .Lower)
+    out.push_hex(0u64, 8u64, .Lower)
+    out.push_hex(nlink.to_u64(), 8u64, .Lower)
+    out.push_hex(0u64, 8u64, .Lower)
+    out.push_hex(data.len(), 8u64, .Lower)
+    out.push_hex(0u64, 8u64, .Lower)
+    out.push_hex(0u64, 8u64, .Lower)
+    out.push_hex(0u64, 8u64, .Lower)
+    out.push_hex(0u64, 8u64, .Lower)
+    out.push_hex(namesize, 8u64, .Lower)
+    out.push_hex(0u64, 8u64, .Lower)
+    out.push_str(name)
+    out.push_byte(0u8)
+    while (out.len() % 4u64) != 0u64 {
+        out.push_byte(0u8)
+    }
+    out.push_bytes(data)
+    while (out.len() % 4u64) != 0u64 {
+        out.push_byte(0u8)
+    }
+}
+
+fn build_rpm_cpio(move files: Vec<PackageFile>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let ino: u32 = 1u32
+    for file in move files {
+        let st_mode: u32 = if file.is_dir { 0x4000u32 | file.mode } else { 0x8000u32 | file.mode }
+        let nlink: u32 = if file.is_dir { 2u32 } else { 1u32 }
+        let data = file.data.view_of()
+        rpm_cpio_entry(mut out, file.rel_path, ino, st_mode, nlink, data)
+        ino += 1u32
+    }
+    let trailer: Vec<u8> = []
+    rpm_cpio_entry(mut out, "TRAILER!!!", 0u32, 0u32, 0u32, trailer.view_of())
+    out.into_vec()
+}
+
+fn rpm_split_path(rel_path: str) -> (str, str) {
+    let abs_path = "/${rel_path}"
+    let n = abs_path.len()
+    let slash: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if abs_path.byte(i) == 0x2fu8 {
+            slash = i
+        }
+        i += 1u64
+    }
+    let dir = "${abs_path[0..slash + 1u64]}"
+    let base = "${abs_path[slash + 1u64..n]}"
+    (dir, base)
+}
+
+fn build_rpm_bytes(move files: Vec<PackageFile>, spec: BundleSpec) -> Result<Vec<u8>, BundleError> {
+    let version = match sanitize_rpm_version(spec.version) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let filesizes: Vec<u32> = []
+    let modes: Vec<u16> = []
+    let rdevs: Vec<u16> = []
+    let mtimes: Vec<u32> = []
+    let digests: Vec<str> = []
+    let linktos: Vec<str> = []
+    let flags: Vec<u32> = []
+    let usernames: Vec<str> = []
+    let groupnames: Vec<str> = []
+    let devices: Vec<u32> = []
+    let inodes: Vec<u32> = []
+    let langs: Vec<str> = []
+    let dirindexes: Vec<u32> = []
+    let basenames: Vec<str> = []
+    let dirnames: Vec<str> = []
+    let size_sum: u64 = 0u64
+    let ino: u32 = 1u32
+    for file in files {
+        let len = file.data.len()
+        if !file.is_dir {
+            size_sum += len
+        }
+        filesizes.push(len.to_u32())
+        let st_mode: u32 = if file.is_dir { 0x4000u32 | file.mode } else { 0x8000u32 | file.mode }
+        modes.push(st_mode.to_u16())
+        rdevs.push(0u16)
+        mtimes.push(0u32)
+        if file.is_dir {
+            digests.push("")
+        } else {
+            digests.push(std.enc.hex_32(std.crypto.sha256(file.data.view_of())))
+        }
+        linktos.push("")
+        flags.push(0u32)
+        usernames.push("root")
+        groupnames.push("root")
+        devices.push(1u32)
+        inodes.push(ino)
+        ino += 1u32
+        langs.push("")
+        let (dir, base) = rpm_split_path(file.rel_path)
+        let idx: u64 = 0u64
+        let found = false
+        while idx < dirnames.len() {
+            if dirnames[idx] == dir {
+                found = true
+                break
+            }
+            idx += 1u64
+        }
+        if !found {
+            dirnames.push(dir)
+            idx = dirnames.len() - 1u64
+        }
+        dirindexes.push(idx.to_u32())
+        basenames.push(base)
+    }
+
+    let cpio = build_rpm_cpio(move files)
+    let cpio_len = cpio.len()
+    let gz = std.compress.gzip.compress_level(cpio.view_of(), 9u8)
+
+    let main = rpm_header_new(RPM_TAG_HEADERIMMUTABLE)
+    rpm_add_string(mut main, 1000u32, spec.app_name)
+    rpm_add_string(mut main, 1001u32, version)
+    rpm_add_string(mut main, 1002u32, "1")
+    rpm_add_string(mut main, 1004u32, spec.display_name)
+    rpm_add_string(mut main, 1005u32, spec.display_name)
+    rpm_add_u32(mut main, 1009u32, size_sum.to_u32())
+    rpm_add_string(mut main, 1014u32, "MIT OR Apache-2.0")
+    rpm_add_string(mut main, 1021u32, "linux")
+    rpm_add_string(mut main, 1022u32, "x86_64")
+    rpm_add_u32_array(mut main, 1028u32, filesizes)
+    rpm_add_u16_array(mut main, 1030u32, modes)
+    rpm_add_u16_array(mut main, 1033u32, rdevs)
+    rpm_add_u32_array(mut main, 1034u32, mtimes)
+    rpm_add_string_array(mut main, 1035u32, digests)
+    rpm_add_string_array(mut main, 1036u32, linktos)
+    rpm_add_u32_array(mut main, 1037u32, flags)
+    rpm_add_string_array(mut main, 1039u32, usernames)
+    rpm_add_string_array(mut main, 1040u32, groupnames)
+    rpm_add_u32(mut main, 1046u32, cpio_len.to_u32())
+    rpm_add_u32_array(mut main, 1095u32, devices)
+    rpm_add_u32_array(mut main, 1096u32, inodes)
+    rpm_add_string_array(mut main, 1097u32, langs)
+    rpm_add_u32_array(mut main, 1116u32, dirindexes)
+    rpm_add_string_array(mut main, 1117u32, basenames)
+    rpm_add_string_array(mut main, 1118u32, dirnames)
+    rpm_add_string(mut main, 1124u32, "cpio")
+    rpm_add_string(mut main, 1125u32, "gzip")
+    rpm_add_string(mut main, 1126u32, "9")
+    rpm_add_u32(mut main, RPM_TAG_FILEDIGESTALGO, RPM_DIGEST_SHA256)
+    let main_header = rpm_header_finish(mut main)
+
+    let header_plus_payload = main_header.len() + gz.len()
+    let sha_hex = std.enc.hex_32(std.crypto.sha256(main_header.view_of()))
+    let sig = rpm_header_new(RPM_TAG_HEADERSIGNATURES)
+    rpm_add_string(mut sig, RPM_SIG_SHA256, sha_hex)
+    rpm_add_u32(mut sig, RPM_SIG_SIZE, header_plus_payload.to_u32())
+    rpm_add_u32(mut sig, RPM_SIG_PAYLOADSIZE, cpio_len.to_u32())
+    let sig_header = rpm_header_finish(mut sig)
+
+    let lead = std.bytes.Bytes.new()
+    lead.push_bytes([0xedu8, 0xabu8, 0xeeu8, 0xdbu8])
+    lead.push_byte(3u8)
+    lead.push_byte(0u8)
+    lead.push_u16_be(0u16)
+    lead.push_u16_be(1u16)
+    let name_bytes = std.bytes.of_str(spec.app_name)
+    let name_view = name_bytes.view_of()
+    let k: u64 = 0u64
+    while k < 66u64 {
+        if k < name_view.len() {
+            lead.push_byte(name_view[k])
+        } else {
+            lead.push_byte(0u8)
+        }
+        k += 1u64
+    }
+    lead.push_u16_be(1u16)
+    lead.push_u16_be(5u16)
+    let z: u64 = 0u64
+    while z < 16u64 {
+        lead.push_byte(0u8)
+        z += 1u64
+    }
+
+    let all = std.bytes.Bytes.new()
+    all.push_bytes(lead.view_of())
+    all.push_bytes(sig_header.view_of())
+    let pad = (8u64 - (sig_header.len() % 8u64)) % 8u64
+    let p: u64 = 0u64
+    while p < pad {
+        all.push_byte(0u8)
+        p += 1u64
+    }
+    all.push_bytes(main_header.view_of())
+    all.push_bytes(gz.view_of())
+    .Ok(all.into_vec())
+}
+
+/// Builds a pure-Blood RPM v4 binary package and BLAKE3 sidecar from an AppDir.
+pub fn build_linux_rpm(out_dir: str, appdir: str, spec: BundleSpec) -> Result<RpmOutput, BundleError> needs { std.sys.Fs } {
+    match validate_rpm_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let out = std.sys.Fs.resolve(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let appdir_abs = std.sys.Fs.resolve(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let files = match collect_linux_package_files(appdir_abs, spec) {
+        .Ok(f) => f
+        .Err(err) => return .Err(err)
+    }
+    let rpm_vec = match build_rpm_bytes(move files, spec) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let name = match rpm_archive_filename(spec) {
+        .Ok(n) => n
+        .Err(err) => return .Err(err)
+    }
+    let rpm_path = std.path.join(out, name)
+    let archive_blake3 = hash_bytes_blake3_hex(rpm_vec.view_of())
+    std.sys.Fs.write(rpm_path, rpm_vec) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let checksum_path = "${rpm_path}.blake3"
+    std.sys.write_text(checksum_path, "${archive_blake3}  ${name}\n") catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(RpmOutput { rpm_path, checksum_path, archive_blake3 })
+}

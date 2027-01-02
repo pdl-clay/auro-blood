@@ -1,0 +1,75 @@
+namespace auro_bundle
+
+pub const PACKAGE_MODE_755: u32 = 0x1edu32
+pub const PACKAGE_MODE_644: u32 = 0x1a4u32
+
+/// One file or directory in the Linux package install layout shared by RPM and Arch packages.
+pub struct PackageFile {
+    pub rel_path: str
+    pub mode: u32
+    pub is_dir: bool
+    pub data: Vec<u8>
+}
+
+/// Collects the AppDir payload using the same install layout as `deb.blood`:
+/// non-GPU installs `usr/bin/<app>` and the desktop entry; GPU installs the app
+/// binary and renderer in app-private `usr/lib/<app>/{bin,lib}` paths with a launcher.
+pub fn collect_linux_package_files(appdir: str, spec: BundleSpec) -> Result<Vec<PackageFile>, BundleError> needs { std.sys.Fs } {
+    let bin_src = std.path.join(appdir, "usr/bin/${spec.app_name}")
+    let bin_bytes = std.sys.Fs.read(bin_src) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    if bin_bytes.len() == 0u64 {
+        return .Err(.EmptyBinary)
+    }
+    if !is_x86_64_elf(bin_bytes.view_of()) {
+        return .Err(.UnsupportedTarget)
+    }
+    let desktop_src = std.path.join(appdir, "${spec.app_name}.desktop")
+    let desktop = std.sys.Fs.read_text(desktop_src) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+        std.Malformed { .. } => return .Err(.IoFailed)
+    }
+    let wgpu_bytes: Option<Vec<u8>> = .None
+    if spec.include_wgpu {
+        let lib_src = std.path.join(appdir, "usr/lib/libwgpu_native.so")
+        let bytes = std.sys.Fs.read(lib_src) catch {
+            std.sys.IoError { .. } => return .Err(.IoFailed)
+        }
+        if bytes.len() == 0u64 {
+            return .Err(.EmptyBinary)
+        }
+        wgpu_bytes = .Some(bytes)
+    }
+    let launcher = render_deb_launcher(spec.app_name)
+    let launcher_vec = std.bytes.of_str(launcher)
+    let desktop_vec = std.bytes.of_str(desktop)
+
+    let files: Vec<PackageFile> = []
+    files.push(PackageFile { rel_path: "usr", mode: PACKAGE_MODE_755, is_dir: true, data: Vec.new<u8>() })
+    files.push(PackageFile { rel_path: "usr/bin", mode: PACKAGE_MODE_755, is_dir: true, data: Vec.new<u8>() })
+    files.push(PackageFile { rel_path: "usr/share", mode: PACKAGE_MODE_755, is_dir: true, data: Vec.new<u8>() })
+    files.push(PackageFile { rel_path: "usr/share/applications", mode: PACKAGE_MODE_755, is_dir: true, data: Vec.new<u8>() })
+
+    if spec.include_wgpu {
+        let app_root = "usr/lib/${spec.app_name}"
+        let bin_dir = "${app_root}/bin"
+        let lib_dir = "${app_root}/lib"
+        files.push(PackageFile { rel_path: "usr/lib", mode: PACKAGE_MODE_755, is_dir: true, data: Vec.new<u8>() })
+        files.push(PackageFile { rel_path: app_root, mode: PACKAGE_MODE_755, is_dir: true, data: Vec.new<u8>() })
+        files.push(PackageFile { rel_path: bin_dir, mode: PACKAGE_MODE_755, is_dir: true, data: Vec.new<u8>() })
+        files.push(PackageFile { rel_path: lib_dir, mode: PACKAGE_MODE_755, is_dir: true, data: Vec.new<u8>() })
+        files.push(PackageFile { rel_path: "usr/bin/${spec.app_name}", mode: PACKAGE_MODE_755, is_dir: false, data: launcher_vec })
+        files.push(PackageFile { rel_path: deb_binary_rel(spec.app_name, true), mode: PACKAGE_MODE_755, is_dir: false, data: bin_bytes })
+        match wgpu_bytes {
+            .Some(bytes) => {
+                files.push(PackageFile { rel_path: deb_library_rel(spec.app_name), mode: PACKAGE_MODE_644, is_dir: false, data: bytes })
+            }
+            .None => {}
+        }
+    } else {
+        files.push(PackageFile { rel_path: deb_binary_rel(spec.app_name, false), mode: PACKAGE_MODE_755, is_dir: false, data: bin_bytes })
+    }
+    files.push(PackageFile { rel_path: "usr/share/applications/${spec.app_name}.desktop", mode: PACKAGE_MODE_644, is_dir: false, data: desktop_vec })
+    .Ok(files)
+}

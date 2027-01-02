@@ -116,14 +116,14 @@ fi
 printf '%s\n' "$ERROR" | grep -F 'invalid version'
 test ! -e "$WORK_DIR/invalid-version"
 
-echo "=== 8. Build Debian package with --deb and verify ar/control/data layout ==="
+echo "=== 8. Build Debian, RPM, and Arch packages with --deb --rpm --arch-pkg ==="
 DEB_OUT="$WORK_DIR/deb"
 (
     umask 077
     cd "$ROOT"
     blood run auro_cli.main -- bundle . \
         --entry log_viewer.main --name log-viewer \
-        --app-version "$APP_VERSION" --deb --out "$DEB_OUT"
+        --app-version "$APP_VERSION" --deb --rpm --arch-pkg --out "$DEB_OUT"
 )
 DEB="$DEB_OUT/log-viewer_${APP_VERSION}_amd64.deb"
 test -f "$DEB"
@@ -207,6 +207,52 @@ if command -v dpkg-deb >/dev/null 2>&1; then
 else
     echo 'note: dpkg-deb is not installed; skipped distro parser check'
 fi
+
+RPM_VERSION="$(printf '%s' "$APP_VERSION" | sed 's/-/~/g')"
+ARCH_VERSION="$(printf '%s' "$APP_VERSION" | sed 's/[-~]/_/g; s/+/./g')"
+RPM="$DEB_OUT/log-viewer-${RPM_VERSION}-1.x86_64.rpm"
+PKG="$DEB_OUT/log-viewer-${ARCH_VERSION}-1-x86_64.pkg.tar.zst"
+test -f "$RPM"
+test -f "$RPM.blake3"
+test "$(cut -d ' ' -f 3- "$RPM.blake3")" = "${RPM##*/}"
+test -f "$PKG"
+test -f "$PKG.blake3"
+test "$(cut -d ' ' -f 3- "$PKG.blake3")" = "${PKG##*/}"
+
+echo "=== 8b. Verify pure-Blood RPM v4 package ==="
+RPM_FILE="$(file "$RPM")"
+echo "$RPM_FILE"
+printf '%s\n' "$RPM_FILE" | grep -F 'RPM'
+bsdtar -tf "$RPM" | tee "$WORK_DIR/rpm-list.txt"
+grep -F 'usr/bin/log-viewer' "$WORK_DIR/rpm-list.txt"
+grep -F 'usr/share/applications/log-viewer.desktop' "$WORK_DIR/rpm-list.txt"
+7z t "$RPM" >/dev/null
+RPM_EXTRACT="$WORK_DIR/rpm-extract"
+mkdir -p "$RPM_EXTRACT"
+bsdtar -xf "$RPM" -C "$RPM_EXTRACT"
+test -x "$RPM_EXTRACT/usr/bin/log-viewer"
+RPM_RUN="$(env -i PATH=/usr/bin:/bin "$RPM_EXTRACT/usr/bin/log-viewer")"
+echo "$RPM_RUN"
+printf '%s\n' "$RPM_RUN" | grep -F 'log-viewer:'
+
+echo "=== 8c. Verify pure-Blood Arch .pkg.tar.zst package ==="
+PKG_INFO="$(pacman -Qip "$PKG")"
+printf '%s\n' "$PKG_INFO"
+printf '%s\n' "$PKG_INFO" | grep -Eq '^Name[[:space:]]*: log-viewer$'
+printf '%s\n' "$PKG_INFO" | grep -F "${ARCH_VERSION}-1"
+bsdtar -tf "$PKG" | tee "$WORK_DIR/arch-list.txt"
+grep -F '.PKGINFO' "$WORK_DIR/arch-list.txt"
+grep -F 'usr/bin/log-viewer' "$WORK_DIR/arch-list.txt"
+ARCH_EXTRACT="$WORK_DIR/arch-extract"
+mkdir -p "$ARCH_EXTRACT"
+bsdtar -xf "$PKG" -C "$ARCH_EXTRACT"
+test -f "$ARCH_EXTRACT/.PKGINFO"
+grep -F "pkgname = log-viewer" "$ARCH_EXTRACT/.PKGINFO"
+grep -F "pkgver = ${ARCH_VERSION}-1" "$ARCH_EXTRACT/.PKGINFO"
+test -x "$ARCH_EXTRACT/usr/bin/log-viewer"
+ARCH_RUN="$(env -i PATH=/usr/bin:/bin "$ARCH_EXTRACT/usr/bin/log-viewer")"
+echo "$ARCH_RUN"
+printf '%s\n' "$ARCH_RUN" | grep -F 'log-viewer:'
 
 echo "=== 9. Reject a non-Debian package name before creating output ==="
 if ERROR="$(cd "$ROOT" && blood run auro_cli.main -- bundle . \

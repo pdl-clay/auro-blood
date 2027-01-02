@@ -30,11 +30,15 @@ blood build auro_cli.main -o auro.exe
 .\auro.exe bundle demo --name demo --app-version 0.1.0 --out dist
 Expand-Archive .\dist\demo-0.1.0-windows-x86_64.zip .\unpacked
 .\unpacked\demo.exe
+.\auro.exe bundle demo --name demo --app-version 0.1.0 --out dist --installer
+.\dist\demo-0.1.0-windows-x86_64-setup.exe --silent --dir "$env:LOCALAPPDATA\demo"
 ```
 
-The Windows 11 builder uses the system `tar.exe` (bsdtar) to write a ZIP, alongside a BLAKE3 sidecar. The ZIP contains the executable and `bundle-manifest.json`; the target does not need Blood or Clang. The ZIP does not install prerequisites or copy third-party DLLs or assets. Use an entry that only needs built-in Windows libraries, such as a Direct3D app. `--wgpu` is Linux-only.
+The Windows 11 builder writes a deterministic ZIP in pure Blood using `std.compress.deflate` and CRC32, alongside a BLAKE3 sidecar (no external `tar.exe` required). The ZIP contains the executable and `bundle-manifest.json`; the target does not need Blood or Clang. The ZIP does not install prerequisites or copy third-party DLLs or assets. Use an entry that only needs built-in Windows libraries, such as a Direct3D app. `--wgpu` is Linux-only.
 
-Run `scripts/test-windows.ps1 -Auro .\auro.exe` from the Windows developer shell to exercise restart, recovery after a failed edit, execution from the extracted ZIP, and the signed `auro update` verify/install/status/rollback flow (`REG-082`).
+Pass `--installer` to also build `<app>-<version>-windows-x86_64-setup.exe` and its `.blake3` sidecar. It embeds the ZIP payload after a generated std-only Blood setup stub, followed by a 56-byte `AUROSFX1` trailer containing the ZIP offset, length, and BLAKE3 digest; no IExpress, NSIS, or WiX tools are required on the builder. The setup stub supports `--verify-only`, `--silent`/`/S`, `--dir <target_dir>` (default `%LOCALAPPDATA%\<app>`), and `--uninstall --silent --dir <target_dir>`; it verifies the trailer and BLAKE3 digest, extracts STORE/DEFLATE ZIP entries with Zip-Slip checks, and writes the app executable and manifest. `--installer` requires Windows x86_64.
+
+Run `scripts/test-windows.ps1 -Auro .\auro.exe` from the Windows developer shell to exercise restart, recovery after a failed edit, execution from the extracted ZIP, installer verify/install/run/uninstall (`REG-089`), and the signed `auro update` verify/install/status/rollback flow (`REG-082`).
 
 ## Windows desktop backend and autostart
 
@@ -46,7 +50,7 @@ Run `scripts/test-windows.ps1 -Auro .\auro.exe` from the Windows developer shell
 
 `packages/auro-update` provides detached Ed25519 verification over exact manifest bytes, strict manifest schema validation, SemVer comparison, bounded artifact reads, constant-time BLAKE3 digest checks, atomic staging (`<root>/versions/.stage-<version>` → `<root>/versions/<version>`), atomic `<root>/state.json` updates, downgrade protection, and rollback (`install_release`, `rollback_release`, `verify_installed_release`, `read_install_state`). `auro update verify <manifest> --signature <sig> --pubkey <64-hex>`, `auro update install <root> --manifest <path> --signature <path> --pubkey <hex> --artifact <name> --payload <path>`, `auro update rollback <root>`, and `auro update status <root> [--pubkey <hex>]` expose the flow on Linux and Windows x86_64. `scripts/fixtures/update/` holds deterministic signed fixtures for the Windows E2E check (`REG-082`).
 
-**Caveat:** Blood `0.0.28` `std.crypto` Ed25519 and `std.hash` BLAKE3 are pre-alpha and unaudited. The package performs no network fetch or archive extraction; callers supply local manifest/signature/payload bytes. Native installers (MSI/NSIS/AppImage/RPM) remain deferred.
+**Caveat:** Blood `0.0.28` `std.crypto` Ed25519 and `std.hash` BLAKE3 are pre-alpha and unaudited. The package performs no network fetch or archive extraction; callers supply local manifest/signature/payload bytes. AppImage, MSI/NSIS, and macOS `.app`/`.dmg` remain deferred.
 
 ## Windows Credential Manager
 
@@ -80,7 +84,9 @@ blood run auro_cli.main -- bundle /path/to/app --entry app.main --name my-app --
 
 With `--app-version 2.4.1`, the archive is `my-app-2.4.1-linux-x86_64.tar.gz`, the checksum is `my-app-2.4.1-linux-x86_64.tar.gz.blake3`, and the bundle manifest records `2.4.1`. Omit the flag to keep using the Auro-Blood version.
 
-Pass `--deb` to also write `<app>_<version>_amd64.deb` and its `.blake3` sidecar. Non-GPU Debian packages install `/usr/bin/<app>` and `/usr/share/applications/<app>.desktop`. GPU Debian packages install the executable at `/usr/lib/<app>/bin/<app>`, the renderer at `/usr/lib/<app>/lib/libwgpu_native.so`, a `/usr/bin/<app>` launcher, and the desktop entry, so multiple GPU packages do not own a shared renderer path. Debian package names must be 2–64 lowercase letters, digits, or `-` characters starting with a letter or digit; versions are 1–48 bytes, start with a digit, use only ASCII letters, digits, `.`, `-`, `+`, or `~`, and cannot contain `..` or end with `-`. The builder uses GNU `tar`/`gzip` and writes the `ar` container itself, so `dpkg-deb` is not required to build; the E2E check also validates with `dpkg-deb` when it is available. `--deb` requires Linux x86_64 and is rejected before creating output on other targets; AppImage, RPM, and macOS/Windows installers remain deferred.
+Pass `--deb` to also write `<app>_<version>_amd64.deb` and its `.blake3` sidecar. Non-GPU Debian packages install `/usr/bin/<app>` and `/usr/share/applications/<app>.desktop`. GPU Debian packages install the executable at `/usr/lib/<app>/bin/<app>`, the renderer at `/usr/lib/<app>/lib/libwgpu_native.so`, a `/usr/bin/<app>` launcher, and the desktop entry, so multiple GPU packages do not own a shared renderer path. Debian package names must be 2–64 lowercase letters, digits, or `-` characters starting with a letter or digit; versions are 1–48 bytes, start with a digit, use only ASCII letters, digits, `.`, `-`, `+`, or `~`, and cannot contain `..` or end with `-`. The builder uses GNU `tar`/`gzip` and writes the `ar` container itself, so `dpkg-deb` is not required to build; the E2E check also validates with `dpkg-deb` when it is available.
+
+Pass `--rpm` to write `<app>-<version>-1.x86_64.rpm` and its `.blake3` sidecar in pure Blood (RPM v4 lead, signature/main headers with SHA-256 and file digests, SVR4 `newc` cpio payload compressed with gzip). RPM versions map `-` to `~` (for example `2.4.1-rc.1+build.7` becomes `2.4.1~rc.1+build.7`). Pass `--arch-pkg` to write `<app>-<version>-1-x86_64.pkg.tar.zst` and its `.blake3` sidecar in pure Blood (`.PKGINFO`, POSIX ustar tar, zstd); Arch versions map `-`/`~` to `_` and `+` to `.`. Both share the Debian install layout above, including app-private `--wgpu` paths, and need no `rpmbuild`, `fakeroot`, or distro packaging tools. `--rpm`, `--arch-pkg`, and `--deb` require Linux x86_64 and are rejected before creating output on other targets. `scripts/test-bundle.sh` verifies `.rpm` with `file`, `bsdtar`, and `7z`, and `.pkg.tar.zst` with `pacman -Qip` and `bsdtar`. AppImage and macOS `.app`/`.dmg` remain deferred.
 
 `--wgpu` also needs `readelf` (binutils) on the builder. It refuses to package a binary without a dynamic dependency on `libwgpu_native.so`. `BLOOD_CC` is not required for `auro bundle`; it configures its own relocatable link. For direct `blood build` commands, use the `wgpu-clang` generated by the current `doctor --setup-gpu`.
 
