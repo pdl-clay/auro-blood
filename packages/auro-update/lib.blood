@@ -552,8 +552,15 @@ pub fn resolve_update(current_version: str, manifest: ReleaseManifest) -> Result
     }
 }
 
+/// Joins `base` and `child` preserving the separator style of `base`.
+/// Windows accepts both `/` and `\` in Win32 APIs and `MemFs` uses `/`, so keeping `/`
+/// whenever `base` does not already use `\` works on real Windows and under `MemFs`.
 fn join_path(base: str, child: str) -> str {
-    std.path.join_in(std.path.host_flavor(), base, child)
+    if base.contains("\\") {
+        std.path.join_in(.Windows, base, child)
+    } else {
+        std.path.join_in(.Posix, base, child)
+    }
 }
 
 fn exists_path(path: str) -> Result<bool, UpdateError> needs { std.sys.Fs } {
