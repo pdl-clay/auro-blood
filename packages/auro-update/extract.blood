@@ -1,0 +1,340 @@
+namespace auro_update
+
+@derive(Copy, Eq)
+pub struct ArchiveExtractResult {
+    pub files_written: u64
+    pub directories_created: u64
+    pub bytes_written: u64
+}
+
+struct ArchiveEntryInfo {
+    name: str
+    is_dir: bool
+    method: u64
+    crc: u64
+    compressed_offset: u64
+    compressed_size: u64
+    uncompressed_size: u64
+}
+
+fn extract_u16_le(data: [u8], at: u64) -> u64 {
+    data[at].to_u64() | (data[at + 1u64].to_u64() << 8u64)
+}
+
+fn extract_u32_le(data: [u8], at: u64) -> u64 {
+    data[at].to_u64()
+        | (data[at + 1u64].to_u64() << 8u64)
+        | (data[at + 2u64].to_u64() << 16u64)
+        | (data[at + 3u64].to_u64() << 24u64)
+}
+
+fn extract_find_eocd(data: [u8]) -> Result<u64, UpdateError> {
+    let len = data.len()
+    if len < 22u64 {
+        return .Err(.InvalidArchive)
+    }
+    let pos: u64 = len - 22u64
+    loop {
+        if extract_u32_le(data, pos) == 0x06054b50u64 {
+            let comment_len = extract_u16_le(data, pos + 20u64)
+            if pos + 22u64 + comment_len == len {
+                return .Ok(pos)
+            }
+        }
+        if pos == 0u64 {
+            break
+        }
+        pos -= 1u64
+    }
+    .Err(.InvalidArchive)
+}
+
+/// Validates one ZIP entry path. Rejects absolute paths, drive letters/ADS colons,
+/// backslash escapes, `.`/`..` components, NUL/control bytes, and components ending in
+/// space or dot. A single trailing `/` denotes a directory entry.
+pub fn validate_archive_entry_path(name: str) -> Result<(), UpdateError> {
+    let n = name.len()
+    if n == 0u64 || n > 4096u64 {
+        return .Err(.UnsafeArchivePath)
+    }
+    let comp_start: u64 = 0u64
+    let comp_len: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let b = name.byte(i)
+        if b < 0x20u8 || b == 0x7fu8 || b == 0x5cu8 || b == 0x3au8 {
+            return .Err(.UnsafeArchivePath)
+        }
+        if b == 0x2fu8 {
+            if comp_len == 0u64 {
+                return .Err(.UnsafeArchivePath)
+            }
+            if comp_len == 1u64 && name.byte(comp_start) == 0x2eu8 {
+                return .Err(.UnsafeArchivePath)
+            }
+            if comp_len == 2u64
+                && name.byte(comp_start) == 0x2eu8
+                && name.byte(comp_start + 1u64) == 0x2eu8
+            {
+                return .Err(.UnsafeArchivePath)
+            }
+            let last = name.byte(i - 1u64)
+            if last == 0x2eu8 || last == 0x20u8 {
+                return .Err(.UnsafeArchivePath)
+            }
+            comp_start = i + 1u64
+            comp_len = 0u64
+        } else {
+            comp_len += 1u64
+        }
+        i += 1u64
+    }
+    if comp_len == 0u64 {
+        // Empty path is already rejected; the only way to reach here is a valid trailing slash.
+        return .Ok(())
+    }
+    if comp_len == 1u64 && name.byte(comp_start) == 0x2eu8 {
+        return .Err(.UnsafeArchivePath)
+    }
+    if comp_len == 2u64
+        && name.byte(comp_start) == 0x2eu8
+        && name.byte(comp_start + 1u64) == 0x2eu8
+    {
+        return .Err(.UnsafeArchivePath)
+    }
+    let last = name.byte(n - 1u64)
+    if last == 0x2eu8 || last == 0x20u8 {
+        return .Err(.UnsafeArchivePath)
+    }
+    .Ok(())
+}
+
+fn extract_parse_entries(zip_bytes: [u8]) -> Result<Vec<ArchiveEntryInfo>, UpdateError> {
+    let eocd = extract_find_eocd(zip_bytes)?
+    if extract_u16_le(zip_bytes, eocd + 4u64) != 0u64 || extract_u16_le(zip_bytes, eocd + 6u64) != 0u64 {
+        return .Err(.InvalidArchive)
+    }
+    let entries_disk = extract_u16_le(zip_bytes, eocd + 8u64)
+    let entries_total = extract_u16_le(zip_bytes, eocd + 10u64)
+    if entries_disk != entries_total {
+        return .Err(.InvalidArchive)
+    }
+    if entries_total == 65535u64 {
+        return .Err(.InvalidArchive)
+    }
+    if entries_total > MAX_ARCHIVE_ENTRIES {
+        return .Err(.TooManyArchiveEntries)
+    }
+    let cd_size = extract_u32_le(zip_bytes, eocd + 12u64)
+    let cd_offset = extract_u32_le(zip_bytes, eocd + 16u64)
+    if cd_size == 0xFFFFFFFFu64 || cd_offset == 0xFFFFFFFFu64 {
+        return .Err(.InvalidArchive)
+    }
+    if cd_offset > eocd || cd_size > eocd - cd_offset || cd_offset + cd_size != eocd {
+        return .Err(.InvalidArchive)
+    }
+    let end_cd = cd_offset + cd_size
+    let entries: Vec<ArchiveEntryInfo> = []
+    let cursor: u64 = cd_offset
+    let total_uncompressed: u64 = 0u64
+    let idx: u64 = 0u64
+    while idx < entries_total {
+        if cursor + 46u64 > end_cd || extract_u32_le(zip_bytes, cursor) != 0x02014b50u64 {
+            return .Err(.InvalidArchive)
+        }
+        let flags = extract_u16_le(zip_bytes, cursor + 8u64)
+        if (flags & 0x0001u64) != 0u64 || (flags & 0x0040u64) != 0u64 {
+            return .Err(.InvalidArchive)
+        }
+        let method = extract_u16_le(zip_bytes, cursor + 10u64)
+        if method != 0u64 && method != 8u64 {
+            return .Err(.UnsupportedArchiveCompression)
+        }
+        let crc = extract_u32_le(zip_bytes, cursor + 16u64)
+        let comp_size = extract_u32_le(zip_bytes, cursor + 20u64)
+        let uncomp_size = extract_u32_le(zip_bytes, cursor + 24u64)
+        if comp_size == 0xFFFFFFFFu64 || uncomp_size == 0xFFFFFFFFu64 {
+            return .Err(.InvalidArchive)
+        }
+        let name_len = extract_u16_le(zip_bytes, cursor + 28u64)
+        let extra_len = extract_u16_le(zip_bytes, cursor + 30u64)
+        let comment_len = extract_u16_le(zip_bytes, cursor + 32u64)
+        let disk_start = extract_u16_le(zip_bytes, cursor + 34u64)
+        if disk_start != 0u64 {
+            return .Err(.InvalidArchive)
+        }
+        let external_attrs = extract_u32_le(zip_bytes, cursor + 38u64)
+        let local_off = extract_u32_le(zip_bytes, cursor + 42u64)
+        let rec_len = 46u64 + name_len + extra_len + comment_len
+        if name_len == 0u64 || name_len > 4096u64 || cursor + rec_len > end_cd {
+            return .Err(.InvalidArchive)
+        }
+        let name_start = cursor + 46u64
+        let name_slice = zip_bytes[name_start..name_start + name_len]
+        let name = std.text.from_utf8_slice(name_slice) catch {
+            std.Malformed { .. } => return .Err(.UnsafeArchivePath)
+        }
+        validate_archive_entry_path(name)?
+        let unix_type = (external_attrs >> 16u64) & 0xF000u64
+        if unix_type != 0u64 && unix_type != 0x8000u64 && unix_type != 0x4000u64 {
+            return .Err(.UnsafeArchivePath)
+        }
+        let is_dir = name.ends_with("/") || (external_attrs & 0x10u64) != 0u64 || unix_type == 0x4000u64
+        if is_dir && (comp_size != 0u64 || uncomp_size != 0u64) {
+            return .Err(.InvalidArchive)
+        }
+        if uncomp_size > MAX_ARCHIVE_UNCOMPRESSED_BYTES
+            || total_uncompressed > MAX_ARCHIVE_UNCOMPRESSED_BYTES - uncomp_size
+        {
+            return .Err(.ArchiveTooLarge)
+        }
+        total_uncompressed += uncomp_size
+
+        if local_off + 30u64 > cd_offset || extract_u32_le(zip_bytes, local_off) != 0x04034b50u64 {
+            return .Err(.InvalidArchive)
+        }
+        let local_method = extract_u16_le(zip_bytes, local_off + 8u64)
+        let local_crc = extract_u32_le(zip_bytes, local_off + 14u64)
+        let local_comp = extract_u32_le(zip_bytes, local_off + 18u64)
+        let local_uncomp = extract_u32_le(zip_bytes, local_off + 22u64)
+        let local_name_len = extract_u16_le(zip_bytes, local_off + 26u64)
+        let local_extra_len = extract_u16_le(zip_bytes, local_off + 28u64)
+        if local_method != method || local_name_len != name_len {
+            return .Err(.InvalidArchive)
+        }
+        if (flags & 0x0008u64) == 0u64
+            && (local_crc != crc || local_comp != comp_size || local_uncomp != uncomp_size)
+        {
+            return .Err(.InvalidArchive)
+        }
+        let local_name_start = local_off + 30u64
+        if local_name_start + local_name_len + local_extra_len > cd_offset {
+            return .Err(.InvalidArchive)
+        }
+        let n: u64 = 0u64
+        while n < name_len {
+            if zip_bytes[local_name_start + n] != name_slice[n] {
+                return .Err(.InvalidArchive)
+            }
+            n += 1u64
+        }
+        let data_start = local_name_start + local_name_len + local_extra_len
+        if data_start > cd_offset || comp_size > cd_offset - data_start {
+            return .Err(.InvalidArchive)
+        }
+        entries.push(ArchiveEntryInfo {
+            name: name.clone()
+            is_dir
+            method
+            crc
+            compressed_offset: data_start
+            compressed_size: comp_size
+            uncompressed_size: uncomp_size
+        })
+        cursor += rec_len
+        idx += 1u64
+    }
+    if cursor != end_cd {
+        return .Err(.InvalidArchive)
+    }
+    .Ok(entries)
+}
+
+fn extract_entry_path(dest_dir: str, name: str, is_dir: bool) -> Result<str, UpdateError> {
+    let _ = is_dir
+    let trimmed = if name.ends_with("/") {
+        name[0..name.len() - 1u64].clone()
+    } else {
+        name.clone()
+    }
+    let path: str = dest_dir.clone()
+    for part in trimmed.split("/") {
+        if part.is_empty() {
+            return .Err(.UnsafeArchivePath)
+        }
+        path = join_path(path, part)
+    }
+    .Ok(path)
+}
+
+fn extract_decode_entry(zip_bytes: [u8], entry: ArchiveEntryInfo) -> Result<Vec<u8>, UpdateError> {
+    let start = entry.compressed_offset
+    let end = start + entry.compressed_size
+    let compressed = zip_bytes[start..end]
+    let decoded: Vec<u8> = if entry.method == 0u64 {
+        if entry.compressed_size != entry.uncompressed_size {
+            return .Err(.InvalidArchive)
+        }
+        let out = Vec.with_capacity<u8>(entry.uncompressed_size)
+        let j: u64 = 0u64
+        while j < compressed.len() {
+            out.push(compressed[j])
+            j += 1u64
+        }
+        out
+    } else {
+        let opts = std.compress.deflate.Options {
+            max_out: entry.uncompressed_size
+            max_blocks: std.compress.deflate.DEFAULT_MAX_BLOCKS
+            size_hint: entry.uncompressed_size
+        }
+        let inflated = std.compress.deflate.inflate(compressed, opts) catch {
+            std.compress.deflate.Error.OutputTooLarge => return .Err(.ArchiveTooLarge)
+            std.compress.deflate.Error.BlockLimit => return .Err(.ArchiveTooLarge)
+            std.compress.deflate.Error.Malformed => return .Err(.InvalidArchive)
+            std.compress.deflate.Error.Truncated => return .Err(.InvalidArchive)
+            std.compress.deflate.Error.ChecksumMismatch => return .Err(.InvalidArchive)
+            std.compress.deflate.Error.UnsupportedDictionary => return .Err(.InvalidArchive)
+        }
+        inflated
+    }
+    if decoded.len() != entry.uncompressed_size {
+        return .Err(.InvalidArchive)
+    }
+    if std.hash.crc32(decoded.view_of()).to_u64() != entry.crc {
+        return .Err(.InvalidArchive)
+    }
+    .Ok(decoded)
+}
+
+/// Extracts a ZIP archive into `dest_dir` after validating every entry path, type, size,
+/// compression method, CRC, and aggregate uncompressed size. Supports STORE and raw DEFLATE
+/// using only std code, identical on Linux and Windows (including under `std.sys.MemFs`).
+pub fn extract_zip_safe(zip_bytes: [u8], dest_dir: str) -> Result<ArchiveExtractResult, UpdateError> needs { std.sys.Fs } {
+    validate_local_path(dest_dir)?
+    let entries = extract_parse_entries(zip_bytes)?
+    std.sys.Fs.make_dir_all(dest_dir) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    let files_written: u64 = 0u64
+    let directories_created: u64 = 0u64
+    let bytes_written: u64 = 0u64
+    for entry in entries {
+        let path = extract_entry_path(dest_dir, entry.name, entry.is_dir)?
+        if entry.is_dir {
+            std.sys.Fs.make_dir_all(path) catch {
+                std.sys.IoError { .. } => return .Err(.IoFailed)
+            }
+            directories_created += 1u64
+        } else {
+            let decoded = extract_decode_entry(zip_bytes, entry)?
+            match std.path.parent_view(path) {
+                .Some(parent) => {
+                    let parent_owned = parent.to_owned()
+                    if !parent_owned.is_empty() && parent_owned != "." {
+                        std.sys.Fs.make_dir_all(parent_owned) catch {
+                            std.sys.IoError { .. } => return .Err(.IoFailed)
+                        }
+                    }
+                }
+                .None => {}
+            }
+            std.sys.Fs.write(path, decoded) catch {
+                std.sys.IoError { .. } => return .Err(.IoFailed)
+            }
+            files_written += 1u64
+            bytes_written += entry.uncompressed_size
+        }
+    }
+    .Ok(ArchiveExtractResult { files_written, directories_created, bytes_written })
+}

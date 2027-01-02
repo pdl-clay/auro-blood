@@ -19,6 +19,12 @@ pub enum Command {
         include_flatpak: bool,
         include_nsis: bool,
         include_msi: bool,
+        emit_update_manifest: Option<str>,
+        update_url: Option<str>,
+        update_key: Option<str>,
+        update_key_id: str,
+        update_channel: str,
+        update_notes: str,
     },
     Update { action: UpdateAction },
     Doctor { setup_gpu: bool },
@@ -93,6 +99,12 @@ fn parse_bundle_args(args: [str]) -> Command {
     let include_flatpak: bool = false
     let include_nsis: bool = false
     let include_msi: bool = false
+    let emit_update_manifest: Option<str> = .None
+    let update_url: Option<str> = .None
+    let update_key: Option<str> = .None
+    let update_key_id: str = "primary"
+    let update_channel: str = "stable"
+    let update_notes: str = ""
 
     let i: u64 = 1u64
     while i < args.len() {
@@ -148,6 +160,42 @@ fn parse_bundle_args(args: [str]) -> Command {
             }
             out_dir = args[i + 1u64].clone()
             i += 2u64
+        } else if arg == "--emit-update-manifest" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "bundle --emit-update-manifest (expected value)" }
+            }
+            emit_update_manifest = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--update-url" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "bundle --update-url (expected value)" }
+            }
+            update_url = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--update-key" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "bundle --update-key (expected value)" }
+            }
+            update_key = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--update-key-id" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "bundle --update-key-id (expected value)" }
+            }
+            update_key_id = args[i + 1u64].clone()
+            i += 2u64
+        } else if arg == "--update-channel" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "bundle --update-channel (expected value)" }
+            }
+            update_channel = args[i + 1u64].clone()
+            i += 2u64
+        } else if arg == "--update-notes" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "bundle --update-notes (expected value)" }
+            }
+            update_notes = args[i + 1u64].clone()
+            i += 2u64
         } else if arg.is_empty() || arg.starts_with("-") {
             return .Unknown { arg: arg.clone() }
         } else if !has_dir {
@@ -158,7 +206,7 @@ fn parse_bundle_args(args: [str]) -> Command {
             return .Unknown { arg: arg.clone() }
         }
     }
-    .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_flatpak, include_nsis, include_msi }
+    .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_flatpak, include_nsis, include_msi, emit_update_manifest, update_url, update_key, update_key_id, update_channel, update_notes }
 }
 
 @derive(Eq)
@@ -169,6 +217,8 @@ pub enum UpdateAction {
     Status { root: str, pubkey: Option<str> }
     Keygen { out: str, pubkey_out: Option<str> }
     Sign { manifest: str, key: str, out: str }
+    Check { feed: str, current: str, target: str, channel: str }
+    Download { feed: str, current: str, target: str, out_dir: str, pubkey: Option<str>, key_id: Option<str>, channel: str }
 }
 
 fn update_flag_value_valid(args: [str], i: u64) -> bool {
@@ -386,9 +436,130 @@ fn parse_update_sign_args(args: [str]) -> Command {
     .Update { action: .Sign { manifest: m, key: k, out: o } }
 }
 
+fn parse_update_check_args(args: [str]) -> Command {
+    let feed: Option<str> = .None
+    let current: Option<str> = .None
+    let target: Option<str> = .None
+    let channel: str = "stable"
+    let i: u64 = 2u64
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--current" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update check --current (expected value)" }
+            }
+            current = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--target" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update check --target (expected value)" }
+            }
+            target = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--channel" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update check --channel (expected value)" }
+            }
+            channel = args[i + 1u64].clone()
+            i += 2u64
+        } else if arg.is_empty() || arg.starts_with("-") || feed is .Some(_) {
+            return .Unknown { arg: arg.clone() }
+        } else {
+            feed = .Some(arg.clone())
+            i += 1u64
+        }
+    }
+    let f = match feed {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update check (expected: update check <feed-url-or-file> --current <ver> --target <triple> [--channel <ch>])" }
+    }
+    let c = match current {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update check --current (expected value)" }
+    }
+    let t = match target {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update check --target (expected value)" }
+    }
+    .Update { action: .Check { feed: f, current: c, target: t, channel } }
+}
+
+fn parse_update_download_args(args: [str]) -> Command {
+    let feed: Option<str> = .None
+    let current: Option<str> = .None
+    let target: Option<str> = .None
+    let out_dir: Option<str> = .None
+    let pubkey: Option<str> = .None
+    let key_id: Option<str> = .None
+    let channel: str = "stable"
+    let i: u64 = 2u64
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--current" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update download --current (expected value)" }
+            }
+            current = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--target" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update download --target (expected value)" }
+            }
+            target = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--out" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update download --out (expected value)" }
+            }
+            out_dir = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--pubkey" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update download --pubkey (expected value)" }
+            }
+            pubkey = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--key-id" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update download --key-id (expected value)" }
+            }
+            key_id = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--channel" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update download --channel (expected value)" }
+            }
+            channel = args[i + 1u64].clone()
+            i += 2u64
+        } else if arg.is_empty() || arg.starts_with("-") || feed is .Some(_) {
+            return .Unknown { arg: arg.clone() }
+        } else {
+            feed = .Some(arg.clone())
+            i += 1u64
+        }
+    }
+    let f = match feed {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update download (expected: update download <feed-url-or-file> --current <ver> --target <triple> --out <dir> [--pubkey <hex> --key-id <id>] [--channel <ch>])" }
+    }
+    let c = match current {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update download --current (expected value)" }
+    }
+    let t = match target {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update download --target (expected value)" }
+    }
+    let o = match out_dir {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update download --out (expected value)" }
+    }
+    .Update { action: .Download { feed: f, current: c, target: t, out_dir: o, pubkey, key_id, channel } }
+}
+
 fn parse_update_args(args: [str]) -> Command {
     if args.len() < 2u64 {
-        return .Unknown { arg: "update (expected: update verify|install|rollback|status|keygen|sign)" }
+        return .Unknown { arg: "update (expected: update verify|install|rollback|status|keygen|sign|check|download)" }
     }
     match args[1] {
         "verify" => parse_update_verify_args(args)
@@ -403,6 +574,8 @@ fn parse_update_args(args: [str]) -> Command {
         "status" => parse_update_status_args(args)
         "keygen" => parse_update_keygen_args(args)
         "sign" => parse_update_sign_args(args)
+        "check" => parse_update_check_args(args)
+        "download" => parse_update_download_args(args)
         other => .Unknown { arg: other.clone() }
     }
 }
@@ -1167,6 +1340,139 @@ struct BundleCliRequest {
     include_msi: bool
 }
 
+@derive(Eq)
+pub struct BundleUpdateOptions {
+    pub manifest_path: Option<str> = .None
+    pub url: Option<str> = .None
+    pub key_path: Option<str> = .None
+    pub key_id: str = "primary"
+    pub channel: str = "stable"
+    pub notes: str = ""
+}
+
+@derive(Eq)
+pub struct UpdateArtifactInfo {
+    pub manifest_path: str
+    pub app_name: str
+    pub version: str
+    pub target: str
+    pub artifact_path: str
+}
+
+struct BundleArtifactCandidate {
+    path: str
+}
+
+fn default_bundle_update_options() -> BundleUpdateOptions {
+    BundleUpdateOptions {
+        manifest_path: .None
+        url: .None
+        key_path: .None
+        key_id: "primary"
+        channel: "stable"
+        notes: ""
+    }
+}
+
+fn bundle_artifact_basename(path: str) -> str {
+    std.path.file_name(path) catch { std.NotFound { .. } => path.clone() }
+}
+
+fn select_update_artifact(candidates: [BundleArtifactCandidate], url: str) -> Option<BundleArtifactCandidate> {
+    if candidates.len() == 0u64 {
+        return .None
+    }
+    match auro_update.artifact_filename_from_url(url) {
+        .Some(wanted) => {
+            let i: u64 = 0u64
+            while i < candidates.len() {
+                if bundle_artifact_basename(candidates[i].path) == wanted {
+                    return .Some(candidates[i].clone())
+                }
+                i += 1u64
+            }
+        }
+        .None => {}
+    }
+    .Some(candidates[0].clone())
+}
+
+/// Computes the bundled artifact's size and BLAKE3, optionally signs its bytes, and atomically
+/// writes or merges the `latest.json` update feed.
+pub fn write_update_manifest_for_artifact(
+    artifact: UpdateArtifactInfo,
+    options: BundleUpdateOptions,
+    pub_date: str,
+) -> Result<str, auro_update.UpdateError> needs { std.sys.Fs } {
+    auro_update.validate_local_path(artifact.manifest_path)?
+    let url_option = options.url.clone()
+    let url = match url_option {
+        .Some(value) => value
+        .None => return .Err(.InvalidUrl)
+    }
+    auro_update.validate_update_url(url)?
+    let metadata = auro_update.FeedMetadata {
+        version: artifact.version.clone()
+        channel: options.channel.clone()
+        key_id: options.key_id.clone()
+        pub_date: pub_date.clone()
+        notes: options.notes.clone()
+    }
+    auro_update.validate_feed_metadata(metadata)?
+    let manifest_exists = std.sys.Fs.exists(artifact.manifest_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let existing: Option<str> = if manifest_exists {
+        let bytes = read_update_file(artifact.manifest_path, auro_update.MAX_FEED_BYTES)?
+        let text = std.text.from_utf8_slice(bytes.view_of()) catch {
+            std.Malformed { .. } => return .Err(.InvalidFeed)
+        }
+        .Some(text)
+    } else {
+        .None
+    }
+    let stat = std.sys.Fs.stat(artifact.artifact_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    if stat.len == 0u64 || stat.len > auro_update.MAX_ARTIFACT_BYTES {
+        return .Err(.InvalidArtifactSize)
+    }
+    let artifact_bytes = read_update_file(artifact.artifact_path, auro_update.MAX_ARTIFACT_BYTES)?
+    let blake3_hex = auro_update.hash_artifact_blake3_hex(artifact_bytes.view_of())
+    let key_option = options.key_path.clone()
+    let signature_hex = match key_option {
+        .Some(path) => {
+            let seed = read_update_key_seed(path)?
+            auro_update.sign_artifact_bytes(artifact_bytes.view_of(), seed)
+        }
+        .None => std.text.repeat("0", 128u64)
+    }
+    let release = auro_update.PlatformUpdateInput {
+        target: artifact.target.clone()
+        url
+        signature: signature_hex
+        blake3: blake3_hex
+        size: artifact_bytes.len()
+    }
+    let json = auro_update.upsert_feed_platform_for_app(
+        artifact.app_name,
+        existing,
+        metadata,
+        release,
+    )?
+    match std.path.parent_view(artifact.manifest_path) {
+        .Some(parent) => {
+            let parent_owned = parent.to_owned()
+            if !parent_owned.is_empty() && parent_owned != "." {
+                std.sys.Fs.make_dir_all(parent_owned) catch {
+                    std.sys.IoError { .. } => return .Err(.IoFailed)
+                }
+            }
+        }
+        .None => {}
+    }
+    std.sys.Fs.write_atomic(artifact.manifest_path, std.bytes.of_str(json).view_of()) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(json)
+}
+
 fn deb_target_supported(platform: std.os.Os, arch: Option<std.os.CpuArch>) -> bool {
     (platform is .Linux) && arch is .Some(.X86_64)
 }
@@ -1208,6 +1514,66 @@ fn report_bundle_error(err: auro_bundle.BundleError, windows: bool) needs { std.
 }
 
 fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let options = default_bundle_update_options()
+    run_bundle_with_update(move req, options, "", platform)
+}
+
+fn run_bundle_with_update(move req: BundleCliRequest, options: BundleUpdateOptions, pub_date: str, platform: std.os.Os) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let manifest_opt = options.manifest_path.clone()
+    match manifest_opt {
+        .Some(_) => {
+            let url_option = options.url.clone()
+            match url_option {
+                .Some(url) => {
+                    match auro_update.validate_update_url(url) {
+                        .Ok(()) => {}
+                        .Err(err) => {
+                            report_update_error(err)
+                            return 1u8
+                        }
+                    }
+                }
+                .None => {
+                    std.sys.Stdio.eprintln("error: --emit-update-manifest requires --update-url")
+                    return 1u8
+                }
+            }
+            let metadata = auro_update.FeedMetadata {
+                version: req.app_version.clone()
+                channel: options.channel.clone()
+                key_id: options.key_id.clone()
+                pub_date: pub_date.clone()
+                notes: options.notes.clone()
+            }
+            match auro_update.validate_feed_metadata(metadata) {
+                .Ok(()) => {}
+                .Err(err) => {
+                    report_update_error(err)
+                    return 1u8
+                }
+            }
+            let key_option = options.key_path.clone()
+            match key_option {
+                .Some(path) => {
+                    match read_update_key_seed(path) {
+                        .Ok(_) => {}
+                        .Err(err) => {
+                            report_update_error(err)
+                            return 1u8
+                        }
+                    }
+                }
+                .None => {}
+            }
+        }
+        .None => {
+            let url_option = options.url.clone()
+            if url_option is .Some(_) {
+                std.sys.Stdio.eprintln("error: --update-url requires --emit-update-manifest")
+                return 1u8
+            }
+        }
+    }
     let windows = platform is .Windows
     if req.include_deb {
         if !(platform is .Linux) {
@@ -1699,6 +2065,80 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
                 }
                 .None => {}
             }
+            let manifest_opt2 = options.manifest_path.clone()
+            match manifest_opt2 {
+                .Some(manifest_path) => {
+                    let candidates: Vec<BundleArtifactCandidate> = []
+                    match msi {
+                        .Some(m) => candidates.push(BundleArtifactCandidate { path: m.msi_path.clone() })
+                        .None => {}
+                    }
+                    match nsis {
+                        .Some(n) => candidates.push(BundleArtifactCandidate { path: n.installer_path.clone() })
+                        .None => {}
+                    }
+                    match installer {
+                        .Some(i) => candidates.push(BundleArtifactCandidate { path: i.installer_path.clone() })
+                        .None => {}
+                    }
+                    match appimage {
+                        .Some(a) => candidates.push(BundleArtifactCandidate { path: a.appimage_path.clone() })
+                        .None => {}
+                    }
+                    match flatpak {
+                        .Some(f) => candidates.push(BundleArtifactCandidate { path: f.flatpak_path.clone() })
+                        .None => {}
+                    }
+                    match deb {
+                        .Some(d) => candidates.push(BundleArtifactCandidate { path: d.deb_path.clone() })
+                        .None => {}
+                    }
+                    match rpm {
+                        .Some(r) => candidates.push(BundleArtifactCandidate { path: r.rpm_path.clone() })
+                        .None => {}
+                    }
+                    match arch_pkg {
+                        .Some(a) => candidates.push(BundleArtifactCandidate { path: a.pkg_path.clone() })
+                        .None => {}
+                    }
+                    candidates.push(BundleArtifactCandidate { path: out.archive_path.clone() })
+                    let url_option = options.url.clone()
+                    let url_value = match url_option {
+                        .Some(v) => v
+                        .None => ""
+                    }
+                    let selected = match select_update_artifact(candidates, url_value) {
+                        .Some(c) => c
+                        .None => {
+                            report_update_error(.IoFailed)
+                            return 1u8
+                        }
+                    }
+                    if options.key_path is .None {
+                        std.sys.Stdio.eprintln("warning: --emit-update-manifest without --update-key; artifact signature is zeroed")
+                    }
+                    let artifact_info = UpdateArtifactInfo {
+                        manifest_path: manifest_path.clone()
+                        app_name: out.manifest.app_name.clone()
+                        version: out.manifest.version.clone()
+                        target: out.manifest.target.clone()
+                        artifact_path: selected.path
+                    }
+                    match write_update_manifest_for_artifact(artifact_info, options, pub_date) {
+                        .Ok(_) => {
+                            std.sys.Stdio.write_out("  update-manifest: ${escape_env_value(manifest_path)}\n") catch { err => {
+                                std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                                return 1u8
+                            } }
+                        }
+                        .Err(err) => {
+                            report_update_error(err)
+                            return 1u8
+                        }
+                    }
+                }
+                .None => {}
+            }
             0u8
         }
         .Err(err) => {
@@ -1740,11 +2180,130 @@ fn update_error_label(err: auro_update.UpdateError) -> str {
         .TargetMismatch => "release target mismatch"
         .DowngradeBlocked { .. } => "downgrade blocked"
         .MissingPreviousVersion => "missing previous version"
+        .InvalidArchive => "invalid update archive"
+        .UnsafeArchivePath => "unsafe update archive path"
+        .ArchiveTooLarge => "update archive exceeds size limit"
+        .TooManyArchiveEntries => "update archive has too many entries"
+        .UnsupportedArchiveCompression => "unsupported update archive compression"
     }
 }
 
 fn report_update_error(err: auro_update.UpdateError) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("error: update failed (${update_error_label(err)})")
+}
+
+fn curl_program() -> str {
+    if std.os.target() is .Windows { "curl.exe" } else { "curl" }
+}
+
+/// Live HTTPS transport backed by the system `curl` binary (`curl.exe` on Windows).
+/// Uses strict protocol flags, a bounded max size, and a 30-second timeout; never follows
+/// redirects to non-HTTPS schemes.
+pub layer UpdateTransport.Curl: auro_update.UpdateTransport needs { std.sys.Fs, std.sys.Process } {
+    fn fetch_text(url: str, max_bytes: u64) -> Result<str, auro_update.UpdateError> {
+        match auro_update.validate_update_url(url) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
+        }
+        if max_bytes == 0u64 {
+            return .Err(.InvalidFeed)
+        }
+        let cmd = std.sys.Command {
+            args: [
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-filesize",
+                "${max_bytes}",
+                "--max-time",
+                "30",
+                url.clone(),
+            ]
+            ..std.sys.command(curl_program())
+        }
+        let out = std.sys.Process.run(cmd) catch {
+            std.sys.IoError { .. } => return .Err(.IoFailed)
+            std.sys.Nonzero { .. } => return .Err(.IoFailed)
+        }
+        if out.stdout.len() > max_bytes {
+            return .Err(.InvalidFeed)
+        }
+        .Ok(out.stdout.clone())
+    }
+
+    fn download_to_path(url: str, dest_path: str, max_bytes: u64) -> Result<auro_update.DownloadResult, auro_update.UpdateError> {
+        match auro_update.validate_update_url(url) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
+        }
+        match auro_update.validate_local_path(dest_path) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
+        }
+        if max_bytes == 0u64 {
+            return .Err(.InvalidArtifactSize)
+        }
+        match std.path.parent_view(dest_path) {
+            .Some(parent) => {
+                let parent_owned = parent.to_owned()
+                if !parent_owned.is_empty() && parent_owned != "." {
+                    std.sys.Fs.make_dir_all(parent_owned) catch {
+                        std.sys.IoError { .. } => return .Err(.IoFailed)
+                    }
+                }
+            }
+            .None => {}
+        }
+        let cmd = std.sys.Command {
+            args: [
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-filesize",
+                "${max_bytes}",
+                "--max-time",
+                "30",
+                "--output",
+                dest_path.clone(),
+                url.clone(),
+            ]
+            ..std.sys.command(curl_program())
+        }
+        let _ = std.sys.Process.run(cmd) catch {
+            std.sys.IoError { .. } => {
+                match try std.sys.Fs.remove(dest_path) {
+                    .Ok(()) => {}
+                    .Err(_) => {}
+                }
+                return .Err(.IoFailed)
+            }
+            std.sys.Nonzero { .. } => {
+                match try std.sys.Fs.remove(dest_path) {
+                    .Ok(()) => {}
+                    .Err(_) => {}
+                }
+                return .Err(.IoFailed)
+            }
+        }
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(dest_path, max_bytes) catch {
+            std.sys.IoError { .. } => return .Err(.IoFailed)
+        }
+        if bytes.len() > max_bytes {
+            return .Err(.InvalidArtifactSize)
+        }
+        let blake3 = auro_update.hash_artifact_blake3_hex(bytes.view_of())
+        .Ok(auro_update.DownloadResult { bytes_written: bytes.len(), blake3 })
+    }
 }
 
 fn read_update_file(path: str, max_bytes: u64) -> Result<Vec<u8>, auro_update.UpdateError> needs { std.sys.Fs } {
@@ -1967,6 +2526,125 @@ fn run_update_keygen(out_path: str, pubkey_out: Option<str>) -> u8 needs { std.s
     0u8
 }
 
+fn read_feed_file(path: str) -> Result<str, auro_update.UpdateError> needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    if info.len > auro_update.MAX_FEED_BYTES {
+        return .Err(.InvalidFeed)
+    }
+    let bytes = read_update_file(path, auro_update.MAX_FEED_BYTES)?
+    let text = std.text.from_utf8_slice(bytes.view_of()) catch {
+        std.Malformed { .. } => return .Err(.InvalidFeed)
+    }
+    .Ok(text)
+}
+
+pub fn check_update_source(
+    feed_source: str,
+    query: auro_update.UpdateQuery,
+) -> Result<auro_update.RemoteUpdateInfo, auro_update.UpdateError> needs { auro_update.UpdateTransport, std.sys.Fs } {
+    if feed_source.starts_with("https://") {
+        return auro_update.check_remote_update(feed_source, query)
+    }
+    if feed_source.contains("://") {
+        return .Err(.InvalidUrl)
+    }
+    let text = read_feed_file(feed_source)?
+    auro_update.check_feed_text(text, query)
+}
+
+pub fn download_update_source(
+    feed_source: str,
+    query: auro_update.UpdateQuery,
+    dest_dir: str,
+    keyring: [auro_update.TrustedKey],
+) -> Result<auro_update.DownloadUpdateOutcome, auro_update.UpdateError> needs { auro_update.UpdateTransport, std.sys.Fs } {
+    if feed_source.starts_with("https://") {
+        return auro_update.download_and_verify_update(feed_source, query, dest_dir, keyring)
+    }
+    if feed_source.contains("://") {
+        return .Err(.InvalidUrl)
+    }
+    let text = read_feed_file(feed_source)?
+    auro_update.download_and_verify_update_from_text(text, query, dest_dir, keyring)
+}
+
+fn run_update_check(feed_source: str, query: auro_update.UpdateQuery) -> u8 needs { auro_update.UpdateTransport, std.sys.Fs, std.sys.Stdio } {
+    let info = match check_update_source(feed_source, query) {
+        .Ok(value) => value
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    match info.decision {
+        .UpToDate { version } => {
+            std.sys.Stdio.write_out("up to date ${escape_env_value(version)}\n") catch { err => {
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write update output: ${err}"))
+                return 1u8
+            } }
+        }
+        .UpdateAvailable { current: from_version, next } => {
+            std.sys.Stdio.write_out("update available ${escape_env_value(from_version)} -> ${escape_env_value(next)}\n") catch { err => {
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write update output: ${err}"))
+                return 1u8
+            } }
+        }
+    }
+    0u8
+}
+
+fn run_update_download(
+    feed_source: str,
+    query: auro_update.UpdateQuery,
+    out_dir: str,
+    pubkey: Option<str>,
+    key_id: Option<str>,
+) -> u8 needs { auro_update.UpdateTransport, std.sys.Fs, std.sys.Stdio } {
+    let pubkey_opt = pubkey.clone()
+    let pubkey_hex = match pubkey_opt {
+        .Some(value) => value
+        .None => {
+            std.sys.Stdio.eprintln("error: update download requires --pubkey <64-hex>")
+            return 1u8
+        }
+    }
+    let key = match auro_update.parse_public_key_hex(pubkey_hex) {
+        .Ok(value) => value
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    let key_id_opt = key_id.clone()
+    let resolved_key_id = match key_id_opt {
+        .Some(value) => value
+        .None => auro_update.DEFAULT_KEY_ID.clone()
+    }
+    let keyring: [auro_update.TrustedKey] = [auro_update.TrustedKey { key_id: resolved_key_id, public_key: key }]
+    let outcome = match download_update_source(feed_source, query, out_dir, keyring) {
+        .Ok(value) => value
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    match outcome {
+        .UpToDate { version } => {
+            std.sys.Stdio.write_out("up to date ${escape_env_value(version)}\n") catch { err => {
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write update output: ${err}"))
+                return 1u8
+            } }
+        }
+        .Verified { artifact_path, version, .. } => {
+            std.sys.Stdio.write_out("downloaded ${escape_env_value(version)} -> ${escape_env_value(artifact_path)}\n") catch { err => {
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write update output: ${err}"))
+                return 1u8
+            } }
+        }
+    }
+    0u8
+}
+
 fn run_update_sign(manifest_path: str, key_path: str, out_path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let seed = match read_update_key_seed(key_path) {
         .Ok(v) => v
@@ -1996,7 +2674,7 @@ fn run_update_sign(manifest_path: str, key_path: str, out_path: str) -> u8 needs
     0u8
 }
 
-fn run_update(move action: UpdateAction) -> u8 needs { std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+fn run_update(move action: UpdateAction) -> u8 needs { auro_update.UpdateTransport, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     match action {
         .Verify { manifest, signature, pubkey } => run_update_verify(manifest, signature, pubkey)
         .Install { root, manifest, signature, pubkey, artifact, payload } => run_update_install(UpdateInstallRequest { root, manifest, signature, pubkey, artifact, payload })
@@ -2004,6 +2682,8 @@ fn run_update(move action: UpdateAction) -> u8 needs { std.sys.Fs, std.sys.Rando
         .Status { root, pubkey } => run_update_status(root, pubkey)
         .Keygen { out, pubkey_out } => run_update_keygen(out, pubkey_out)
         .Sign { manifest, key, out } => run_update_sign(manifest, key, out)
+        .Check { feed, current, target, channel } => run_update_check(feed, auro_update.UpdateQuery { current_version: current, target, channel })
+        .Download { feed, current, target, out_dir, pubkey, key_id, channel } => run_update_download(feed, auro_update.UpdateQuery { current_version: current, target, channel }, out_dir, pubkey, key_id)
     }
 }
 
@@ -2014,8 +2694,8 @@ fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("Commands:\n")?
     std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/hot/host)\n")?
     std.sys.Stdio.write_out("  dev [dir] [--watch]    Reload the native view on Linux; rebuild and restart on Windows\n")?
-    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz/.deb/.rpm/.pkg.tar.zst/.flatpak/AppImage or Windows x86_64 .zip/setup.exe/NSIS/MSI and .blake3 (--entry, --name, --app-version, --out, --wgpu, --deb, --rpm, --arch-pkg [Linux only], --appimage [Linux only], --flatpak [Linux only], --installer [Windows only], --nsis [Windows only], --msi [Windows only])\n")?
-    std.sys.Stdio.write_out("  update <action>        Verify, install, roll back, inspect, keygen, or sign release manifests (verify|install|rollback|status|keygen|sign)\n")?
+    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz/.deb/.rpm/.pkg.tar.zst/.flatpak/AppImage or Windows x86_64 .zip/setup.exe/NSIS/MSI and .blake3 (--entry, --name, --app-version, --out, --wgpu, --deb, --rpm, --arch-pkg [Linux only], --appimage [Linux only], --flatpak [Linux only], --installer [Windows only], --nsis [Windows only], --msi [Windows only], --emit-update-manifest <latest.json>, --update-url <https://...>, --update-key <seed-file>, --update-key-id <id>, --update-channel <stable|beta|nightly>, --update-notes <text>)\n")?
+    std.sys.Stdio.write_out("  update <action>        Verify, install, roll back, inspect, keygen, sign, check, or download updates (verify|install|rollback|status|keygen|sign|check|download)\n")?
     std.sys.Stdio.write_out("  doctor [--setup-gpu]   Inspect environment or install Linux wgpu-native v29 + wgpu-clang\n")?
     std.sys.Stdio.write_out("  version                Print Auro-Blood and pinned Blood versions\n")?
     std.sys.Stdio.write_out("  help                   Show this help message\n")?
@@ -2052,11 +2732,34 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
                 run_dev(dir)
             }
         }
-        .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_flatpak, include_nsis, include_msi } => {
+        .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_flatpak, include_nsis, include_msi, emit_update_manifest, update_url, update_key, update_key_id, update_channel, update_notes } => {
             let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_flatpak, include_nsis, include_msi }
-            run_bundle(move req, std.os.target())
+            let has_update = emit_update_manifest is .Some(_)
+                || update_url is .Some(_)
+                || update_key is .Some(_)
+                || update_key_id != "primary"
+                || update_channel != "stable"
+                || !update_notes.is_empty()
+            if !has_update {
+                run_bundle(move req, std.os.target())
+            } else {
+                let options = BundleUpdateOptions {
+                    manifest_path: emit_update_manifest
+                    url: update_url
+                    key_path: update_key
+                    key_id: update_key_id
+                    channel: update_channel
+                    notes: update_notes
+                }
+                let pub_date = std.time.format_rfc3339(std.sys.Clock.wall())
+                run_bundle_with_update(move req, options, pub_date, std.os.target())
+            }
         }
-        .Update { action } => run_update(move action),
+        .Update { action } => {
+            provide { auro_cli.UpdateTransport.Curl } {
+                run_update(move action)
+            }
+        }
         .Doctor { setup_gpu } => {
             if setup_gpu {
                 run_doctor_setup_gpu_for(std.os.target())
