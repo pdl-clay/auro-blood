@@ -1,6 +1,7 @@
 namespace auro_plugin_native
 
 const OUTPUT_BYTES: u64 = 4096
+pub const MAX_PLUGIN_PATH_BYTES: u64 = 4096u64
 
 extern service NativeLoader {
     fn format(path: std.ffi.CStr, input: [u8], mut out: [u8]) -> i32 = "auro_native_format"
@@ -11,10 +12,103 @@ fn report(message: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
+/// Maps the loader result code to a fixed, printable diagnostic.
+pub fn loader_error_message(code: i32) -> str {
+    match code {
+        -1 => "Could not load native plugin.",
+        -2 => "Missing native plugin export.",
+        -3 => "Incompatible native plugin ABI.",
+        -5 => "The native plugin host requires Linux with glibc or Windows.",
+        _ => "Invalid native plugin result.",
+    }
+}
+
+fn has_unsafe_path_scalar(path: str) -> bool {
+    for c in path.chars() {
+        let scalar: u32 = c
+        if scalar < 0x20u32 || scalar == 0x7fu32 || (scalar >= 0x80u32 && scalar <= 0x9fu32)
+            || scalar == 0x2028u32 || scalar == 0x2029u32
+            || (scalar >= 0x202au32 && scalar <= 0x202eu32)
+            || (scalar >= 0x2066u32 && scalar <= 0x2069u32) {
+            return true
+        }
+    }
+    false
+}
+
+fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 0x41u8 && b <= 0x5au8) || (b >= 0x61u8 && b <= 0x7au8)
+}
+
+fn ascii_lower(b: u8) -> u8 {
+    if b >= 0x41u8 && b <= 0x5au8 { b + 0x20u8 } else { b }
+}
+
+/// Absolute POSIX path to a shared object (`/.../*.so`), without traversal or controls.
+pub fn validate_linux_plugin_path(path: str) -> bool {
+    let n = path.len()
+    if n < 5u64 || n > MAX_PLUGIN_PATH_BYTES {
+        return false
+    }
+    if has_unsafe_path_scalar(path) || path.contains("..") {
+        return false
+    }
+    path.starts_with("/") && path.ends_with(".so")
+}
+
+/// Drive-letter absolute path to a Windows DLL (`C:\...\*.dll`), case-insensitive suffix.
+/// Rejects UNC (`\\server\share`), relative/drive-relative paths, traversal, stream
+/// colons, illegal filename characters, and controls/NUL.
+pub fn validate_windows_plugin_path(path: str) -> bool {
+    let n = path.len()
+    if n < 8u64 || n > MAX_PLUGIN_PATH_BYTES {
+        return false
+    }
+    if has_unsafe_path_scalar(path) || path.contains("..") {
+        return false
+    }
+    if !is_ascii_alpha(path.byte(0u64)) || path.byte(1u64) != 0x3au8 {
+        return false
+    }
+    let root_sep = path.byte(2u64)
+    if root_sep != 0x5cu8 && root_sep != 0x2fu8 {
+        return false
+    }
+    let i: u64 = 3u64
+    while i < n {
+        let b = path.byte(i)
+        if b == 0x3au8
+            || b == 0x2au8 || b == 0x3fu8 || b == 0x22u8
+            || b == 0x3cu8 || b == 0x3eu8 || b == 0x7cu8 {
+            return false
+        }
+        i += 1u64
+    }
+    if path.byte(n - 4u64) != 0x2eu8 {
+        return false
+    }
+    ascii_lower(path.byte(n - 3u64)) == 0x64u8
+        && ascii_lower(path.byte(n - 2u64)) == 0x6cu8
+        && ascii_lower(path.byte(n - 1u64)) == 0x6cu8
+}
+
+/// Validates the plugin path for the current target OS.
+pub fn validate_plugin_path(path: str) -> bool {
+    match std.os.target() {
+        .Linux => validate_linux_plugin_path(path),
+        .Windows => validate_windows_plugin_path(path),
+        _ => false,
+    }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.mem.Arena, NativeLoader } {
+        let supported = (std.os.target() is .Linux) || (std.os.target() is .Windows)
+        if !supported {
+            return report(loader_error_message(-5))
+        }
         let args = std.os.args()
-        if args.len() != 2 || !args[0].starts_with("/") {
+        if args.len() != 2 || !validate_plugin_path(args[0]) {
             return report("Usage: auro-plugin-native <absolute-plugin-path> <line>")
         }
         let path = std.ffi.CStr.from_str(args[0]) catch {
@@ -24,13 +118,7 @@ pub fn main() -> u8 {
         let buffer = out.slice_mut(0, OUTPUT_BYTES)
         let written = NativeLoader.format(path, args[1], mut buffer)
         if written <= 0 {
-            return report(match written {
-                -1 => "Could not load native plugin.",
-                -2 => "Missing native plugin export.",
-                -3 => "Incompatible native plugin ABI.",
-                -5 => "The native plugin host requires Linux with glibc.",
-                _ => "Invalid native plugin result.",
-            })
+            return report(loader_error_message(written))
         }
         let text = out.to_str_range(0, written.to_u64()) catch {
             std.Malformed { .. } => { return report("Invalid native plugin result: expected UTF-8.") },
