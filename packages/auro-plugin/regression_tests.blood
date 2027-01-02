@@ -21,3 +21,48 @@ test "REG-039: printable rejects line and paragraph separators" {
     assert !printable(marked_text("visible", 0x202eu32, "reordered"))
     assert !printable(marked_text("visible", 0x1bu32, "[2J"))
 }
+
+// REG-120: Windows plugin RPC requires drive-absolute executables and rejects UNC, relative, traversal, and control paths.
+test "REG-120: Windows plugin RPC path validation rejects relative, UNC, traversal, and non-executable paths" {
+    assert validate_windows_executable_path("C:\\plugins\\formatter.exe")
+    assert validate_windows_executable_path("D:\\auro plugins\\fmt.COM")
+    assert validate_windows_executable_path("c:/plugins/formatter.exe")
+    assert !validate_windows_executable_path("formatter.exe")
+    assert !validate_windows_executable_path(".\\formatter.exe")
+    assert !validate_windows_executable_path("C:formatter.exe")
+    assert !validate_windows_executable_path("C:\\plugins\\..\\formatter.exe")
+    assert !validate_windows_executable_path("C:\\plugins\\formatter.bat")
+    assert !validate_windows_executable_path("C:\\plugins\\formatter.dll")
+    assert !validate_windows_executable_path("\\\\server\\share\\formatter.exe")
+    assert !validate_windows_executable_path("//server/share/formatter.exe")
+    assert !validate_windows_executable_path("\\formatter.exe")
+    assert !validate_windows_executable_path("C:\\plugins\\fmt\0.exe")
+    assert !validate_windows_executable_path("C:\\plugins\\fmt\n.exe")
+    assert !validate_windows_executable_path("C:\\plugins\\fmt:stream.exe")
+    assert !validate_windows_executable_path("")
+    assert validate_linux_plugin_path("/tmp/auro/formatter")
+    assert !validate_linux_plugin_path("formatter")
+    assert !validate_linux_plugin_path("/tmp/../formatter")
+    assert !validate_linux_plugin_path("/tmp/format\0ter")
+}
+
+// REG-121: Windows RPC host scrubs the child environment to SYSTEMROOT and grants only log.input.
+test "REG-121: Windows plugin RPC env scrub, host selection, and method grants" {
+    match windows_scrubbed_env(.Some("C:\\Windows")) {
+        .Some(entries) => {
+            assert entries.len() == 1u64
+            assert entries[0] == "SYSTEMROOT=C:\\Windows"
+        }
+        .None => { assert false }
+    }
+    assert windows_scrubbed_env(.None) is .None
+    assert windows_scrubbed_env(.Some("")) is .None
+    assert windows_scrubbed_env(.Some("C:\\Win\ndows")) is .None
+    assert host_flavor(.Linux) is .Linux
+    assert host_flavor(.Windows) is .Windows
+    assert host_flavor(.MacOs) is .Unsupported
+    assert granted_method("log.input")
+    assert !granted_method("log.write")
+    assert !granted_method("fs.read")
+    assert !granted_method("")
+}

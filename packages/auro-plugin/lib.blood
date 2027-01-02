@@ -3,6 +3,7 @@ namespace auro_plugin
 const FRAME_BYTES: u64 = 8192
 const TIMEOUT_NS: u64 = 2_000_000_000
 const REQUESTS: u64 = 8
+pub const MAX_PLUGIN_PATH_BYTES: u64 = 4096u64
 
 extern service DescriptorFence {
     fn mark_for_exec() -> i32 = "auro_plugin_fence_fds"
@@ -33,6 +34,113 @@ struct DeniedReply {
 
 @derive(Copy)
 enum ProtocolError { Invalid, Timeout }
+
+@derive(Eq, Copy)
+pub enum PluginHostFlavor { Linux, Windows, Unsupported }
+
+pub fn host_flavor(os: std.os.Os) -> PluginHostFlavor {
+    match os {
+        .Linux => .Linux,
+        .Windows => .Windows,
+        _ => .Unsupported,
+    }
+}
+
+/// The only RPC method the host grants to an untrusted plugin.
+pub fn granted_method(method: str) -> bool {
+    method == "log.input"
+}
+
+fn has_unsafe_path_scalar(path: str) -> bool {
+    for c in path.chars() {
+        let scalar: u32 = c
+        if scalar < 0x20u32 || scalar == 0x7fu32 || (scalar >= 0x80u32 && scalar <= 0x9fu32)
+            || scalar == 0x2028u32 || scalar == 0x2029u32
+            || (scalar >= 0x202au32 && scalar <= 0x202eu32)
+            || (scalar >= 0x2066u32 && scalar <= 0x2069u32) {
+            return true
+        }
+    }
+    false
+}
+
+fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 0x41u8 && b <= 0x5au8) || (b >= 0x61u8 && b <= 0x7au8)
+}
+
+fn ascii_lower(b: u8) -> u8 {
+    if b >= 0x41u8 && b <= 0x5au8 { b + 0x20u8 } else { b }
+}
+
+fn is_windows_executable_suffix(path: str) -> bool {
+    let n = path.len()
+    if n < 4u64 || path.byte(n - 4u64) != 0x2eu8 {
+        return false
+    }
+    let a = ascii_lower(path.byte(n - 3u64))
+    let b = ascii_lower(path.byte(n - 2u64))
+    let c = ascii_lower(path.byte(n - 1u64))
+    (a == 0x65u8 && b == 0x78u8 && c == 0x65u8) // exe
+        || (a == 0x63u8 && b == 0x6fu8 && c == 0x6du8) // com
+}
+
+/// Absolute POSIX path to the plugin executable (no traversal, controls, or trailing slash).
+pub fn validate_linux_plugin_path(path: str) -> bool {
+    let n = path.len()
+    if n == 0u64 || n > MAX_PLUGIN_PATH_BYTES {
+        return false
+    }
+    if has_unsafe_path_scalar(path) || path.contains("..") || path.ends_with("/") {
+        return false
+    }
+    path.starts_with("/")
+}
+
+/// Drive-letter absolute Windows executable path (`.exe`/`.com`). Rejects UNC
+/// (`\\server\share`), relative/drive-relative paths, traversal, stream colons,
+/// illegal filename characters, and controls/NUL.
+pub fn validate_windows_executable_path(path: str) -> bool {
+    let n = path.len()
+    if n < 8u64 || n > MAX_PLUGIN_PATH_BYTES {
+        return false
+    }
+    if has_unsafe_path_scalar(path) || path.contains("..") {
+        return false
+    }
+    if !is_ascii_alpha(path.byte(0u64)) || path.byte(1u64) != 0x3au8 {
+        return false
+    }
+    let root_sep = path.byte(2u64)
+    if root_sep != 0x5cu8 && root_sep != 0x2fu8 {
+        return false
+    }
+    let i: u64 = 3u64
+    while i < n {
+        let b = path.byte(i)
+        if b == 0x3au8
+            || b == 0x2au8 || b == 0x3fu8 || b == 0x22u8
+            || b == 0x3cu8 || b == 0x3eu8 || b == 0x7cu8 {
+            return false
+        }
+        i += 1u64
+    }
+    is_windows_executable_suffix(path)
+}
+
+/// Builds the minimal Windows child environment: only `SYSTEMROOT`. `Command.env = .Some`
+/// replaces the entire environment, dropping USERPROFILE, APPDATA, PATH, tokens, and secrets.
+pub fn windows_scrubbed_env(system_root: Option<str>) -> Option<Vec<str>> {
+    let root = match system_root {
+        .Some(v) => v
+        .None => return .None,
+    }
+    if root.is_empty() || root.len() > 1024u64 || has_unsafe_path_scalar(root) {
+        return .None
+    }
+    let entries = Vec.with_capacity<str>(1u64)
+    entries.push("SYSTEMROOT=${root}")
+    .Some(entries)
+}
 
 fn remaining(start: u64) -> u64 fails { ProtocolError } {
     let elapsed = std.perf.now_ns() - start
@@ -98,7 +206,7 @@ fn exchange(mut child: std.sys.IoChild, line: str, start: u64) -> str needs { st
         let .Some(id) = frame.id else { fail .Invalid }
         let .Some(method) = move frame.method else { fail .Invalid }
         requests += 1
-        let reply = if method == "log.input" {
+        let reply = if granted_method(method) {
             std.json.encode(InputReply { id, value: line.clone() })
         } else {
             std.json.encode(DeniedReply { id })
@@ -106,6 +214,23 @@ fn exchange(mut child: std.sys.IoChild, line: str, start: u64) -> str needs { st
         let wire = "$reply\n"
         // One nonblocking write avoids buffering attacker-controlled stdout while replying.
         if child.write_some(wire)? != wire.len() { fail .Invalid }
+    }
+}
+
+fn run_session(move child: std.sys.IoChild, line: str, start: u64) -> bool needs { std.sys.Process, std.sys.Stdio } {
+    let output: Option<str> = try {
+        .Some(exchange(mut child, line, start)?)
+    } catch {
+        ProtocolError.Invalid => .None,
+        ProtocolError.Timeout => .None,
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+        std.json.Bad { .. } => .None,
+    }
+    child.abort()
+    let .Some(text) = move output else { return false }
+    std.sys.Stdio.write_out_or_broken_pipe("$text\n") catch {
+        std.sys.IoError { .. } => false,
     }
 }
 
@@ -129,32 +254,64 @@ fn serve(plugin: str, line: str) -> bool needs { std.sys.Process, std.sys.Stdio 
     let child = std.sys.spawn_io(cmd, options) catch {
         std.sys.IoError { .. } => { return false },
     }
-    let output: Option<str> = try {
-        .Some(exchange(mut child, line, start)?)
-    } catch {
-        ProtocolError.Invalid => .None,
-        ProtocolError.Timeout => .None,
-        std.sys.IoError { .. } => .None,
-        std.Malformed { .. } => .None,
-        std.json.Bad { .. } => .None,
+    run_session(move child, line, start)
+}
+
+// Windows has no Bubblewrap namespace sandbox in this path: the plugin runs as a
+// direct child with a scrubbed environment (SYSTEMROOT only) and the same bounded
+// stdio RPC. This is not an AppContainer or Job Object confinement boundary.
+fn serve_windows(plugin: str, line: str) -> bool needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let root = match std.sys.Env.var("SYSTEMROOT") {
+        .Some(value) => value
+        .None => match std.sys.Env.var("SystemRoot") {
+            .Some(value) => value
+            .None => return false,
+        },
     }
-    child.abort()
-    let .Some(text) = move output else { return false }
-    std.sys.Stdio.write_out_or_broken_pipe("$text\n") catch {
-        std.sys.IoError { .. } => false,
+    let env = match windows_scrubbed_env(.Some(root)) {
+        .Some(v) => v
+        .None => return false,
     }
+    let cmd = std.sys.command(plugin)
+    cmd.env = .Some(env)
+    cmd.timeout_ns = TIMEOUT_NS
+    let options = std.sys.SpawnOptions.piped()
+    options.own_group = false
+    options.stderr = .Null
+    let start = std.perf.now_ns()
+    let child = std.sys.spawn_io(cmd, options) catch {
+        std.sys.IoError { .. } => { return false },
+    }
+    run_session(move child, line, start)
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        if !(std.os.target() is .Linux) {
-            std.sys.Stdio.eprintln("The plugin RPC host requires Linux.")
+        let flavor = host_flavor(std.os.target())
+        if flavor is .Unsupported {
+            std.sys.Stdio.eprintln("The plugin RPC host requires Linux or Windows.")
             return 1
         }
         let args = std.os.args()
-        if args.len() != 2 || !args[0].starts_with("/") || args[1].len() > 512 {
+        if args.len() != 2 || args[1].len() > 512 {
             std.sys.Stdio.eprintln("Usage: auro-plugin <absolute-plugin-path> <line of up to 512 bytes>")
             return 1
+        }
+        let plugin_ok = if flavor is .Windows {
+            validate_windows_executable_path(args[0])
+        } else {
+            validate_linux_plugin_path(args[0])
+        }
+        if !plugin_ok {
+            std.sys.Stdio.eprintln("Usage: auro-plugin <absolute-plugin-path> <line of up to 512 bytes>")
+            return 1
+        }
+        if flavor is .Windows {
+            if !serve_windows(args[0], args[1]) {
+                std.sys.Stdio.eprintln("Plugin session failed: unsupported platform, invalid RPC, or abnormal exit.")
+                return 1
+            }
+            return 0
         }
         // Bubblewrap inherits non-CLOEXEC descriptors. Fence the CLI's inherited
         // handles before spawning it; the stdio pipes are wired by spawn_io.

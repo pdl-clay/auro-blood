@@ -6,5 +6,6 @@ Package {
         symbols: ["auro_native_format"]
         common: Link { c_sources: ["native_loader.c"] }
         linux: Link { libs: ["dl"] }
+        windows: Link { libs: ["kernel32"] }
     }
 }

@@ -1,0 +1,43 @@
+namespace auro_plugin_native
+
+// APPEND-ONLY REGRESSION SUITE (enforced by scripts/check-policy.py).
+// Never delete, rename, @skip, or weaken assertions here without the
+// `allow-regression-edit` PR label.
+
+// REG-118: Windows native plugins require an absolute drive-letter .dll path, never UNC or traversal.
+test "REG-118: Windows native plugin path validation rejects UNC, relative, traversal, and non-DLL paths" {
+    assert validate_windows_plugin_path("C:\\plugins\\format.dll")
+    assert validate_windows_plugin_path("D:\\auro\\plugins\\format.DLL")
+    assert validate_windows_plugin_path("c:/plugins/format.dll")
+    assert !validate_windows_plugin_path("format.dll")
+    assert !validate_windows_plugin_path(".\\format.dll")
+    assert !validate_windows_plugin_path("C:format.dll")
+    assert !validate_windows_plugin_path("C:\\plugins\\..\\format.dll")
+    assert !validate_windows_plugin_path("C:\\plugins\\format.so")
+    assert !validate_windows_plugin_path("\\\\server\\share\\format.dll")
+    assert !validate_windows_plugin_path("//server/share/format.dll")
+    assert !validate_windows_plugin_path("\\plugins\\format.dll")
+    assert !validate_windows_plugin_path("/plugins/format.dll")
+    assert !validate_windows_plugin_path("C:\\plugins\\format.dll\0")
+    assert !validate_windows_plugin_path("C:\\plugins\\format.dll\n")
+    assert !validate_windows_plugin_path("C:\\plugins\\fmt:stream.dll")
+    assert !validate_windows_plugin_path("C:\\plugins\\format*.dll")
+    assert !validate_windows_plugin_path("")
+}
+
+// REG-119: Linux keeps absolute .so validation and loader failure codes report accurate diagnostics.
+test "REG-119: native plugin host validates Linux .so paths and maps loader failures" {
+    assert validate_linux_plugin_path("/tmp/auro/format.so")
+    assert validate_linux_plugin_path("/usr/lib/plugins/format-1.so")
+    assert !validate_linux_plugin_path("format.so")
+    assert !validate_linux_plugin_path("./format.so")
+    assert !validate_linux_plugin_path("/tmp/../format.so")
+    assert !validate_linux_plugin_path("/tmp/format.dll")
+    assert !validate_linux_plugin_path("/tmp/format.so\0")
+    assert !validate_linux_plugin_path("/tmp/fmt\n.so")
+    assert loader_error_message(-1) == "Could not load native plugin."
+    assert loader_error_message(-2) == "Missing native plugin export."
+    assert loader_error_message(-3) == "Incompatible native plugin ABI."
+    assert loader_error_message(-5) == "The native plugin host requires Linux with glibc or Windows."
+    assert loader_error_message(-4) == "Invalid native plugin result."
+}
