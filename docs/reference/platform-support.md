@@ -96,6 +96,8 @@ On the **destination**, extract the `.tar.gz` and start `my-app.AppDir/AppRun`. 
 
 Pass `--appimage` to build `<app>-<version>-x86_64.AppImage` and its `.blake3` sidecar. The builder ensures `<app>.AppDir` contains `<app>.svg`, `.DirIcon`, and `Icon=<app>` in `<app>.desktop`, then runs `appimagetool` (or the `APPIMAGETOOL` env override) with `ARCH=x86_64`. `--appimage` requires Linux x86_64 and a local `appimagetool`; missing tools report an actionable archive error.
 
+Pass `--flatpak` to build `<app>-<version>-x86_64.flatpak` and its `.blake3` sidecar. The builder derives a three-segment reverse-DNS application ID (`org.auro.<sanitized>`), renders minimal-sandbox `[Application]`/`[Context]` metadata (Wayland/X11 sockets, DRI, IPC; no host filesystem or network access), stages `files/` plus exported desktop and scalable SVG icons, and runs `flatpak build-export` then `flatpak build-bundle` (or the `FLATPAK` env override) for x86_64. `--flatpak` requires Linux x86_64 and a local `flatpak`; missing tools report an actionable archive error.
+
 ### Linux preview release gate
 
 CI uses X11 under Xvfb with Mesa software Vulkan to open the extracted window, check the loaded library path, and enforce the idle PSS memory budget (`idle_pss_kb`). It also rejects a rendererless binary presented as a GPU bundle. To repeat the test for a preview, keep the smoke archive on the builder:

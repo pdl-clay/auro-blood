@@ -924,3 +924,102 @@ test "REG-096: MSI version mapping, GUID, XML escaping, WiX rendering, and build
         }
     }
 }
+
+// REG-100: Flatpak single-file bundle helpers, minimal sandbox metadata, .desktop entry, and build.
+test "REG-100: Flatpak filename, app ID, metadata, desktop entry, and build_linux_flatpak" {
+    let spec = base_spec()
+    assert flatpak_filename(spec) == .Ok("demo-app-0.1.0-alpha.1-x86_64.flatpak")
+    assert flatpak_app_id("demo-app") == .Ok("org.auro.demo_app")
+    assert flatpak_app_id("1demo") == .Ok("org.auro.App_1demo")
+    assert flatpak_app_id("") is .Err(.InvalidAppName)
+    assert flatpak_app_id("bad name") is .Err(.InvalidAppName)
+    let app_id = match flatpak_app_id(spec.app_name) {
+        .Ok(id) => id
+        .Err(_) => "org.auro.invalid"
+    }
+    match render_flatpak_metadata(spec, app_id) {
+        .Ok(meta) => {
+            assert meta.contains("[Application]\n")
+            assert meta.contains("name=org.auro.demo_app\n")
+            assert meta.contains("runtime=org.freedesktop.Platform/x86_64/24.08\n")
+            assert meta.contains("command=demo-app\n")
+            assert meta.contains("[Context]\n")
+            assert meta.contains("shared=ipc;\n")
+            assert meta.contains("sockets=wayland;fallback-x11;\n")
+            assert meta.contains("devices=dri;\n")
+            assert !meta.contains("--filesystem")
+            assert !meta.contains("network")
+        }
+        .Err(_) => assert false
+    }
+    match render_flatpak_desktop_entry(spec, app_id) {
+        .Ok(desktop) => {
+            assert desktop.contains("[Desktop Entry]\n")
+            assert desktop.contains("Type=Application\n")
+            assert desktop.contains("Name=Demo App\n")
+            assert desktop.contains("Exec=demo-app\n")
+            assert desktop.contains("Icon=org.auro.demo_app\n")
+            assert desktop.contains("Categories=Utility;\n")
+            assert desktop.contains("Terminal=false\n")
+        }
+        .Err(_) => assert false
+    }
+
+    let x86: Vec<u8> = [
+        0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8, 0x01u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x02u8, 0x00u8, 0x3eu8, 0x00u8,
+    ]
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/app/usr/bin")?
+        std.sys.Fs.write("/app/usr/bin/demo-app", x86)?
+        std.sys.write_text("/app/demo-app.desktop", "[Desktop Entry]\nType=Application\nName=Demo App\nExec=demo-app\nTerminal=false\n")?
+        std.sys.Fs.make_dir_all("/out")?
+        let name = "demo-app-0.1.0-alpha.1-x86_64.flatpak"
+        std.sys.Fs.write("/out/${name}", [0x46u8, 0x4cu8, 0x41u8, 0x54u8])?
+        match build_linux_flatpak(spec, "/app", "/out") {
+            .Ok(out) => {
+                assert out.flatpak_path.ends_with(name)
+                assert out.checksum_path == "${out.flatpak_path}.blake3"
+                assert out.archive_blake3.len() == 64u64
+                assert std.sys.Fs.read_text(out.checksum_path)? == "${out.archive_blake3}  ${name}\n"
+                assert !std.sys.Fs.exists("/out/.auro-flatpak-stage-demo-app")?
+            }
+            .Err(_) => assert false
+        }
+    }
+
+    let wgpu_spec = BundleSpec { include_wgpu: true, ..base_spec() }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/app/usr/bin")?
+        std.sys.Fs.make_dir_all("/app/usr/lib")?
+        std.sys.Fs.write("/app/usr/bin/demo-app", x86)?
+        std.sys.Fs.write("/app/usr/lib/libwgpu_native.so", [0x7fu8, 0x45u8, 0x4cu8, 0x46u8])?
+        std.sys.write_text("/app/demo-app.desktop", "[Desktop Entry]\nType=Application\nName=Demo App\nExec=demo-app\nTerminal=false\n")?
+        std.sys.Fs.make_dir_all("/out")?
+        let name = "demo-app-0.1.0-alpha.1-x86_64.flatpak"
+        std.sys.Fs.write("/out/${name}", [0x46u8, 0x4cu8, 0x41u8, 0x54u8])?
+        match build_linux_flatpak(wgpu_spec, "/app", "/out") {
+            .Ok(out) => {
+                assert out.flatpak_path.ends_with(name)
+                assert out.archive_blake3.len() == 64u64
+                assert !std.sys.Fs.exists("/out/.auro-flatpak-stage-demo-app")?
+            }
+            .Err(_) => assert false
+        }
+    }
+
+    provide { std.sys.MemFs, std.sys.Env.Test, BundleFailingProcess } {
+        std.sys.Fs.make_dir_all("/app/usr/bin")?
+        std.sys.Fs.write("/app/usr/bin/demo-app", x86)?
+        std.sys.Fs.make_dir_all("/out")?
+        match build_linux_flatpak(spec, "/app", "/out") {
+            .Ok(_) => assert false
+            .Err(err) => match err {
+                .ArchiveFailed { .. } => assert true
+                _ => assert false
+            }
+        }
+        assert !std.sys.Fs.exists("/out/.auro-flatpak-stage-demo-app")?
+    }
+}

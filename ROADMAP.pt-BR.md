@@ -67,7 +67,7 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 
 #### Trabalho de distribuição adiado
 
-- Formatos nativos: `.tar.gz`, `.deb` (`--deb`), `.rpm` (`--rpm`), `.pkg.tar.zst` (`--arch-pkg`) e AppImage (`--appimage` via `appimagetool`/`APPIMAGETOOL`) para Linux; `.zip` portátil, `setup.exe` autoextraível (`--installer`), NSIS (`--nsis` via `makensis`/`MAKENSIS`) e MSI (`--msi` via WiX v3 `candle.exe`/`light.exe`) para Windows estão disponíveis via `auro bundle`. `.app`/`.dmg` para macOS continuam adiados.
+- Formatos nativos: `.tar.gz`, `.deb` (`--deb`), `.rpm` (`--rpm`), `.pkg.tar.zst` (`--arch-pkg`), AppImage (`--appimage` via `appimagetool`/`APPIMAGETOOL`) e Flatpak em arquivo único (`--flatpak` via `flatpak`/`FLATPAK`) para Linux; `.zip` portátil, `setup.exe` autoextraível (`--installer`), NSIS (`--nsis` via `makensis`/`MAKENSIS`) e MSI (`--msi` via WiX v3 `candle.exe`/`light.exe`) para Windows estão disponíveis via `auro bundle`. `.app`/`.dmg` para macOS continuam adiados.
 - Validação em instalação limpa do Windows e hot reload no mesmo processo quando o Blood suportar a ligação da DLL convidada ao runtime do host.
 - Transporte de rede, automação de extração de arquivos e uma base criptográfica/TLS auditada para o `auro-update` continuam adiados; a criptografia do Blood `0.0.28` é pré-alpha/não auditada.
 

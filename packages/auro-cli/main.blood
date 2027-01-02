@@ -16,6 +16,7 @@ pub enum Command {
         include_arch_pkg: bool,
         include_installer: bool,
         include_appimage: bool,
+        include_flatpak: bool,
         include_nsis: bool,
         include_msi: bool,
     },
@@ -89,6 +90,7 @@ fn parse_bundle_args(args: [str]) -> Command {
     let include_arch_pkg: bool = false
     let include_installer: bool = false
     let include_appimage: bool = false
+    let include_flatpak: bool = false
     let include_nsis: bool = false
     let include_msi: bool = false
 
@@ -112,6 +114,9 @@ fn parse_bundle_args(args: [str]) -> Command {
             i += 1u64
         } else if arg == "--appimage" {
             include_appimage = true
+            i += 1u64
+        } else if arg == "--flatpak" {
+            include_flatpak = true
             i += 1u64
         } else if arg == "--nsis" {
             include_nsis = true
@@ -153,7 +158,7 @@ fn parse_bundle_args(args: [str]) -> Command {
             return .Unknown { arg: arg.clone() }
         }
     }
-    .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_nsis, include_msi }
+    .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_flatpak, include_nsis, include_msi }
 }
 
 @derive(Eq)
@@ -1157,6 +1162,7 @@ struct BundleCliRequest {
     include_arch_pkg: bool
     include_installer: bool
     include_appimage: bool
+    include_flatpak: bool
     include_nsis: bool
     include_msi: bool
 }
@@ -1253,6 +1259,16 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
             return 1u8
         }
     }
+    if req.include_flatpak {
+        if !(platform is .Linux) {
+            std.sys.Stdio.eprintln("error: --flatpak is Linux-only; build Flatpak bundles on Linux")
+            return 1u8
+        }
+        if !deb_target_supported(platform, std.os.host_arch_raw()) {
+            std.sys.Stdio.eprintln("error: --flatpak requires an x86_64 host")
+            return 1u8
+        }
+    }
     if req.include_nsis {
         if !(platform is .Windows) {
             std.sys.Stdio.eprintln("error: --nsis is Windows-only; build NSIS installers on Windows")
@@ -1332,6 +1348,22 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
             }
         }
     }
+    if req.include_flatpak {
+        match auro_bundle.flatpak_filename(spec) {
+            .Ok(_) => {}
+            .Err(err) => {
+                report_bundle_error(err, false)
+                return 1u8
+            }
+        }
+        match auro_bundle.flatpak_app_id(spec.app_name) {
+            .Ok(_) => {}
+            .Err(err) => {
+                report_bundle_error(err, false)
+                return 1u8
+            }
+        }
+    }
     let deb_spec: Option<auro_bundle.BundleSpec> = if req.include_deb {
         .Some(auro_bundle.BundleSpec {
             display_name: req.app_name.clone()
@@ -1381,6 +1413,18 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
         .None
     }
     let appimage_spec: Option<auro_bundle.BundleSpec> = if req.include_appimage {
+        .Some(auro_bundle.BundleSpec {
+            display_name: req.app_name.clone()
+            app_name: req.app_name.clone()
+            version: req.app_version.clone()
+            entry: req.entry.clone()
+            category: "Utility"
+            include_wgpu: req.include_wgpu
+        })
+    } else {
+        .None
+    }
+    let flatpak_spec: Option<auro_bundle.BundleSpec> = if req.include_flatpak {
         .Some(auro_bundle.BundleSpec {
             display_name: req.app_name.clone()
             app_name: req.app_name.clone()
@@ -1485,6 +1529,18 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
                 .Some(aispec) => {
                     match auro_bundle.build_linux_appimage(deb_out_dir, out.appdir_path, aispec) {
                         .Ok(a) => .Some(a)
+                        .Err(err) => {
+                            report_bundle_error(err, false)
+                            return 1u8
+                        }
+                    }
+                }
+                .None => .None
+            }
+            let flatpak: Option<auro_bundle.FlatpakOutput> = match flatpak_spec {
+                .Some(fspec) => {
+                    match auro_bundle.build_linux_flatpak(fspec, out.appdir_path, deb_out_dir) {
+                        .Ok(f) => .Some(f)
                         .Err(err) => {
                             report_bundle_error(err, false)
                             return 1u8
@@ -1598,6 +1654,19 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
                         return 1u8
                     } }
                     std.sys.Stdio.write_out("  appimage-sum: ${escape_env_value(a.checksum_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                }
+                .None => {}
+            }
+            match flatpak {
+                .Some(f) => {
+                    std.sys.Stdio.write_out("  flatpak:   ${escape_env_value(f.flatpak_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                    std.sys.Stdio.write_out("  flatpak-sum: ${escape_env_value(f.checksum_path)}\n") catch { err => {
                         std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                         return 1u8
                     } }
@@ -1945,7 +2014,7 @@ fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("Commands:\n")?
     std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/hot/host)\n")?
     std.sys.Stdio.write_out("  dev [dir] [--watch]    Reload the native view on Linux; rebuild and restart on Windows\n")?
-    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz/.deb/.rpm/.pkg.tar.zst/AppImage or Windows x86_64 .zip/setup.exe/NSIS/MSI and .blake3 (--entry, --name, --app-version, --out, --wgpu, --deb, --rpm, --arch-pkg [Linux only], --appimage [Linux only], --installer [Windows only], --nsis [Windows only], --msi [Windows only])\n")?
+    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz/.deb/.rpm/.pkg.tar.zst/.flatpak/AppImage or Windows x86_64 .zip/setup.exe/NSIS/MSI and .blake3 (--entry, --name, --app-version, --out, --wgpu, --deb, --rpm, --arch-pkg [Linux only], --appimage [Linux only], --flatpak [Linux only], --installer [Windows only], --nsis [Windows only], --msi [Windows only])\n")?
     std.sys.Stdio.write_out("  update <action>        Verify, install, roll back, inspect, keygen, or sign release manifests (verify|install|rollback|status|keygen|sign)\n")?
     std.sys.Stdio.write_out("  doctor [--setup-gpu]   Inspect environment or install Linux wgpu-native v29 + wgpu-clang\n")?
     std.sys.Stdio.write_out("  version                Print Auro-Blood and pinned Blood versions\n")?
@@ -1983,8 +2052,8 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
                 run_dev(dir)
             }
         }
-        .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_nsis, include_msi } => {
-            let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_nsis, include_msi }
+        .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_flatpak, include_nsis, include_msi } => {
+            let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_flatpak, include_nsis, include_msi }
             run_bundle(move req, std.os.target())
         }
         .Update { action } => run_update(move action),

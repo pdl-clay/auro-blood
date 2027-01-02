@@ -112,6 +112,7 @@ test "REG-022: parse_command handles bundle flags and rejects missing values or 
         include_arch_pkg: false
         include_installer: false
         include_appimage: false
+        include_flatpak: false
         include_nsis: false
         include_msi: false
     }
@@ -127,6 +128,7 @@ test "REG-022: parse_command handles bundle flags and rejects missing values or 
         include_arch_pkg: false
         include_installer: false
         include_appimage: false
+        include_flatpak: false
         include_nsis: false
         include_msi: false
     }
@@ -166,6 +168,7 @@ test "REG-024: cached wgpu headers alone do not make doctor or GPU bundling read
             include_arch_pkg: false
             include_installer: false
             include_appimage: false
+            include_flatpak: false
             include_nsis: false
             include_msi: false
         }
@@ -233,6 +236,7 @@ test "REG-038: parse_command accepts --deb and Windows rejects it before output"
             include_arch_pkg: false
             include_installer: false
             include_appimage: false
+            include_flatpak: false
             include_nsis: false
             include_msi: false
         }
@@ -286,6 +290,7 @@ test "REG-046: doctor, GPU setup, and bundle diagnostics escape HOME-derived pat
             include_arch_pkg: false
             include_installer: false
             include_appimage: false
+            include_flatpak: false
             include_nsis: false
             include_msi: false
         }
@@ -342,6 +347,7 @@ test "REG-049: Debian target check rejects non-Linux and non-x86_64 builds" {
             include_arch_pkg: false
             include_installer: false
             include_appimage: false
+            include_flatpak: false
             include_nsis: false
             include_msi: false
         }
@@ -467,6 +473,7 @@ test "REG-060: run_bundle rejects nonexistent project directory before creating 
             include_arch_pkg: false
             include_installer: false
             include_appimage: false
+            include_flatpak: false
             include_nsis: false
             include_msi: false
         }
@@ -754,6 +761,7 @@ test "REG-086: bundle --rpm and --arch-pkg parse flags and are rejected on Windo
             include_arch_pkg: false
             include_installer: false
             include_appimage: false
+            include_flatpak: false
             include_nsis: false
             include_msi: false
         }
@@ -773,6 +781,7 @@ test "REG-086: bundle --rpm and --arch-pkg parse flags and are rejected on Windo
             include_arch_pkg: true
             include_installer: false
             include_appimage: false
+            include_flatpak: false
             include_nsis: false
             include_msi: false
         }
@@ -808,6 +817,7 @@ test "REG-088: bundle --installer parses the flag and is rejected on Linux" {
             include_arch_pkg: false
             include_installer: true
             include_appimage: false
+            include_flatpak: false
             include_nsis: false
             include_msi: false
         }
@@ -934,6 +944,7 @@ test "REG-097: bundle --appimage/--nsis/--msi flags parse and gate by target" {
             include_arch_pkg: false
             include_installer: false
             include_appimage: true
+            include_flatpak: false
             include_nsis: false
             include_msi: false
         }
@@ -953,6 +964,7 @@ test "REG-097: bundle --appimage/--nsis/--msi flags parse and gate by target" {
             include_arch_pkg: false
             include_installer: false
             include_appimage: false
+            include_flatpak: false
             include_nsis: true
             include_msi: false
         }
@@ -972,11 +984,74 @@ test "REG-097: bundle --appimage/--nsis/--msi flags parse and gate by target" {
             include_arch_pkg: false
             include_installer: false
             include_appimage: false
+            include_flatpak: false
             include_nsis: false
             include_msi: true
         }
         assert run_bundle(move msi_req, .Linux) == 1u8
         assert !std.sys.Fs.exists("/dist-msi")?
         assert std.sys.Stdio.Capture.stderr_text()?.contains("--msi is Windows-only")
+    }
+}
+
+// REG-101: bundle --flatpak parses the flag and gates by Linux/x86_64 before output.
+test "REG-101: bundle --flatpak flag parses and gates by target before output" {
+    match parse_command(["bundle", "demo", "--flatpak"]) {
+        .Bundle { dir, include_flatpak, .. } => {
+            assert dir == "demo"
+            assert include_flatpak
+        }
+        _ => assert false
+    }
+    match parse_command(["bundle", "demo", "--flatpak", "--deb"]) {
+        .Bundle { include_flatpak, include_deb, .. } => {
+            assert include_flatpak
+            assert include_deb
+        }
+        _ => assert false
+    }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        let win_req = BundleCliRequest {
+            dir: "."
+            entry: "demo.main"
+            app_name: "demo"
+            app_version: auro_core.AURO_VERSION
+            out_dir: "/dist-flatpak"
+            include_wgpu: false
+            include_deb: false
+            include_rpm: false
+            include_arch_pkg: false
+            include_installer: false
+            include_appimage: false
+            include_flatpak: true
+            include_nsis: false
+            include_msi: false
+        }
+        assert run_bundle(move win_req, .Windows) == 1u8
+        assert !std.sys.Fs.exists("/dist-flatpak")?
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--flatpak is Linux-only")
+    }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        let linux_req = BundleCliRequest {
+            dir: "/missing-flatpak-project"
+            entry: "demo.main"
+            app_name: "demo"
+            app_version: auro_core.AURO_VERSION
+            out_dir: "/dist-flatpak-linux"
+            include_wgpu: false
+            include_deb: false
+            include_rpm: false
+            include_arch_pkg: false
+            include_installer: false
+            include_appimage: false
+            include_flatpak: true
+            include_nsis: false
+            include_msi: false
+        }
+        assert run_bundle(move linux_req, .Linux) == 1u8
+        assert !std.sys.Fs.exists("/dist-flatpak-linux")?
+        let linux_diag = std.sys.Stdio.Capture.stderr_text()?
+        assert !linux_diag.contains("--flatpak is Linux-only")
+        assert linux_diag.contains("project directory '/missing-flatpak-project' does not exist")
     }
 }

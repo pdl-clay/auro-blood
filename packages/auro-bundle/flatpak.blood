@@ -1,0 +1,285 @@
+namespace auro_bundle
+
+pub struct FlatpakOutput {
+    pub flatpak_path: str
+    pub checksum_path: str
+    pub archive_blake3: str
+}
+
+pub const FLATPAK_RUNTIME: str = "org.freedesktop.Platform/x86_64/24.08"
+
+pub fn flatpak_filename(spec: BundleSpec) -> Result<str, BundleError> {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    .Ok("${spec.app_name}-${spec.version}-x86_64.flatpak")
+}
+
+/// Derives a valid three-segment reverse-DNS Flatpak Application ID from `app_name`.
+pub fn flatpak_app_id(app_name: str) -> Result<str, BundleError> {
+    if !is_valid_app_name(app_name) {
+        return .Err(.InvalidAppName)
+    }
+    let first = app_name.byte(0u64)
+    let needs_prefix = !((first >= 0x61u8 && first <= 0x7au8) || (first >= 0x41u8 && first <= 0x5au8) || first == 0x5fu8)
+    let out = std.text.Builder.with_capacity(app_name.len() + 16u64)
+    out.push_str("org.auro.")
+    if needs_prefix {
+        out.push_str("App_")
+    }
+    for c in app_name.chars() {
+        let scalar: u32 = c
+        if scalar == 0x2du32 {
+            out.push_byte(0x5fu8)
+        } else {
+            out.push_char(c)
+        }
+    }
+    .Ok(out.finish())
+}
+
+fn is_valid_flatpak_app_id(app_id: str) -> bool {
+    let n = app_id.len()
+    if n == 0u64 {
+        return false
+    }
+    let segs: u32 = 1u32
+    let i: u64 = 0u64
+    while i < n {
+        let b = app_id.byte(i)
+        if b == 0x2eu8 {
+            if i == 0u64 || i + 1u64 >= n || app_id.byte(i - 1u64) == 0x2eu8 {
+                return false
+            }
+            segs += 1u32
+        } else if b == 0x2du8 {
+            return false
+        } else if !((b >= 0x61u8 && b <= 0x7au8)
+            || (b >= 0x41u8 && b <= 0x5au8)
+            || (b >= 0x30u8 && b <= 0x39u8)
+            || b == 0x5fu8)
+        {
+            return false
+        }
+        i += 1u64
+    }
+    if segs < 3u32 {
+        return false
+    }
+    let last = app_id.byte(n - 1u64)
+    if last == 0x2du8 {
+        return false
+    }
+    true
+}
+
+pub fn render_flatpak_metadata(spec: BundleSpec, app_id: str) -> Result<str, BundleError> {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    if !is_valid_flatpak_app_id(app_id) {
+        return .Err(.InvalidAppName)
+    }
+    .Ok("[Application]\nname=${app_id}\nruntime=${FLATPAK_RUNTIME}\ncommand=${spec.app_name}\n\n[Context]\nshared=ipc;\nsockets=wayland;fallback-x11;\ndevices=dri;\n")
+}
+
+pub fn render_flatpak_desktop_entry(spec: BundleSpec, app_id: str) -> Result<str, BundleError> {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    if !is_valid_flatpak_app_id(app_id) {
+        return .Err(.InvalidAppName)
+    }
+    let name = escape_desktop_name(spec.display_name)
+    .Ok("[Desktop Entry]\nType=Application\nName=${name}\nExec=${spec.app_name}\nIcon=${app_id}\nCategories=${spec.category};\nTerminal=false\n")
+}
+
+fn render_flatpak_launcher(app_name: str) -> str {
+    "#!/bin/sh\nexec /app/lib/${app_name}/bin/${app_name} \"$$@\"\n"
+}
+
+fn set_flatpak_mode(path: str, mode: str) -> Result<(), BundleError> needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        args: [mode.clone(), path.clone()]
+        ..std.sys.command("chmod")
+    }
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+        std.sys.Nonzero { .. } => return .Err(.IoFailed)
+    }
+    .Ok(())
+}
+
+fn run_flatpak_tool(tool: str, args: Vec<str>) -> Result<(), BundleError> needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        args: args.clone()
+        ..std.sys.command(tool)
+    }
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed { detail: "flatpak not found; install flatpak or set FLATPAK" })
+        std.sys.Nonzero { output } => return .Err(.ArchiveFailed { detail: output.stderr })
+    }
+    .Ok(())
+}
+
+fn ensure_flatpak_dir(path: str) -> Result<(), BundleError> needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    .Ok(())
+}
+
+fn write_flatpak_file(path: str, content: str) -> Result<(), BundleError> needs { std.sys.Fs } {
+    std.sys.write_text(path, content) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    .Ok(())
+}
+
+fn build_flatpak_staged(out: str, stage: str, appdir: str, spec: BundleSpec) -> Result<FlatpakOutput, BundleError> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let app_id = match flatpak_app_id(spec.app_name) {
+        .Ok(id) => id
+        .Err(err) => return .Err(err)
+    }
+    let metadata = match render_flatpak_metadata(spec, app_id) {
+        .Ok(text) => text
+        .Err(err) => return .Err(err)
+    }
+    let desktop = match render_flatpak_desktop_entry(spec, app_id) {
+        .Ok(text) => text
+        .Err(err) => return .Err(err)
+    }
+    let bin_src = std.path.join(appdir, "usr/bin/${spec.app_name}")
+    let bin_bytes = std.sys.Fs.read(bin_src) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    if bin_bytes.len() == 0u64 {
+        return .Err(.EmptyBinary)
+    }
+    if !is_x86_64_elf(bin_bytes.view_of()) {
+        return .Err(.UnsupportedTarget)
+    }
+    let wgpu_bytes: Option<Vec<u8>> = .None
+    if spec.include_wgpu {
+        let lib_src = std.path.join(appdir, "usr/lib/libwgpu_native.so")
+        let bytes = std.sys.Fs.read(lib_src) catch {
+            std.sys.IoError { .. } => return .Err(.IoFailed)
+        }
+        if bytes.len() == 0u64 {
+            return .Err(.EmptyBinary)
+        }
+        wgpu_bytes = .Some(bytes)
+    }
+
+    let app_root = std.path.join(stage, "app")
+    let files_dir = std.path.join(app_root, "files")
+    let files_bin = std.path.join(files_dir, "bin")
+    let files_share = std.path.join(files_dir, "share")
+    let apps_dir = std.path.join(files_share, "applications")
+    let icons_dir = std.path.join(files_share, "icons")
+    let hicolor_dir = std.path.join(icons_dir, "hicolor")
+    let scalable_dir = std.path.join(hicolor_dir, "scalable")
+    let scalable_apps = std.path.join(scalable_dir, "apps")
+    let export_share = std.path.join(app_root, "export/share")
+    let export_apps = std.path.join(export_share, "applications")
+    let export_icons = std.path.join(export_share, "icons")
+    let export_hicolor = std.path.join(export_icons, "hicolor")
+    let export_scalable = std.path.join(export_hicolor, "scalable")
+    let export_scalable_apps = std.path.join(export_scalable, "apps")
+
+    ensure_flatpak_dir(app_root)?
+    ensure_flatpak_dir(files_bin)?
+    ensure_flatpak_dir(apps_dir)?
+    ensure_flatpak_dir(scalable_apps)?
+    ensure_flatpak_dir(export_apps)?
+    ensure_flatpak_dir(export_scalable_apps)?
+
+    write_flatpak_file(std.path.join(app_root, "metadata"), metadata)?
+    write_flatpak_file(std.path.join(apps_dir, "${app_id}.desktop"), desktop)?
+    write_flatpak_file(std.path.join(export_apps, "${app_id}.desktop"), desktop)?
+    let svg = render_default_appimage_svg(spec.app_name)
+    write_flatpak_file(std.path.join(scalable_apps, "${app_id}.svg"), svg)?
+    write_flatpak_file(std.path.join(export_scalable_apps, "${app_id}.svg"), svg)?
+
+    let staged_bin = std.path.join(files_bin, spec.app_name)
+    if spec.include_wgpu {
+        let lib_root = std.path.join(files_dir, "lib")
+        let app_lib_root = std.path.join(lib_root, spec.app_name)
+        let payload_bin_dir = std.path.join(app_lib_root, "bin")
+        let payload_lib_dir = std.path.join(app_lib_root, "lib")
+        ensure_flatpak_dir(payload_bin_dir)?
+        ensure_flatpak_dir(payload_lib_dir)?
+        let payload_bin = std.path.join(payload_bin_dir, spec.app_name)
+        std.sys.Fs.write(payload_bin, bin_bytes) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+        set_flatpak_mode(payload_bin, "0755")?
+        match wgpu_bytes {
+            .Some(bytes) => {
+                let lib_path = std.path.join(payload_lib_dir, "libwgpu_native.so")
+                std.sys.Fs.write(lib_path, bytes) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+                set_flatpak_mode(lib_path, "0644")?
+            }
+            .None => {}
+        }
+        let launcher = render_flatpak_launcher(spec.app_name)
+        write_flatpak_file(staged_bin, launcher)?
+        set_flatpak_mode(staged_bin, "0755")?
+    } else {
+        std.sys.Fs.write(staged_bin, bin_bytes) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+        set_flatpak_mode(staged_bin, "0755")?
+    }
+
+    let repo = std.path.join(stage, "repo")
+    ensure_flatpak_dir(repo)?
+    let name = flatpak_filename(spec)?
+    let flatpak_path = std.path.join(out, name)
+    let tool = match std.sys.Env.var("FLATPAK") {
+        .Some(value) => {
+            if value.is_empty() {
+                "flatpak"
+            } else {
+                value.clone()
+            }
+        }
+        .None => "flatpak"
+    }
+    let export_args: Vec<str> = ["build-export", "--arch=x86_64", repo.clone(), app_root.clone(), "stable"]
+    run_flatpak_tool(tool, export_args)?
+    let bundle_args: Vec<str> = ["build-bundle", "--arch=x86_64", repo, flatpak_path.clone(), app_id, "stable"]
+    run_flatpak_tool(tool, bundle_args)?
+
+    let image_bytes = std.sys.Fs.read(flatpak_path) catch {
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed { detail: "flatpak did not produce the Flatpak bundle output" })
+    }
+    if image_bytes.len() == 0u64 {
+        return .Err(.ArchiveFailed { detail: "flatpak produced an empty Flatpak bundle" })
+    }
+    let archive_blake3 = hash_bytes_blake3_hex(image_bytes.view_of())
+    let checksum_path = "${flatpak_path}.blake3"
+    std.sys.write_text(checksum_path, "${archive_blake3}  ${name}\n") catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(FlatpakOutput { flatpak_path, checksum_path, archive_blake3 })
+}
+
+/// Builds a Linux x86_64 single-file Flatpak bundle via `flatpak` (or `FLATPAK`) and writes a BLAKE3 sidecar.
+pub fn build_linux_flatpak(spec: BundleSpec, appdir: str, out_dir: str) -> Result<FlatpakOutput, BundleError> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let out = std.sys.Fs.resolve(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let appdir_abs = std.sys.Fs.resolve(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let stage = std.path.join(out, ".auro-flatpak-stage-${spec.app_name}")
+    let stage_exists = std.sys.Fs.exists(stage) catch { std.sys.IoError { .. } => false }
+    if stage_exists {
+        std.sys.Fs.remove_tree(stage) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    }
+    std.sys.Fs.create_dir(stage) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let result = build_flatpak_staged(out, stage, appdir_abs, spec)
+    std.sys.Fs.remove_tree(stage) catch { std.sys.IoError { .. } => {
+        if result is .Ok(_) {
+            return .Err(.IoFailed)
+        }
+    } }
+    result
+}

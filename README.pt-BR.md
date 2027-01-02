@@ -49,7 +49,7 @@ O `pkg/ui` do Blood já entrega um renderer acelerado por GPU, widgets (`ui.kit`
 - **Sem servidor `dev` com hot reload pronto:** o Blood fornece `--export-rt`, `--emit dylib`, `std.hot` e `pkg/watch` como primitivas de baixo nível, não como um loop pronto de salvar-e-ver.
 - **Setup manual de GPU no Linux:** compilar um app `pkg/ui` no Linux hoje exige baixar o `wgpu-native v29` manualmente e criar um wrapper `BLOOD_CC` para o Clang.
 - **Integração de desktop incompleta:** o `ui.desktop` hoje é um stub `Unsupported` no Linux (sem diálogos de arquivo, notificações ou keychain).
-- **Lacunas no ecossistema de pacotes nativos:** `.app`/`.dmg` para macOS e um pipeline de atualização totalmente auditado continuam fora do escopo atual; o Auro-Blood cobre Linux `.tar.gz`/`.deb`/`.rpm`/`.pkg.tar.zst`/`.AppImage` e Windows `.zip`/`setup.exe` autoextraível/NSIS/MSI.
+- **Lacunas no ecossistema de pacotes nativos:** `.app`/`.dmg` para macOS e um pipeline de atualização totalmente auditado continuam fora do escopo atual; o Auro-Blood cobre Linux `.tar.gz`/`.deb`/`.rpm`/`.pkg.tar.zst`/`.AppImage`/`.flatpak` e Windows `.zip`/`setup.exe` autoextraível/NSIS/MSI.
 
 O Auro-Blood resolve exatamente essa camada, sem forkear o `pkg/ui`.
 
@@ -111,7 +111,7 @@ blood lint
 blood run auro_cli.main -- doctor
 ```
 
-Para distribuir um app GPU no Linux x86_64, siga o [guia de empacotamento GPU](docs/reference/platform-support.md#bundle-a-linux-gpu-app). O destino precisa das bibliotecas gráficas e do driver do sistema, mas não do Blood nem de uma instalação separada do wgpu-native. Adicione `--deb`, `--rpm`, `--arch-pkg` ou `--appimage` ao `auro bundle` para também gerar pacotes instaláveis Debian (`.deb`), RPM (`.rpm`), Arch Linux (`.pkg.tar.zst`) ou AppImage com sidecars `.blake3`.
+Para distribuir um app GPU no Linux x86_64, siga o [guia de empacotamento GPU](docs/reference/platform-support.md#bundle-a-linux-gpu-app). O destino precisa das bibliotecas gráficas e do driver do sistema, mas não do Blood nem de uma instalação separada do wgpu-native. Adicione `--deb`, `--rpm`, `--arch-pkg`, `--appimage` ou `--flatpak` ao `auro bundle` para também gerar pacotes instaláveis Debian (`.deb`), RPM (`.rpm`), Arch Linux (`.pkg.tar.zst`), AppImage ou Flatpak em arquivo único com sidecars `.blake3`.
 
 No Windows x86_64, veja [desenvolvimento e ZIPs portáteis](docs/reference/platform-support.md#develop-and-bundle-on-windows). Passe `--installer`, `--nsis` ou `--msi` para também gerar um instalador `.exe` autoextraível, instalador NSIS ou instalador MSI com sidecars `.blake3`; o `auro dev --watch` recompila e reinicia o processo em vez de recarregá-lo no mesmo processo.
 
