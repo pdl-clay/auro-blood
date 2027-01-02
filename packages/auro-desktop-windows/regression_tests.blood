@@ -79,3 +79,12 @@ fn remove_fixture(target: [u16]) needs { windows_sys_crypto.Advapi32 } {
         target, windows_sys_crypto.win32.security.credentials.CRED_TYPE_GENERIC, 0u32,
     )
 }
+
+// REG-071: Windows credential components reject whitespace-only names while preserving interior spaces.
+test "REG-071: Windows keychain rejects whitespace-only components" {
+    assert credential_target("   ", "svc", "acct") is .Err(.InvalidArgument)
+    assert credential_target("app", "   ", "acct") is .Err(.InvalidArgument)
+    assert credential_target("app", "svc", "  ") is .Err(.InvalidArgument)
+    assert credential_target("my app", "my svc", "my acct") is .Ok(_)
+    assert decode_credential_blob(std.bytes.of_str(" ç ").view_of()) == .Ok(" ç ")
+}

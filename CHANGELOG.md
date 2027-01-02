@@ -9,6 +9,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Docs
+- Refreshed the bilingual README benchmark table (EN/PT-BR) with directly measured same-machine 2027-01-02 comparisons of the minimal Counter + Dark/Light app across Electron `45.8.3`, Tauri v2 `2.13.1`, and Auro-Blood `pkg/ui` (package sizes, idle full-tree PSS RAM, cold start, and Blood warm-loop timings).
 - Synchronized the bilingual root documentation with the implemented codebase: Linux (`x86_64`) and Windows (`x86_64`) first-class platform wording, accurate architecture diagram (`auro-cli` commands and `auro-desktop` layers), honest Phase 1/Phase 2 roadmap scope and deferred work, contributor verification gates and append-only regression suites, plus refreshed technical specs, AI indexes, and static docs portal.
 
 ### Added
@@ -68,6 +69,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - `auro-bundle` builders now verify that `project_dir` is an existing directory before creating `out_dir`, and a missing Windows `tar.exe` reports actionable bsdtar/`PATH` guidance; `REG-065`.
 - `auro doctor` now adapts output on Windows with `windows-x86_64` and Direct3D 12 guidance instead of Linux-only Wayland/wgpu-native hints, and Windows dev build/app startup I/O failures report actionable diagnostics; `REG-066`, `REG-067`.
 - `auro-core` now rejects whitespace-only `AppConfig` `name` and `title` values; `REG-068`.
+- `auro-bundle` `stage_appdir` validates an empty wgpu library before removing an existing AppDir; `auro-desktop` and `auro-desktop-windows` reject option-like or whitespace-only keychain service/account names; Linux `auro dev` build/run I/O failures now report actionable `PATH`/executable guidance matching Windows; `REG-069`–`REG-072`.
 - `auro new` now refuses existing non-empty directories before creating or overwriting any files, while existing empty and nonexistent directories still scaffold; `new` and `dev` reject dash-prefixed option-like directory arguments; `REG-057`, `REG-058`.
 - Linux bundle staging removes any pre-existing `<app>.AppDir` before staging so stale files cannot enter new archives; `auro bundle` rejects missing/non-directory projects before creating `--out`, and Linux/Windows build process I/O failures now report actionable detail; `REG-059`, `REG-060`.
 - `auro doctor` resolves the managed wgpu-native cache from non-empty `XDG_CACHE_HOME` before `$HOME`, warns separately when `BLOOD_CC` is not a regular file without changing the escaped `BLOOD_CC:` line, and `doctor --setup-gpu` rejects Windows with a Linux-only error; `REG-061`, `REG-062`, `REG-063`.

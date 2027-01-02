@@ -478,7 +478,7 @@ fn build_host(dir: str) -> u8 needs { std.sys.Process, std.sys.Stdio } {
     }
     let _ = std.sys.Process.run(host_cmd) catch {
         std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("error: host build I/O failed")
+            std.sys.Stdio.eprintln("error: could not start host build; check that blood is on PATH")
             return 1u8
         }
         std.sys.Nonzero { output } => {
@@ -499,7 +499,7 @@ fn build_and_run_gen(dir: str, gen: u64) -> u8 needs { std.sys.Process, std.sys.
     }
     let _ = std.sys.Process.run(guest_cmd) catch {
         std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("error: guest dylib build I/O failed")
+            std.sys.Stdio.eprintln("error: could not start guest dylib build; check that blood is on PATH")
             return 1u8
         }
         std.sys.Nonzero { output } => {
@@ -520,7 +520,7 @@ fn build_and_run_gen(dir: str, gen: u64) -> u8 needs { std.sys.Process, std.sys.
 
     let out_opt: Option<std.sys.Output> = try { .Some(std.sys.Process.run(run_cmd)?) } catch {
         std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("error: host run I/O failed")
+            std.sys.Stdio.eprintln("error: could not start host (./.auro-dev/host); check that the build succeeded and the file is executable")
             return 1u8
         }
         std.sys.Nonzero { output } => {

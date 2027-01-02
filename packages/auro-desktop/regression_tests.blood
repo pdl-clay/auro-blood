@@ -324,3 +324,20 @@ test "REG-064: acquire_single_instance and DesktopHost reject control bytes and 
         assert DesktopHost.save_file("Save", .Some("bad\0.txt")) is .Err(.InvalidArgument)
     }
 }
+
+// REG-070: keychain validation rejects option-like and whitespace-only service/account names.
+test "REG-070: keychain key validation rejects leading-dash and whitespace-only names" {
+    provide { KeychainHost.Memory } {
+        assert KeychainHost.lookup_secret("-h", "acct") is .Err(.InvalidArgument)
+        assert KeychainHost.lookup_secret("svc", "--all") is .Err(.InvalidArgument)
+        assert KeychainHost.delete_secret("svc", "-x") is .Err(.InvalidArgument)
+        assert KeychainHost.lookup_secret("   ", "acct") is .Err(.InvalidArgument)
+        assert KeychainHost.delete_secret("svc", "   ") is .Err(.InvalidArgument)
+        assert KeychainHost.lookup_secret("auro-app", "api-token") == .Ok(.Some("mem-secret:auro-app:api-token"))
+    }
+    provide { std.sys.Process.Test, KeychainHost.LinuxSecretService } {
+        assert KeychainHost.lookup_secret("-h", "acct") is .Err(.InvalidArgument)
+        assert KeychainHost.delete_secret("svc", "--help") is .Err(.InvalidArgument)
+        assert KeychainHost.lookup_secret("   ", "acct") is .Err(.InvalidArgument)
+    }
+}

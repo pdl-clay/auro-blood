@@ -53,18 +53,20 @@ Blood's `pkg/ui` already gives us a fast GPU-accelerated renderer, widgets (`ui.
 
 Auro-Blood fills that exact gap without forking `pkg/ui`.
 
-### Measured baseline (Linux x86_64 · Wayland/niri · 2026-12-31)
+### Measured comparison (Linux x86_64 · Wayland/niri · 2027-01-02)
 
-| Metric | Electron | Tauri | Auro (Rust + GPUI) | Blood `0.0.28` (`pkg/ui`) |
-|---|---|---|---|---|
-| Renderer | Chromium | System webview | GPU native (GPUI) | **GPU native (`wgpu`/Metal/D3D12)** |
-| Idle RAM (480×320 window, PSS) | 291 MB | 315 MB | 99 MB | **89.0 MB** *(32.9 MB Private_Dirty)* |
-| Uncompressed payload (Linux) | 274 MB | **6.7 MB** | 14.9 MB | **10.7 MB** *(1.4 MB bin + 9.3 MB `libwgpu_native.so`)* |
-| Warm typecheck (1-line edit) | — | — | — | **79 ms** |
-| Warm hot-reload dylib (logic) | — | — | 368 ms *(data-only)* | **196–231 ms** |
-| Warm hot-reload dylib (full UI view) | — | — | restart required | **693 ms** *(tweak)* · **1.76 s** *(new widget + layout)* |
+| Metric | Electron `45.8.3` | Tauri v2 `2.13.1` | Auro-Blood (`pkg/ui`, Blood `0.0.28`) |
+|---|---|---|---|
+| Renderer | Chromium | System WebKitGTK 4.1 | **GPU native (`wgpu` / Vulkan / D3D12)** |
+| Release binary | `224.7 MiB` | `4.75 MiB` | **`1.33 MiB`** *(1.47 MiB bundled)* |
+| Uncompressed package | `272.6 MiB` | `4.75 MiB` *(+ ~150 MB system WebKitGTK)* | **`10.4 MiB`** *(incl. 8.90 MiB `libwgpu_native.so`)* |
+| Compressed package (`.tar.gz`) | `120.3 MiB` | **`1.76 MiB`** *(requires system WebKitGTK)* | **`3.81 MiB`** *(self-contained GPU)* |
+| Idle RAM (full process tree PSS, median 3 runs) | `272.5 MiB` *(7 procs)* | `312.7 MiB` *(3 procs)* | **`122.2 MiB`** *(1 proc)* |
+| Cold start (spawn → window mapped, median 5 runs) | `437 ms` | **`172 ms`** | **`210 ms`** |
+| Warm typecheck (1-line edit) | — | — | **`79 ms`** *(Blood `0.0.28`)* |
+| Warm hot-reload dylib (logic / full UI view) | — | — | **`196–231 ms`** *(logic)* · **`693 ms`** *(view tweak)* |
 
-*Pre-alpha measurements on Linux x86_64 (Wayland/niri, Clang 23.1.7, `wgpu-native v29.0.1.1`). Electron/Tauri/Auro Rust numbers come from the [Auro baseline](https://github.com/pdl-clay/auro#why).*
+*Directly measured on this machine on 2027-01-02: Linux `7.4.0-2-cachyos` x86_64, AMD Ryzen 5 5600H, Mesa 26.3.3 / Vulkan, `niri 26.04` Wayland (tiling all three windows to identical `928×1004` geometry; each app requested 800×600). Each app is the same minimal Counter + Dark/Light toggle GUI. PSS is summed across the full process tree via `/proc/<pid>/smaps_rollup` at 3s idle (median of 3 runs); cold start is spawn → compositor window-mapped event (median of 5 runs). Tauri dynamically links system WebKitGTK 4.1/GTK3 (~150 MB of shared libraries not in the tarball), whereas Auro-Blood bundles `libwgpu_native.so` and Electron bundles Chromium + Node.js. Warm typecheck/hot-reload rows are Blood-only capabilities; Electron/Tauri have no equivalent warm dylib reload path (`—`).*
 
 ---
 

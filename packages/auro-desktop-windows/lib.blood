@@ -10,7 +10,7 @@ fn supported() -> bool {
 }
 
 fn valid_component(value: str) -> bool {
-    if value.is_empty() { return false }
+    if value.trim().is_empty() { return false }
     for i in 0..value.len() {
         let b = value.byte(i)
         if b < 0x20u8 || b == 0x7fu8 { return false }

@@ -376,3 +376,21 @@ test "REG-065: bundle builders validate project_dir before creating out_dir and 
         }
     }
 }
+
+// REG-069: stage_appdir rejects an empty wgpu library before clobbering an existing AppDir.
+test "REG-069: stage_appdir preserves existing AppDir when wgpu library input is empty" {
+    provide { std.sys.MemFs } {
+        let spec = base_spec()
+        std.sys.Fs.make_dir_all("/dist/demo-app.AppDir/usr/lib")?
+        std.sys.write_text("/dist/demo-app.AppDir/keep.txt", "keep\n")?
+        std.sys.write_text("/dist/demo-app.AppDir/bundle-manifest.json", "old\n")?
+        let fake_bin: Vec<u8> = [0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8]
+        let empty_wgpu: Vec<u8> = []
+        let res = stage_appdir(spec, "/dist", fake_bin, .Some(empty_wgpu))
+        assert res is .Err(.EmptyBinary)
+        assert std.sys.Fs.exists("/dist/demo-app.AppDir/keep.txt")?
+        assert std.sys.Fs.exists("/dist/demo-app.AppDir/bundle-manifest.json")?
+        assert !std.sys.Fs.exists("/dist/demo-app.AppDir/usr/bin/demo-app")?
+        assert std.sys.Fs.read_text("/dist/demo-app.AppDir/bundle-manifest.json")? == "old\n"
+    }
+}

@@ -559,3 +559,20 @@ test "REG-067: Windows dev reports actionable I/O failure diagnostics" {
         assert diagnostics.contains("could not start Windows app (.auro-dev/host.exe)")
     }
 }
+
+// REG-072: Linux dev I/O failures report actionable PATH and executable diagnostics.
+test "REG-072: Linux dev I/O failures report actionable diagnostics" {
+    provide { std.sys.MemFs, CliFailingProcess, std.sys.Stdio.Capture } {
+        assert scaffold_project("/demo-build-fail") is .Ok(())
+        assert run_dev_for("/demo-build-fail", .Linux) == 1u8
+        let diagnostics = std.sys.Stdio.Capture.stderr_text()?
+        assert diagnostics.contains("blood")
+        assert diagnostics.contains("PATH")
+    }
+    provide { std.sys.MemFs, CliAppStartFailingProcess, std.sys.Stdio.Capture } {
+        assert scaffold_project("/demo-run-fail") is .Ok(())
+        assert run_dev_for("/demo-run-fail", .Linux) == 1u8
+        let diagnostics = std.sys.Stdio.Capture.stderr_text()?
+        assert diagnostics.contains("./.auro-dev/host")
+    }
+}

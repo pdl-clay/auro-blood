@@ -433,7 +433,10 @@ pub layer DesktopHost.LinuxFreedesktop: DesktopHost needs { std.sys.Process } {
 }
 
 fn validate_keychain_key(service_name: str, account: str) -> Result<(), DesktopError> {
-    if service_name.is_empty() || account.is_empty() {
+    if service_name.trim().is_empty() || account.trim().is_empty() {
+        return .Err(.InvalidArgument)
+    }
+    if service_name.starts_with("-") || account.starts_with("-") {
         return .Err(.InvalidArgument)
     }
     if has_control_bytes(service_name) || has_control_bytes(account) {
