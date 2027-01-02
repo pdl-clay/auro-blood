@@ -745,6 +745,26 @@ fn run_doctor() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys
     }
 }
 
+fn run_doctor_for(platform: std.os.Os) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if platform is .Windows {
+        std.sys.Stdio.write_out("Auro-Blood Doctor (v${auro_core.AURO_VERSION})\n")?
+        std.sys.Stdio.write_out("  pinned Blood toolchain: ${auro_core.BLOOD_PIN}\n")?
+        std.sys.Stdio.write_out("  target: windows-x86_64\n")?
+        std.sys.Stdio.write_out(format_env_status("BLOOD_CC", std.sys.Env.var("BLOOD_CC")))?
+        match std.sys.Env.var("BLOOD_CC") {
+            .Some(value) => {
+                if !is_regular_file(value) {
+                    std.sys.Stdio.write_out("  warning: BLOOD_CC path does not exist or is not a regular file\n")?
+                }
+            }
+            .None => {}
+        }
+        std.sys.Stdio.write_out("\nWindows apps use the native Direct3D 12 renderer; run `blood build` from a Visual Studio developer shell (x64 Native Tools Command Prompt).\n")?
+        return
+    }
+    run_doctor()?
+}
+
 fn run_doctor_setup_gpu_for(platform: std.os.Os) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if platform is .Windows {
         std.sys.Stdio.eprintln("error: doctor --setup-gpu is Linux-only")
@@ -1086,7 +1106,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
             if setup_gpu {
                 run_doctor_setup_gpu_for(std.os.target())
             } else {
-                run_doctor() catch { err => {
+                run_doctor_for(std.os.target()) catch { err => {
                     std.sys.Stdio.eprintln(escape_env_value("error: failed to write doctor output: ${err}"))
                     return 1u8
                 } }

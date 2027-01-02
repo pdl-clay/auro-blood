@@ -474,3 +474,88 @@ test "REG-063: run_doctor_setup_gpu_for rejects Windows with Linux-only error" {
         assert !std.sys.Fs.exists("/home-builder/.cache/auro/wgpu-native/bin/wgpu-clang")?
     }
 }
+
+layer CliFailingProcess: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let _ = cmd
+        fail std.sys.io(std.sys.IoKind.NotFound, "")
+    }
+    fn self_path() -> str fails { std.sys.IoError } {
+        fail std.sys.io(std.sys.IoKind.NotFound, "")
+    }
+    fn pid() -> u32 { 1u32 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        let _ = pid
+        let _ = sig
+        fail std.os.Errno { code: std.os.ESRCH }
+    }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) {
+        let _ = code
+        ()
+    }
+}
+
+layer CliAppStartFailingProcess: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.program == "blood" {
+            return std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: "", stderr: "" }
+        }
+        fail std.sys.io(std.sys.IoKind.NotFound, "")
+    }
+    fn self_path() -> str fails { std.sys.IoError } {
+        fail std.sys.io(std.sys.IoKind.NotFound, "")
+    }
+    fn pid() -> u32 { 1u32 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        let _ = pid
+        let _ = sig
+        fail std.os.Errno { code: std.os.ESRCH }
+    }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) {
+        let _ = code
+        ()
+    }
+}
+
+// REG-066: doctor adapts output on Windows without Linux-only Wayland/wgpu-native noise.
+test "REG-066: doctor adapts output on Windows without Linux-only Wayland/wgpu-native noise" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("HOME", "/home-builder")
+        std.sys.Env.Test.set("BLOOD_CC", "/missing/compiler")
+        run_doctor_for(.Windows)?
+        let report = std.sys.Stdio.Capture.stdout_text()?
+        assert report.contains("Auro-Blood Doctor")
+        assert report.contains("pinned Blood toolchain:")
+        assert report.contains("target: windows-x86_64")
+        assert report.contains("BLOOD_CC:")
+        assert report.contains("Direct3D 12")
+        assert !report.contains("WAYLAND_DISPLAY")
+        assert !report.contains("DISPLAY:")
+        assert !report.contains("doctor --setup-gpu")
+    }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("HOME", "/home-builder")
+        run_doctor_for(.Linux)?
+        let report = std.sys.Stdio.Capture.stdout_text()?
+        assert report.contains("WAYLAND_DISPLAY")
+        assert report.contains("DISPLAY:")
+        assert report.contains("managed wgpu-native")
+    }
+}
+
+// REG-067: Windows dev reports actionable I/O failure diagnostics.
+test "REG-067: Windows dev reports actionable I/O failure diagnostics" {
+    provide { std.sys.Stdio.Capture, CliFailingProcess } {
+        assert !build_windows_host(".", ".auro-dev/host.exe")
+        let diagnostics = std.sys.Stdio.Capture.stderr_text()?
+        assert diagnostics.contains("blood")
+        assert diagnostics.contains("PATH")
+    }
+    provide { std.sys.Stdio.Capture, CliAppStartFailingProcess } {
+        assert run_windows_dev(".") == 1u8
+        let diagnostics = std.sys.Stdio.Capture.stderr_text()?
+        assert diagnostics.contains("could not start Windows app (.auro-dev/host.exe)")
+    }
+}

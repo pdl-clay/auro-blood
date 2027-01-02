@@ -138,6 +138,11 @@ fn is_valid_entry(entry: str) -> bool {
     true
 }
 
+fn is_existing_directory(path: str) -> bool needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    info.kind is .Dir
+}
+
 fn is_safe_shell_path(path: str) -> bool {
     let n = path.len()
     if n == 0u64 || has_control_or_newline(path) {
@@ -408,6 +413,9 @@ pub fn build_linux_bundle(
     let cc_src = match render_bundle_cc_wrapper(effective_prefix) {
         .Ok(s) => s
         .Err(err) => return .Err(err)
+    }
+    if !is_existing_directory(project_dir) {
+        return .Err(.BuildFailed { detail: "project directory does not exist or is not a directory" })
     }
 
     std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }

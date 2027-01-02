@@ -60,7 +60,14 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - Hardened `.github/workflows/ci.yml` (`contents: read`, SHA-pinned `actions/checkout` and `actions/cache`, single-stage `--version 0.0.28` install, `BLOOD_PIN` sync check, `blood check`/`test`/`lint`, and CLI smoke/negative tests).
   - `.github/dependabot.yml`, `.github/CODEOWNERS`, YAML issue forms, and PR template.
 
+### Changed
+- Updated the `ReloadTrace` doc comment to describe its actual fields instead of the old build pipeline stages.
+
 ### Fixed
+- `auro-desktop` now validates single-instance lock paths against control bytes and leading dashes, and both `DesktopHost` layers reject control-byte titles and unsafe dialog default paths; `REG-064`.
+- `auro-bundle` builders now verify that `project_dir` is an existing directory before creating `out_dir`, and a missing Windows `tar.exe` reports actionable bsdtar/`PATH` guidance; `REG-065`.
+- `auro doctor` now adapts output on Windows with `windows-x86_64` and Direct3D 12 guidance instead of Linux-only Wayland/wgpu-native hints, and Windows dev build/app startup I/O failures report actionable diagnostics; `REG-066`, `REG-067`.
+- `auro-core` now rejects whitespace-only `AppConfig` `name` and `title` values; `REG-068`.
 - `auro new` now refuses existing non-empty directories before creating or overwriting any files, while existing empty and nonexistent directories still scaffold; `new` and `dev` reject dash-prefixed option-like directory arguments; `REG-057`, `REG-058`.
 - Linux bundle staging removes any pre-existing `<app>.AppDir` before staging so stale files cannot enter new archives; `auro bundle` rejects missing/non-directory projects before creating `--out`, and Linux/Windows build process I/O failures now report actionable detail; `REG-059`, `REG-060`.
 - `auro doctor` resolves the managed wgpu-native cache from non-empty `XDG_CACHE_HOME` before `$HOME`, warns separately when `BLOOD_CC` is not a regular file without changing the escaped `BLOOD_CC:` line, and `doctor --setup-gpu` rejects Windows with a Linux-only error; `REG-061`, `REG-062`, `REG-063`.

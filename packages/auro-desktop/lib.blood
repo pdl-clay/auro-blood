@@ -57,6 +57,19 @@ fn validate_safe_path(path: str) -> Result<(), DesktopError> {
     .Ok(())
 }
 
+fn validate_optional_safe_path(opt: Option<str>) -> Result<(), DesktopError> {
+    match opt {
+        .Some(path) => {
+            if path.is_empty() {
+                .Ok(())
+            } else {
+                validate_safe_path(path)
+            }
+        }
+        .None => .Ok(())
+    }
+}
+
 fn validate_app_id(app_id: str) -> Result<(), DesktopError> {
     if app_id.is_empty() || has_control_bytes(app_id) {
         return .Err(.InvalidArgument)
@@ -211,8 +224,9 @@ pub fn is_linux_autostart_enabled(config_dir: str, app_id: str) -> Result<bool, 
 /// Returns `.Err(.AlreadyRunning)` if another instance already holds the lock.
 /// The returned `std.sys.Fs.Lock` is linear and must be released via `release_single_instance`.
 pub fn acquire_single_instance(lock_path: str) -> Result<std.sys.Fs.Lock, DesktopError> needs { std.sys.Fs } {
-    if lock_path.is_empty() {
-        return .Err(.InvalidArgument)
+    match validate_safe_path(lock_path) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
     }
     let parent_opt: Option<str> = try { .Some(std.path.parent(lock_path)?) } catch { std.NotFound { .. } => .None }
     match parent_opt {
@@ -252,8 +266,12 @@ pub service DesktopHost {
 /// Deterministic in-memory test double for `DesktopHost` (zero OS side effects).
 pub layer DesktopHost.Memory: DesktopHost {
     fn open_file(title: str, default_dir: Option<str>) -> Result<str, DesktopError> {
-        if title.is_empty() {
+        if title.is_empty() || has_control_bytes(title) {
             return .Err(.InvalidArgument)
+        }
+        match validate_optional_safe_path(default_dir) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
         }
         match default_dir {
             .Some(dir) => .Ok(std.path.join(dir, "selected.txt"))
@@ -262,8 +280,12 @@ pub layer DesktopHost.Memory: DesktopHost {
     }
 
     fn save_file(title: str, default_name: Option<str>) -> Result<str, DesktopError> {
-        if title.is_empty() {
+        if title.is_empty() || has_control_bytes(title) {
             return .Err(.InvalidArgument)
+        }
+        match validate_optional_safe_path(default_name) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
         }
         match default_name {
             .Some(name) => .Ok(std.path.join("/memory", name))
@@ -272,7 +294,7 @@ pub layer DesktopHost.Memory: DesktopHost {
     }
 
     fn notify(title: str, body: str) -> Result<(), DesktopError> {
-        if title.is_empty() {
+        if title.is_empty() || has_control_bytes(title) {
             return .Err(.InvalidArgument)
         }
         let _ = body.len()
@@ -292,8 +314,12 @@ pub layer DesktopHost.Memory: DesktopHost {
 /// Uses `zenity` (file dialogs), `notify-send` (notifications), and `xdg-open` (URLs & reveal).
 pub layer DesktopHost.LinuxFreedesktop: DesktopHost needs { std.sys.Process } {
     fn open_file(title: str, default_dir: Option<str>) -> Result<str, DesktopError> {
-        if title.is_empty() {
+        if title.is_empty() || has_control_bytes(title) {
             return .Err(.InvalidArgument)
+        }
+        match validate_optional_safe_path(default_dir) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
         }
         let args: Vec<str> = ["--file-selection", "--title", title.clone()]
         match default_dir {
@@ -323,8 +349,12 @@ pub layer DesktopHost.LinuxFreedesktop: DesktopHost needs { std.sys.Process } {
     }
 
     fn save_file(title: str, default_name: Option<str>) -> Result<str, DesktopError> {
-        if title.is_empty() {
+        if title.is_empty() || has_control_bytes(title) {
             return .Err(.InvalidArgument)
+        }
+        match validate_optional_safe_path(default_name) {
+            .Ok(()) => {}
+            .Err(err) => return .Err(err)
         }
         let args: Vec<str> = ["--file-selection", "--save", "--confirm-overwrite", "--title", title.clone()]
         match default_name {
@@ -354,7 +384,7 @@ pub layer DesktopHost.LinuxFreedesktop: DesktopHost needs { std.sys.Process } {
     }
 
     fn notify(title: str, body: str) -> Result<(), DesktopError> {
-        if title.is_empty() {
+        if title.is_empty() || has_control_bytes(title) {
             return .Err(.InvalidArgument)
         }
         let cmd = std.sys.Command {

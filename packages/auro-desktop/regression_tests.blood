@@ -288,3 +288,39 @@ test "REG-047: format_linux_desktop_entry encodes Exec with both escaping layers
         exec_path: "/opt/run%"
     }) is .Err(.InvalidArgument)
 }
+
+// REG-064: acquire_single_instance and DesktopHost reject control bytes and unsafe paths.
+test "REG-064: acquire_single_instance and DesktopHost reject control bytes and unsafe paths" {
+    provide { std.sys.MemFs } {
+        match acquire_single_instance("-evil.lock") {
+            .Ok(lock) => {
+                release_single_instance(move lock)
+                assert false
+            }
+            .Err(err) => assert err == .InvalidArgument
+        }
+        match acquire_single_instance("/run/bad\n.lock") {
+            .Ok(lock) => {
+                release_single_instance(move lock)
+                assert false
+            }
+            .Err(err) => assert err == .InvalidArgument
+        }
+        match acquire_single_instance("/run/bad\0.lock") {
+            .Ok(lock) => {
+                release_single_instance(move lock)
+                assert false
+            }
+            .Err(err) => assert err == .InvalidArgument
+        }
+    }
+    provide { DesktopHost.Memory } {
+        assert DesktopHost.open_file("Open\nBad", .None) is .Err(.InvalidArgument)
+        assert DesktopHost.save_file("Save\rBad", .None) is .Err(.InvalidArgument)
+        assert DesktopHost.notify("Hi\x1b[31m", "body") is .Err(.InvalidArgument)
+        assert DesktopHost.open_file("Open", .Some("-flag")) is .Err(.InvalidArgument)
+        assert DesktopHost.open_file("Open", .Some("/tmp/bad\n")) is .Err(.InvalidArgument)
+        assert DesktopHost.save_file("Save", .Some("-out.txt")) is .Err(.InvalidArgument)
+        assert DesktopHost.save_file("Save", .Some("bad\0.txt")) is .Err(.InvalidArgument)
+    }
+}

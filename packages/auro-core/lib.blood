@@ -40,7 +40,7 @@ pub struct SnapshotEnvelope {
     pub payload_json: str
 }
 
-/// Per-edit JSON timing trace emitted by `auro dev` (`save -> build -> swap -> frame`).
+/// Per-edit JSON timing trace emitted by `auro dev` (`generation`, `outcome`, `build_ms`, `swap_ms`, `total_ms`).
 @derive(std.Json, Eq)
 pub struct ReloadTrace {
     pub generation: u64
@@ -55,10 +55,10 @@ fn is_valid_dimension(v: f64) -> bool {
 }
 
 pub fn validate_config(config: AppConfig) -> Result<(), ConfigError> {
-    if config.name.is_empty() {
+    if config.name.trim().is_empty() {
         return .Err(.EmptyName)
     }
-    if config.title.is_empty() {
+    if config.title.trim().is_empty() {
         return .Err(.EmptyTitle)
     }
     if !is_valid_dimension(config.width) || !is_valid_dimension(config.height) {

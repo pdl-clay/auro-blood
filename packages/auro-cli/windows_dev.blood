@@ -28,7 +28,7 @@ fn build_windows_host(dir: str, exe_path: str) -> bool needs { std.sys.Process, 
             return false
         }
         std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("error: Windows app build failed")
+            std.sys.Stdio.eprintln("error: could not start Windows app build; check that blood is on PATH")
             return false
         }
     }
@@ -45,7 +45,7 @@ fn run_windows_dev(dir: str) -> u8 needs { std.sys.Process, std.sys.Stdio } {
     let _ = std.sys.Process.run(windows_app_command(dir, output)) catch {
         std.sys.Nonzero { output } => return match output.status { .Code { code } => code, _ => 1u8 }
         std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("error: could not start Windows app")
+            std.sys.Stdio.eprintln("error: could not start Windows app (.auro-dev/host.exe)")
             return 1u8
         }
     }

@@ -317,3 +317,62 @@ test "REG-059: stage_appdir removes stale files from an existing AppDir" {
         assert std.sys.Fs.exists("/dist/demo-app.AppDir/usr/bin/demo-app")?
     }
 }
+
+layer BundleFailingProcess: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let _ = cmd
+        fail std.sys.io(std.sys.IoKind.NotFound, "")
+    }
+    fn self_path() -> str fails { std.sys.IoError } {
+        fail std.sys.io(std.sys.IoKind.NotFound, "")
+    }
+    fn pid() -> u32 { 1u32 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        let _ = pid
+        let _ = sig
+        fail std.os.Errno { code: std.os.ESRCH }
+    }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) {
+        let _ = code
+        ()
+    }
+}
+
+// REG-065: bundle builders validate project_dir before creating out_dir and report actionable
+// Windows archive I/O errors.
+test "REG-065: bundle builders validate project_dir before creating out_dir and report actionable Windows archive I/O errors" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        match build_windows_bundle("/missing-project", "/win-out", base_spec()) {
+            .Ok(_) => assert false
+            .Err(err) => match err {
+                .BuildFailed { detail } => assert !detail.is_empty()
+                _ => assert false
+            }
+        }
+        assert !std.sys.Fs.exists("/win-out")?
+
+        match build_linux_bundle("/missing-project", "/lin-out", base_spec(), .None) {
+            .Ok(_) => assert false
+            .Err(err) => match err {
+                .BuildFailed { detail } => assert !detail.is_empty()
+                _ => assert false
+            }
+        }
+        assert !std.sys.Fs.exists("/lin-out")?
+    }
+    provide { std.sys.MemFs, BundleFailingProcess } {
+        std.sys.Fs.make_dir_all("/stage")?
+        std.sys.Fs.write("/stage/demo-app.exe", [0x4du8, 0x5au8])?
+        match write_windows_archive("/out", "/stage", base_spec(), "demo-app.exe") {
+            .Ok(_) => assert false
+            .Err(err) => match err {
+                .ArchiveFailed { detail } => {
+                    assert !detail.is_empty()
+                    assert detail.contains("tar.exe")
+                }
+                _ => assert false
+            }
+        }
+    }
+}

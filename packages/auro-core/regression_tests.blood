@@ -91,3 +91,12 @@ test "REG-009b: SnapshotEnvelope round-trips arbitrary UTF-8 payloads across see
     assert outcome == .Restored
     assert got == .Some(RegStateV1 { count, label })
 }
+
+// REG-068: AppConfig rejects whitespace-only name and title.
+test "REG-068: AppConfig rejects whitespace-only name and title" {
+    assert validate_config(AppConfig { name: "   \t " }) is .Err(.EmptyName)
+    assert validate_config(AppConfig { title: " \n " }) is .Err(.EmptyTitle)
+    assert decode_config("{\"name\":\"  \",\"title\":\"Ok\",\"width\":800.0,\"height\":600.0,\"hot_reload\":true,\"schema_version\":1}") is .Err(.EmptyName)
+    assert decode_config("{\"name\":\"ok\",\"title\":\"\\t \",\"width\":800.0,\"height\":600.0,\"hot_reload\":true,\"schema_version\":1}") is .Err(.EmptyTitle)
+    assert decode_config("{\"name\":\"ok\",\"title\":\" \\n \",\"width\":800.0,\"height\":600.0,\"hot_reload\":true,\"schema_version\":1}") is .Err(.EmptyTitle)
+}
