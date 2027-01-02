@@ -23,7 +23,7 @@ Auro-Blood uses Blood's native runtime-export and dynamic-library pipeline:
    - On a probe failure, `classify_probe` returns `ReloadOutcome.AbiMismatch`; the active state stays intact and the scaffold host saves a snapshot and exits 3 so the CLI performs a clean host restart with snapshot restoration.
 5. **In-Memory `AbiMismatch` vs Persisted `SnapshotRestoreOutcome`:**
    - `ReloadOutcome.AbiMismatch` (detected by `std.hot`'s structural hash) is decoupled from `auro_core.SnapshotRestoreOutcome` (`Restored`, `ResetVersionChanged`, `ResetDecodeError`).
-   - On restart, the new host attempts actual snapshot deserialization (`std.Json` / `bind.Pack`) and labels the outcome honestly (`restarted (state restored)` or `restarted (state reset: ...)`), never relying solely on a manually bumped `u32`.
+   - On restart, the new host attempts actual snapshot deserialization (`std.Json`) and labels the outcome honestly (`restarted (state restored)` or `restarted (state reset: ...)`), never relying solely on a manually bumped `u32`.
 
 ## Critical Safety Rule: Never `dlclose` Old Generations in Dev
 

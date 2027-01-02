@@ -8,6 +8,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Docs
+- Synchronized the bilingual root documentation with the implemented codebase: Linux (`x86_64`) and Windows (`x86_64`) first-class platform wording, accurate architecture diagram (`auro-cli` commands and `auro-desktop` layers), honest Phase 1/Phase 2 roadmap scope and deferred work, contributor verification gates and append-only regression suites, plus refreshed technical specs, AI indexes, and static docs portal.
+
 ### Added
 - Tier-2 performance budgets: `scripts/check-perf.py` enforces the first `auro dev` cycle latency (`dev_reload_ms`), bundled reference-app cold start (`cold_start_ms`), binary payload (`binary_payload_bytes`), and idle PSS RAM (`idle_pss_kb`) limits from `scripts/perf-budgets.json`, with a standalone checker regression test.
 - Linux Debian packages: `auro bundle --deb` writes an amd64 `.deb` and BLAKE3 sidecar from the staged AppDir without requiring `dpkg-deb`; `--deb` requires Linux x86_64.

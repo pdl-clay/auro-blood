@@ -43,6 +43,8 @@ PUBLISHED_MD = [
     "docs/reference/platform-support.md",
     "examples/hot-ui/README.md",
     "examples/log-viewer/README.md",
+    "examples/log-format-plugin/README.md",
+    "examples/native-log-format-plugin/README.md",
     "examples/offline-docs/README.md",
 ]
 
@@ -54,6 +56,9 @@ LLMS_FULL_SOURCES = [
     ("Platform Support Matrix", "docs/reference/platform-support.md"),
     ("Hot UI Example", "examples/hot-ui/README.md"),
     ("Log Viewer Example", "examples/log-viewer/README.md"),
+    ("Log Format Plugin Example", "examples/log-format-plugin/README.md"),
+    ("Native Log Format Plugin Example", "examples/native-log-format-plugin/README.md"),
+    ("Offline Docs Example", "examples/offline-docs/README.md"),
     ("Contributing", "CONTRIBUTING.md"),
     ("Security Policy", "SECURITY.md"),
     ("Agent Instructions (AGENTS.md)", "AGENTS.md"),
@@ -797,7 +802,7 @@ def build_index_html() -> str:
       <div class="stage-wrap">
         <div class="stage" aria-label="Interactive view-level hot reload demonstration">
           <div class="stage-bar">
-            <span class="stage-title">auro dev &mdash; examples/hot-ui</span>
+            <span class="stage-title">auro dev &mdash; generated scaffold</span>
             <div class="seg" role="group" aria-label="Dylib generation switcher">
               <button type="button" id="btn-gen1" aria-pressed="true" data-i18n="seg_g1">Gen 1</button>
               <button type="button" id="btn-gen2" aria-pressed="false" data-i18n="seg_g2">Gen 2 (Hot Edit)</button>
@@ -831,7 +836,7 @@ def build_index_html() -> str:
             </div>
           </div>
           <div class="stage-trace">
-            <span id="trace-json"><strong>trace</strong> {{&quot;generation&quot;:1,&quot;outcome&quot;:&quot;applied&quot;,&quot;build_ms&quot;:693,&quot;swap_ms&quot;:1}}</span>
+            <span id="trace-json"><strong>trace</strong> {{&quot;generation&quot;:1,&quot;outcome&quot;:&quot;applied&quot;,&quot;build_ms&quot;:693,&quot;swap_ms&quot;:1,&quot;total_ms&quot;:694}}</span>
             <span>.rodata safe &middot; zero dlclose</span>
           </div>
         </div>
@@ -870,7 +875,7 @@ def build_index_html() -> str:
             <h3 data-i18n="t4_h">4-tier regression CI</h3>
             <p data-i18n="t4_p">Every commit runs check, lint, --guard, 64-seed fuzzing, --asan, 4-gen .so swap, and clean-PATH bundle E2E.</p>
           </div>
-          <div class="tile-code">REG-001 .. REG-023 &middot; append-only lock</div>
+          <div class="tile-code">REG-001 .. REG-063 &middot; append-only lock</div>
         </div>
       </div>
     </section>
@@ -1315,8 +1320,8 @@ blood run auro_cli.main -- dev demo --watch</pre>
         codeEl.innerHTML = gen === 1 ? code1 : code2;
         noteEl.textContent = gen === 1 ? dict.note_g1 : dict.note_g2;
         traceEl.innerHTML = gen === 1
-          ? '<strong>trace</strong> {{"generation":1,"outcome":"applied","build_ms":693,"swap_ms":1}}'
-          : '<strong>trace</strong> {{"generation":2,"outcome":"applied","build_ms":214,"swap_ms":1}}';
+          ? '<strong>trace</strong> {{"generation":1,"outcome":"applied","build_ms":693,"swap_ms":1,"total_ms":694}}'
+          : '<strong>trace</strong> {{"generation":2,"outcome":"applied","build_ms":214,"swap_ms":1,"total_ms":215}}';
       }}
 
       selectEl.addEventListener("change", function () {{ applyLang(selectEl.value); }});

@@ -6,7 +6,7 @@
 [![Status](https://img.shields.io/badge/status-pre--alpha-orange?style=flat-square)](#status)
 [![Blood](https://img.shields.io/badge/blood-0.0.28-crimson?style=flat-square)](https://blood-lang.org)
 [![Listed on blood.so](https://blood.so/badges/pdl-clay--auro-blood.svg)](https://blood.so/project/pdl-clay--auro-blood/?utm_source=github&utm_medium=badge)
-[![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows%20(exp)-lightgrey?style=flat-square)](docs/reference/platform-support.md)
+[![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20x86__64-lightgrey?style=flat-square)](docs/reference/platform-support.md)
 [![Made in Brazil](https://img.shields.io/badge/made%20in-Brazil%20%F0%9F%87%A7%F0%9F%87%B7-009c3b?style=flat-square)](#brazilian-open-source-project)
 
 **English** · [Português (Brasil)](README.pt-BR.md)
@@ -15,7 +15,7 @@
 
 **Tauri's app shell. Blood's native GPU UI. View-level hot reload. Zero webview.**
 
-Auro-Blood is a native desktop application framework for the [Blood](https://blood-lang.org) programming language — sister project to [Auro (Rust + GPUI)](https://github.com/pdl-clay/auro). It layers the missing application shell over Blood's first-party `pkg/ui`: live view-level hot reload (`auro dev`), GPU toolchain diagnostics (`auro doctor`), relocatable Linux bundles (`auro bundle`), single-instance & lifecycle management, state snapshots, and native desktop integration where upstream `ui.desktop` is still incomplete (starting with Linux XDG Portals).
+Auro-Blood is a native desktop application framework for the [Blood](https://blood-lang.org) programming language — sister project to [Auro (Rust + GPUI)](https://github.com/pdl-clay/auro). It layers the missing application shell over Blood's first-party `pkg/ui`: live view-level hot reload (`auro dev`), GPU toolchain diagnostics (`auro doctor`), relocatable Linux bundles (`auro bundle`), single-instance & lifecycle management, state snapshots, and native desktop services where upstream `ui.desktop` is still incomplete — Linux desktop services through freedesktop tools (`zenity`, `notify-send`, `xdg-open`), XDG autostart, Secret Service plus optional Windows Credential Manager keychain access, and strict URL/path guards.
 
 > [!NOTE]
 > ### 🇧🇷 Brazilian Open-Source Project
@@ -72,14 +72,17 @@ Auro-Blood fills that exact gap without forking `pkg/ui`.
 
 ```text
 +-------------------------------------------------------------------+
-|  auro-cli      new · dev · doctor · build · bundle                |
+|  auro-cli      new · dev · doctor · bundle                        |
 +-------------------------------------------------------------------+
 |  auro-core     App contract · Config · Lifecycle · State Snapshot |
 +-----------------------------+-------------------------------------+
 |  auro-hot                   |  auro-desktop (Phase 2)             |
-|  --export-rt host loader    |  XDG Portals (Linux) · Tray         |
-|  --emit dylib ABI guard     |  Single-instance · Autostart        |
-|  rodata-safe generation map |  Global shortcuts · Deep links      |
+|  --export-rt host loader    |  LinuxFreedesktop (zenity/notify-   |
+|  --emit dylib ABI guard     |    send/xdg-open)                   |
+|  rodata-safe generation map |  Keychain (Linux Secret Service +   |
+|                             |    optional Windows Credential Mgr) |
+|                             |  Single-instance · XDG Autostart    |
+|                             |  URL & path guards                  |
 +-----------------------------+-------------------------------------+
 |  Upstream Blood stdlib + pkg/ui + ui.app + ui.kit + pkg/watch     |
 +-------------------------------------------------------------------+
@@ -93,7 +96,7 @@ Auro-Blood fills that exact gap without forking `pkg/ui`.
 
 ---
 
-## Quick start (Phase 0 workspace)
+## Quick start
 
 Prerequisites: [Blood `0.0.28`](https://blood-lang.org/#get-started) installed on `PATH`.
 
@@ -118,7 +121,9 @@ On Windows x86_64, see [Windows development and portable ZIPs](docs/reference/pl
 - [Documentation in this repository](docs/README.md)
 - [Roadmap (EN)](ROADMAP.md) · [Roadmap (PT-BR)](ROADMAP.pt-BR.md)
 - [Hot Reload Architecture](docs/architecture/hot-reload.md)
+- [Security Boundaries](docs/architecture/security-boundaries.md)
 - [Platform Support Matrix](docs/reference/platform-support.md)
+- [Runnable examples](examples/) (`hot-ui`, `log-viewer`, plugin and offline-docs references)
 - [Contributing (EN)](CONTRIBUTING.md) · [Contribuindo (PT-BR)](CONTRIBUTING.pt-BR.md)
 - [Code of Conduct (EN)](CODE_OF_CONDUCT.md) · [Código de Conduta (PT-BR)](CODE_OF_CONDUCT.pt-BR.md)
 - [Security Policy](SECURITY.md)

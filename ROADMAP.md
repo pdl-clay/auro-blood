@@ -42,19 +42,20 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 
 ### Phase 1 — Hot Native *(complete)*
 
-- `auro new` project scaffold and versioned snapshot serialization (`std.Json` / `bind.Pack`).
+- `auro new` project scaffold and versioned snapshot serialization (`std.Json`).
 - Live `auro dev` loop powered by `pkg/watch` + `--export-rt` host + `--emit dylib --state-type` guest.
 - Real Vulkan/Metal window hosting `ui.Window` with composite `State` + `Msg`/`ui.Scene<Msg>` ABI guarding while hot-reloading `draw` and `on` in-process.
 - Two-phase swap (`stage_load` → `std.hot.try_with_box_mut` probe → `commit_active`) with labelled restart fallback (`restarted (state restored|reset: ...)`).
-- JSON timing trace per edit (`save -> build -> swap -> frame`) plus headless CI integration tests (`ui.FakeShell` + real two-generation `.so` swap).
+- JSON timing trace per edit (`generation`, `outcome`, `build_ms`, `swap_ms`, `total_ms`) plus headless CI integration tests (`ui.FakeShell` + real two-generation `.so` swap).
 - **Exit criterion:** editing a `ui.View` layout/widget updates a live window in < 1 s warm on Linux with state preserved; `State` or `Msg` schema changes trigger a clean labelled restart.
 
 ### Phase 2 — Desktop Parity *(complete)*
 
-- `auro-desktop`: unified capability-scoped desktop services wrapping `ui.desktop` on macOS/Windows and filling Linux gaps via XDG Desktop Portals (file dialogs, notifications, Secret Service/keychain).
-- Single-instance lock, tray icon, autostart, deep links, and global shortcuts.
-- Deterministic `Host.Memory` test doubles for every platform service.
-- **Exit criterion:** a two-window reference app (log viewer + settings) runs on Linux and macOS with file open/save, notifications, and persisted config.
+- `auro-desktop`: capability-scoped `DesktopHost` (`open_file`, `save_file`, `notify`, `open_url`, `reveal_path`) with a production `LinuxFreedesktop` layer via freedesktop tools (`zenity`, `notify-send`, `xdg-open`) and a deterministic `DesktopHost.Memory` test double.
+- `KeychainHost` backed by Linux `secret-tool` (Secret Service) and an optional Windows Credential Manager adapter in `auro-desktop-windows`; XDG autostart entries with INI/path-traversal guards, a linear single-instance lock, and strict URL/path guards.
+- `examples/log-viewer`: two-window reference app (log viewer + settings) tested headlessly with `ui.FakeShell` + `DesktopHost.Memory` + `MemFs`.
+- **Deferred:** tray icon, deep links, global shortcuts, D-Bus XDG Portals, and macOS/Windows `DesktopHost` layers.
+- **Exit criterion met:** the two-window reference app exercises file open, notifications, autostart, and persisted config headlessly.
 
 ### Phase 3 — Ship It *(complete)*
 
