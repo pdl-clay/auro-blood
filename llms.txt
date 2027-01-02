@@ -10,6 +10,7 @@
 - [blood-lint.json](blood-lint.json): Workspace linter configuration (`lexicon: true`).
 - [context7.json](context7.json): Context7 MCP library indexing configuration.
 - [scripts/build-docs.py](scripts/build-docs.py): GitHub Pages generator publishing `/llms.txt`, `/llms-full.txt`, `robots.txt`, and `sitemap.xml`.
+- [scripts/docs_portal.py](scripts/docs_portal.py): Static documentation portal renderer for `_site/docs/` pages, navigation, and search.
 - Local Blood 0.0.28 introspection (use instead of blind grep): `blood map --sig`, `blood show --callers`, `blood pkg search`, `blood guide <topic>`, and `~/.blood/toolchains/v0.0.28/share/skill/SKILL.md`.
 
 ## Core Documentation (Root Bilingual EN & PT-BR; `docs/**` Canonical English)
@@ -18,6 +19,7 @@
 - [README.pt-BR.md](README.pt-BR.md): Visão geral, tese, baseline medido no Linux e arquitetura (Português do Brasil).
 - [ROADMAP.md](ROADMAP.md): Phased roadmap (Phases 0–5) with objective exit criteria (English).
 - [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md): Roadmap por fases (Fases 0–5) com critérios de saída (Português do Brasil).
+- [docs/README.md](docs/README.md): Documentation map and canonical reading order, including runnable examples.
 - [docs/architecture/hot-reload.md](docs/architecture/hot-reload.md): `--export-rt` + `--emit dylib` hot-reload design, composite `State`/`Msg` ABI guard, `stage_load`/`commit_active`, and `.rodata` safety invariant.
 - [docs/architecture/security-boundaries.md](docs/architecture/security-boundaries.md): Initial Phase 5 review of hot-reload, plugin RPC, native plugin, and optional webview trust boundaries.
 - [docs/reference/platform-support.md](docs/reference/platform-support.md): Honest Linux/macOS/Windows support matrix and prerequisites.
@@ -28,7 +30,7 @@
 - [packages/auro-hot/lib.blood](packages/auro-hot/lib.blood): `GenerationTable` (`stage_load` / `commit_active` + `.rodata` retention), `ReloadOutcome`, `classify_probe`, `outcome_label`, and unit tests.
 - [packages/auro-desktop/lib.blood](packages/auro-desktop/lib.blood): `DesktopHost` (`open_file`, `save_file`, `notify`, `open_url`, `reveal_path`), `KeychainHost` (`LinuxSecretService` + `Memory`), XDG `AutostartEntry`, `validate_external_url`, and linear `acquire_single_instance` lock.
 - [packages/auro-desktop-windows/lib.blood](packages/auro-desktop-windows/lib.blood): Optional Windows x86_64 `WindowsKeychain` layer for app-scoped generic credential lookup and deletion.
-- [packages/auro-bundle/lib.blood](packages/auro-bundle/lib.blood): Relocatable Linux AppDir + `.tar.gz` + BLAKE3 bundler (`BundleSpec`, `stage_appdir`, `build_linux_bundle`, `$ORIGIN/../lib` `BLOOD_CC` wrapper) and opt-in Debian `.deb` packaging (`build_linux_deb`).
+- [packages/auro-bundle/lib.blood](packages/auro-bundle/lib.blood): Relocatable Linux AppDir + `.tar.gz` + BLAKE3 bundler (`BundleSpec`, `stage_appdir`, `build_linux_bundle`, `$ORIGIN/../lib` `BLOOD_CC` wrapper), opt-in Debian `.deb` packaging (`build_linux_deb`), and portable Windows x86_64 `.zip` packaging (`build_windows_bundle`), all with BLAKE3 sidecars.
 - [examples/log-viewer/README.md](examples/log-viewer/README.md): Phase 2 two-window reference app (Log Viewer + Settings) tested headlessly in CI.
 - [packages/auro-cli/main.blood](packages/auro-cli/main.blood): CLI entry (`auro_cli.main` -> `u8`) implementing `new <dir>`, `dev [dir] [--watch]`, `bundle [dir] [flags]`, `doctor [--setup-gpu]`, `version`, and `help`.
 - [examples/hot-ui/README.md](examples/hot-ui/README.md): Standalone `pkg/ui` view-level hot-reload example using composite `Session { state, scene }` ABI guarding and staged `GenerationTable` tokens.
@@ -44,6 +46,7 @@
 - [scripts/check-policy.py](scripts/check-policy.py): Tier-0 policy, `BLOOD_PIN` sync, AI-index validator, and append-only regression lock.
 - [scripts/test-hot-reload.sh](scripts/test-hot-reload.sh): Tier-2a `REG-001` 4-generation `.so` hot-reload & 60B `.rodata` integration test wired into CI.
 - [scripts/check-perf.py](scripts/check-perf.py): Performance budget checker for the first `auro dev` cycle, bundled cold start, binary payload, and idle PSS limits in `scripts/perf-budgets.json`.
+- [scripts/test-perf.sh](scripts/test-perf.sh): Tier-0 self-test for the performance budget checker, covering budget bounds and failure paths.
 - [scripts/test-bundle.sh](scripts/test-bundle.sh): Tier-2b `REG-023` relocatable Linux bundle E2E test (`$ORIGIN/../lib` `RUNPATH` + clean `env -i` execution).
 - [scripts/test-desktop-autostart.sh](scripts/test-desktop-autostart.sh): Linux E2E with `desktop-file-validate` and GLib parsing/launching for XDG autostart `Exec` escaping.
 - [scripts/test-gpu-bundle.sh](scripts/test-gpu-bundle.sh): Tier-2c `REG-026` opens an extracted Vulkan window under Xvfb, checks the loaded wgpu-native path, and enforces the idle PSS budget.

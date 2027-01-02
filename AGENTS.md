@@ -32,9 +32,10 @@ Canonical instructions for AI coding agents and human contributors working in `p
 | `packages/auro-webview/` | Opt-in Linux launcher for offline documentation; no GTK/WebKit link | `[.Process]` |
 | `examples/offline-docs/` | Offline help reference app and separately built WebKitGTK 6 helper | `[.Env, .Process, .Stdio]` in Blood |
 | `scripts/test-webview-docs.sh` | Real WebKit checks for rendering and enforced offline document policy | — |
-| `scripts/check-policy.py` | Tier-0 CI policy, 3-way pin, AI-index integrity, and append-only `regression_tests.blood` tamper guard | — |
+| `scripts/check-policy.py` | Tier-0 CI policy, 2-way pin (`workspace.blood` ↔ `packages/auro-core/lib.blood`; CI reads `workspace.blood` dynamically), AI-index integrity, and append-only `regression_tests.blood` tamper guard | — |
 | `scripts/test-hot-reload.sh` | Tier-2a CI integration test (`REG-001`: relative `auro new`/`dev` + 4-gen `.so` swap + 60B `.rodata` + `abi_mismatch`) | — |
 | `scripts/check-perf.py` | Performance budget checker using `scripts/perf-budgets.json` (first `auro dev` cycle, bundled cold start, binary payload, idle PSS) | — |
+| `scripts/test-perf.sh` | Tier-0 self-test for the performance budget checker, covering budget bounds and failure paths | — |
 | `scripts/test-bundle.sh` | Tier-2b CI integration test (`REG-023`: `auro bundle` `$ORIGIN/../lib` `RUNPATH`, `.tar.gz` + `.blake3`, clean `env -i PATH=/usr/bin:/bin` execution) | — |
 | `scripts/test-desktop-autostart.sh` | Linux E2E: `desktop-file-validate` + GLib parser/launch check for autostart `Exec` escaping and `%` rejection | — |
 | `scripts/test-gpu-bundle.sh` | Tier-2c CI integration test (`REG-026`: rejects rendererless bundles, opens extracted Vulkan window under Xvfb, verifies the loaded `libwgpu_native.so` path, enforces idle PSS budget) | — |
@@ -44,6 +45,7 @@ Canonical instructions for AI coding agents and human contributors working in `p
 | `llms.txt` | Compact navigation index for AI agents | — |
 | `context7.json` | Context7 MCP indexing config (excludes `.pt-BR.md`, enforces Blood/hot-reload rules) | — |
 | `scripts/build-docs.py` | Static GitHub Pages generator (`index.html`, `/llms.txt`, `/llms-full.txt`, `robots.txt`, `sitemap.xml`) | — |
+| `scripts/docs_portal.py` | Static documentation portal renderer (`_site/docs/` pages, navigation, search index, Markdown-to-HTML), imported by `scripts/build-docs.py` | — |
 
 ## Blood `0.0.28` Native Agent Tooling & Discovery
 
@@ -77,7 +79,7 @@ Generic code indexers (`prowl`, `spannercg`) do not index `.blood` files yet. **
 Compiler upgrades happen only in dedicated PRs (`blood-upgrade` label):
 
 1. Read `~/.blood/toolchains/v<NEW>/share/migrations/UPGRADE.md`.
-2. Update `toolchain` in `workspace.blood` and `BLOOD_PIN` in `packages/auro-core/lib.blood` (and CI `.github/workflows/ci.yml`).
+2. Update `toolchain` in `workspace.blood` and `BLOOD_PIN` in `packages/auro-core/lib.blood` (CI derives the pin dynamically from `workspace.blood`).
 3. If `package.lock` exists, run `blood pkg update` **before** `blood rewrite` and commit/stage cleanly (`blood rewrite --apply` refuses dirty trees and stale lock refs).
 4. Run `blood rewrite --to <NEW> --apply` and `blood lint --fix`.
 5. Run all verification gates below.
@@ -111,7 +113,11 @@ blood test --release --guard --seeds 0:64
 blood test --asan
 ./scripts/test-hot-reload.sh
 ./scripts/test-bundle.sh
+./scripts/test-perf.sh
+./scripts/test-desktop-autostart.sh
 ```
+
+On Linux, also run the Phase 4 E2E scripts: `./scripts/test-plugin-rpc.sh`, `./scripts/test-plugin-native.sh`, and `./scripts/test-webview-docs.sh`.
 
 For Linux GPU bundle changes, also run `./scripts/test-gpu-bundle.sh` with the [builder SDK and system headers](docs/reference/platform-support.md#bundle-a-linux-gpu-app), Xvfb, xauth, xdotool, and a Vulkan driver. Run the target-side check on a clean Linux guest before publishing a Linux preview.
 

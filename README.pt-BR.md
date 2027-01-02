@@ -6,7 +6,7 @@
 [![Status](https://img.shields.io/badge/status-pr%C3%A9--alpha-orange?style=flat-square)](#status)
 [![Blood](https://img.shields.io/badge/blood-0.0.28-crimson?style=flat-square)](https://blood-lang.org)
 [![Listado no blood.so](https://blood.so/badges/pdl-clay--auro-blood.svg)](https://blood.so/project/pdl-clay--auro-blood/?utm_source=github&utm_medium=badge)
-[![Plataformas](https://img.shields.io/badge/plataformas-Linux%20%7C%20macOS%20%7C%20Windows%20(exp)-lightgrey?style=flat-square)](docs/reference/platform-support.md)
+[![Plataformas](https://img.shields.io/badge/plataformas-Linux%20%7C%20Windows%20x86__64-lightgrey?style=flat-square)](docs/reference/platform-support.md)
 [![Projeto Brasileiro](https://img.shields.io/badge/projeto-Brasileiro%20%F0%9F%87%A7%F0%9F%87%B7-009c3b?style=flat-square)](#projeto-brasileiro-de-código-aberto)
 
 [English](README.md) · **Português (Brasil)**
@@ -15,7 +15,7 @@
 
 **O modelo de app do Tauri. A UI nativa em GPU do Blood. Hot reload de view de verdade. Zero webview.**
 
-Auro-Blood é um framework de aplicações desktop nativas para a linguagem [Blood](https://blood-lang.org) — projeto irmão do [Auro (Rust + GPUI)](https://github.com/pdl-clay/auro). Ele constrói a camada de aplicação que falta em cima do `pkg/ui` oficial do Blood: hot reload ao vivo no nível da view (`auro dev`), diagnóstico da toolchain GPU (`auro doctor`), pacotes relocáveis para Linux (`auro bundle`), gerenciamento de ciclo de vida e single-instance, snapshots de estado e integração nativa de desktop onde o `ui.desktop` ainda é incompleto (começando pelos XDG Desktop Portals no Linux).
+Auro-Blood é um framework de aplicações desktop nativas para a linguagem [Blood](https://blood-lang.org) — projeto irmão do [Auro (Rust + GPUI)](https://github.com/pdl-clay/auro). Ele constrói a camada de aplicação que falta em cima do `pkg/ui` oficial do Blood: hot reload ao vivo no nível da view (`auro dev`), diagnóstico da toolchain GPU (`auro doctor`), pacotes relocáveis para Linux (`auro bundle`), gerenciamento de ciclo de vida e single-instance, snapshots de estado e serviços nativos de desktop onde o `ui.desktop` ainda é incompleto — serviços de desktop no Linux via ferramentas freedesktop (`zenity`, `notify-send`, `xdg-open`), autostart XDG, Secret Service e keychain opcional no Windows Credential Manager, além de guardas estritas de URL e caminho.
 
 > [!NOTE]
 > ### 🇧🇷 Projeto Brasileiro de Código Aberto
@@ -72,14 +72,17 @@ O Auro-Blood resolve exatamente essa camada, sem forkear o `pkg/ui`.
 
 ```text
 +-------------------------------------------------------------------+
-|  auro-cli      new · dev · doctor · build · bundle                |
+|  auro-cli      new · dev · doctor · bundle                        |
 +-------------------------------------------------------------------+
 |  auro-core     Contrato App · Config · Lifecycle · State Snapshot |
 +-----------------------------+-------------------------------------+
 |  auro-hot                   |  auro-desktop (Fase 2)              |
-|  Host loader (--export-rt)  |  XDG Portals (Linux) · Tray         |
-|  ABI guard (--emit dylib)   |  Single-instance · Autostart        |
-|  Mapa de gerações (rodata)  |  Atalhos globais · Deep links       |
+|  Host loader (--export-rt)  |  LinuxFreedesktop (zenity/notify-   |
+|  ABI guard (--emit dylib)   |    send/xdg-open)                   |
+|  Mapa de gerações (rodata)  |  Keychain (Linux Secret Service +   |
+|                             |    Windows Credential Mgr opcional) |
+|                             |  Single-instance · Autostart XDG    |
+|                             |  Guardas de URL e caminho           |
 +-----------------------------+-------------------------------------+
 |  Blood stdlib + pkg/ui + ui.app + ui.kit + pkg/watch (upstream)   |
 +-------------------------------------------------------------------+
@@ -93,7 +96,7 @@ O Auro-Blood resolve exatamente essa camada, sem forkear o `pkg/ui`.
 
 ---
 
-## Início rápido (workspace da Fase 0)
+## Início rápido
 
 Pré-requisito: [Blood `0.0.28`](https://blood-lang.org/#get-started) instalado no `PATH`.
 
@@ -118,7 +121,9 @@ No Windows x86_64, veja [desenvolvimento e ZIPs portáteis](docs/reference/platf
 - [Documentação neste repositório](docs/README.md)
 - [Roadmap (PT-BR)](ROADMAP.pt-BR.md) · [Roadmap (EN)](ROADMAP.md)
 - [Arquitetura de Hot Reload](docs/architecture/hot-reload.md)
+- [Fronteiras de Segurança](docs/architecture/security-boundaries.md)
 - [Matriz de Suporte por Plataforma](docs/reference/platform-support.md)
+- [Exemplos executáveis](examples/) (`hot-ui`, `log-viewer`, referências de plugin e docs offline)
 - [Como Contribuir (PT-BR)](CONTRIBUTING.pt-BR.md) · [Contributing (EN)](CONTRIBUTING.md)
 - [Código de Conduta (PT-BR)](CODE_OF_CONDUCT.pt-BR.md) · [Code of Conduct (EN)](CODE_OF_CONDUCT.md)
 - [Política de Segurança](SECURITY.md)

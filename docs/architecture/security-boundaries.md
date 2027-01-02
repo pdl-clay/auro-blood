@@ -60,6 +60,7 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 - `blood test -k REG-042`
 - `blood test -k REG-043`
 - `blood test -k REG-044`
+- `blood test -k REG-045`
 - `blood test -k REG-046`
 - `blood test -k REG-047`
 - `blood test -k REG-048`
@@ -67,7 +68,17 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 - `blood test -k REG-050`
 - `blood test -k REG-051`
 - `blood test -k REG-052`
+- `blood test -k REG-053`
+- `blood test -k REG-054`
+- `blood test -k REG-055`
 - `blood test -k REG-056`
+- `blood test -k REG-057`
+- `blood test -k REG-058`
+- `blood test -k REG-059`
+- `blood test -k REG-060`
+- `blood test -k REG-061`
+- `blood test -k REG-062`
+- `blood test -k REG-063`
 - `scripts/test-bundle.sh`
 - `scripts/test-desktop-autostart.sh`
 - `scripts/test-gpu-bundle.sh`

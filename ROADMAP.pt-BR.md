@@ -42,19 +42,20 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 
 ### Fase 1 — Hot Native *(concluída)*
 
-- Gerador de projeto `auro new` e serialização versionada de snapshot (`std.Json` / `bind.Pack`).
+- Gerador de projeto `auro new` e serialização versionada de snapshot (`std.Json`).
 - Loop `auro dev` ao vivo usando `pkg/watch` + host `--export-rt` + guest `--emit dylib --state-type`.
 - Janela real Vulkan/Metal mantendo `ui.Window` com guarda composta de ABI para `State` + `Msg`/`ui.Scene<Msg>` enquanto recarrega `draw` e `on` no mesmo processo.
 - Troca em duas fases (`stage_load` → probe `std.hot.try_with_box_mut` → `commit_active`) com fallback rotulado (`restarted (state restored|reset: ...)`).
-- Trace JSON de latência por edição (`save -> build -> swap -> frame`) e testes de integração headless no CI (`ui.FakeShell` + swap real de duas gerações `.so`).
+- Trace JSON de latência por edição (`generation`, `outcome`, `build_ms`, `swap_ms`, `total_ms`) e testes de integração headless no CI (`ui.FakeShell` + swap real de duas gerações `.so`).
 - **Critério de saída:** editar layout/widgets em `ui.View` atualiza uma janela real em < 1 s warm no Linux preservando o estado; mudanças de schema em `State` ou `Msg` disparam restart rotulado limpo.
 
 ### Fase 2 — Desktop Parity *(concluída)*
 
-- `auro-desktop`: serviços de desktop com escopo de capabilities envolvendo `ui.desktop` no macOS/Windows e preenchendo as lacunas do Linux via XDG Desktop Portals (diálogos de arquivo, notificações, Secret Service/keychain).
-- Trava de single-instance, bandeja do sistema (tray), autostart, deep links e atalhos globais.
-- Dublês de teste determinísticos (`Host.Memory`) para cada serviço de plataforma.
-- **Critério de saída:** um app de referência com duas janelas (visualizador de logs + configurações) roda no Linux e macOS com abrir/salvar arquivos, notificações e config persistida.
+- `auro-desktop`: `DesktopHost` com escopo de capabilities (`open_file`, `save_file`, `notify`, `open_url`, `reveal_path`), camada de produção `LinuxFreedesktop` via ferramentas freedesktop (`zenity`, `notify-send`, `xdg-open`) e dublê determinístico `DesktopHost.Memory`.
+- `KeychainHost` com Linux `secret-tool` (Secret Service) e adaptador opcional de Windows Credential Manager em `auro-desktop-windows`; autostart XDG com guardas de INI/path-traversal, trava linear de single-instance e guardas estritas de URL e caminho.
+- `examples/log-viewer`: app de referência com duas janelas (visualizador de logs + configurações) testado de forma headless com `ui.FakeShell` + `DesktopHost.Memory` + `MemFs`.
+- **Adiado:** bandeja do sistema (tray), deep links, atalhos globais, XDG Portals via D-Bus e camadas `DesktopHost` para macOS/Windows.
+- **Critério de saída atingido:** o app de referência com duas janelas exercita abrir arquivos, notificações, autostart e config persistida em modo headless.
 
 ### Fase 3 — Ship It *(concluída)*
 
