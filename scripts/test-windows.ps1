@@ -66,6 +66,50 @@ try {
     $output = & (Join-Path $extract $manifest.binary_rel)
     if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch 'count=1 label=v2') { throw 'Extracted Windows executable failed' }
     Write-Host 'PASS: REG-035 portable Windows ZIP runs with no Blood on PATH'
+
+    $updateFixtures = Join-Path $PSScriptRoot 'fixtures/update'
+    $pubkey = (Get-Content -LiteralPath (Join-Path $updateFixtures 'pubkey.hex') -Raw).Trim()
+    $manifest1 = Join-Path $updateFixtures 'manifest-1.0.0.json'
+    $sig1 = Join-Path $updateFixtures 'manifest-1.0.0.sig'
+    $payload1 = Join-Path $updateFixtures 'demo-1.0.0-windows-x86_64.zip'
+    $manifest2 = Join-Path $updateFixtures 'manifest-2.0.0.json'
+    $sig2 = Join-Path $updateFixtures 'manifest-2.0.0.sig'
+    $payload2 = Join-Path $updateFixtures 'demo-2.0.0-windows-x86_64.zip'
+    $updateRoot = Join-Path $work 'update-root'
+
+    $verifyOut = (& $Auro update verify $manifest1 --signature $sig1 --pubkey $pubkey) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $verifyOut -notmatch 'verified demo 1\.0\.0 windows-x86_64') { throw 'Windows update verify failed' }
+
+    $tamperedManifest = Join-Path $work 'tampered-manifest.json'
+    (Get-Content -LiteralPath $manifest1 -Raw).Replace('"version":"1.0.0"', '"version":"9.9.9"') | Set-Content -LiteralPath $tamperedManifest -NoNewline -Encoding Ascii
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $tamperedOut = & $Auro update verify $tamperedManifest --signature $sig1 --pubkey $pubkey 2>&1
+        $tamperedExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($tamperedExit -eq 0 -or ($tamperedOut -join "`n") -notmatch 'invalid manifest signature') {
+        throw "Tampered manifest was not rejected: exit=$tamperedExit out=$($tamperedOut -join ' ')"
+    }
+
+    $install1 = (& $Auro update install $updateRoot --manifest $manifest1 --signature $sig1 --pubkey $pubkey --artifact 'demo-1.0.0-windows-x86_64.zip' --payload $payload1) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $install1 -notmatch 'installed 1\.0\.0') { throw 'Windows update install v1 failed' }
+
+    $install2 = (& $Auro update install $updateRoot --manifest $manifest2 --signature $sig2 --pubkey $pubkey --artifact 'demo-2.0.0-windows-x86_64.zip' --payload $payload2) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $install2 -notmatch 'installed 2\.0\.0') { throw 'Windows update install v2 failed' }
+
+    $status2 = (& $Auro update status $updateRoot --pubkey $pubkey) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $status2 -notmatch 'active=2\.0\.0 previous=1\.0\.0') { throw 'Windows update status v2 failed' }
+
+    $rollbackOut = (& $Auro update rollback $updateRoot) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $rollbackOut -notmatch 'rolled back 2\.0\.0 -> 1\.0\.0') { throw 'Windows update rollback failed' }
+
+    $status1 = (& $Auro update status $updateRoot --pubkey $pubkey) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $status1 -notmatch 'active=1\.0\.0 previous=none') { throw 'Windows update status after rollback failed' }
+
+    Write-Host 'PASS: REG-082 Windows auro update verifies, installs, reports, and rolls back signed releases'
 } catch {
     foreach ($log in 'watch.out', 'watch.err') {
         $path = Join-Path $work $log

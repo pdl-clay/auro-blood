@@ -21,7 +21,7 @@
 - [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md): Roadmap por fases (Fases 0–5) com critérios de saída (Português do Brasil).
 - [docs/README.md](docs/README.md): Documentation map and canonical reading order, including runnable examples.
 - [docs/architecture/hot-reload.md](docs/architecture/hot-reload.md): `--export-rt` + `--emit dylib` hot-reload design, composite `State`/`Msg` ABI guard, `stage_load`/`commit_active`, and `.rodata` safety invariant.
-- [docs/architecture/security-boundaries.md](docs/architecture/security-boundaries.md): Initial Phase 5 review of hot-reload, plugin RPC, native plugin, and optional webview trust boundaries.
+- [docs/architecture/security-boundaries.md](docs/architecture/security-boundaries.md): Phase 5 boundary review of hot-reload, plugin RPC, native plugin, optional webview, Windows desktop/autostart, and signed updates (Blood `0.0.28` crypto is pre-alpha/unaudited).
 - [docs/reference/platform-support.md](docs/reference/platform-support.md): Honest Linux/macOS/Windows support matrix and prerequisites.
 
 ## Packages
@@ -29,10 +29,13 @@
 - [packages/auro-core/lib.blood](packages/auro-core/lib.blood): `AppConfig` validation, versioned `SnapshotEnvelope` (`encode_snapshot`/`decode_snapshot`), `ReloadTrace` JSON, `restart_label`, and unit tests.
 - [packages/auro-hot/lib.blood](packages/auro-hot/lib.blood): `GenerationTable` (`stage_load` / `commit_active` + `.rodata` retention), `ReloadOutcome`, `classify_probe`, `outcome_label`, and unit tests.
 - [packages/auro-desktop/lib.blood](packages/auro-desktop/lib.blood): `DesktopHost` (`open_file`, `save_file`, `notify`, `open_url`, `reveal_path`), `KeychainHost` (`LinuxSecretService` + `Memory`), XDG `AutostartEntry`, `validate_external_url`, and linear `acquire_single_instance` lock.
-- [packages/auro-desktop-windows/lib.blood](packages/auro-desktop-windows/lib.blood): Optional Windows x86_64 `WindowsKeychain` layer for app-scoped generic credential lookup and deletion.
+- [packages/auro-desktop-windows/lib.blood](packages/auro-desktop-windows/lib.blood): Windows x86_64 `DesktopHost.Windows` backend (`powershell.exe -EncodedCommand` with validated quoted literals), HKCU Run autostart, and optional `WindowsKeychain` layer for app-scoped generic credential lookup and deletion.
+- [packages/auro-desktop-windows/windows_desktop.blood](packages/auro-desktop-windows/windows_desktop.blood): PowerShell script rendering/escaping and `DesktopHost.Windows` operations for file dialogs, notifications, URL opening, and path reveal.
+- [packages/auro-desktop-windows/windows_autostart.blood](packages/auro-desktop-windows/windows_autostart.blood): HKCU Run registry autostart enable/disable/query with app-id and command sanitization.
 - [packages/auro-bundle/lib.blood](packages/auro-bundle/lib.blood): Relocatable Linux AppDir + `.tar.gz` + BLAKE3 bundler (`BundleSpec`, `stage_appdir`, `build_linux_bundle`, `$ORIGIN/../lib` `BLOOD_CC` wrapper), opt-in Debian `.deb` packaging (`build_linux_deb`), and portable Windows x86_64 `.zip` packaging (`build_windows_bundle`), all with BLAKE3 sidecars.
+- [packages/auro-update/lib.blood](packages/auro-update/lib.blood): Signed release manifests (detached Ed25519 over exact bytes), BLAKE3 artifact verification, atomic staged install and rollback (`ReleaseManifest`, `InstallState`, `install_release`, `rollback_release`, `verify_installed_release`); Blood `0.0.28` crypto is pre-alpha/unaudited.
 - [examples/log-viewer/README.md](examples/log-viewer/README.md): Phase 2 two-window reference app (Log Viewer + Settings) tested headlessly in CI.
-- [packages/auro-cli/main.blood](packages/auro-cli/main.blood): CLI entry (`auro_cli.main` -> `u8`) implementing `new <dir>`, `dev [dir] [--watch]`, `bundle [dir] [flags]`, `doctor [--setup-gpu]`, `version`, and `help`.
+- [packages/auro-cli/main.blood](packages/auro-cli/main.blood): CLI entry (`auro_cli.main` -> `u8`) implementing `new <dir>`, `dev [dir] [--watch]`, `bundle [dir] [flags]`, `update verify|install|rollback|status`, `doctor [--setup-gpu]`, `version`, and `help`.
 - [examples/hot-ui/README.md](examples/hot-ui/README.md): Standalone `pkg/ui` view-level hot-reload example using composite `Session { state, scene }` ABI guarding and staged `GenerationTable` tokens.
 - [packages/auro-plugin/lib.blood](packages/auro-plugin/lib.blood): Experimental Linux Bubblewrap launcher and bounded stdio RPC for an external plugin.
 - [examples/log-format-plugin/README.md](examples/log-format-plugin/README.md): Build the standalone formatter and run the Linux integration check.
@@ -50,7 +53,7 @@
 - [scripts/test-bundle.sh](scripts/test-bundle.sh): Tier-2b `REG-023` relocatable Linux bundle E2E test (`$ORIGIN/../lib` `RUNPATH` + clean `env -i` execution).
 - [scripts/test-desktop-autostart.sh](scripts/test-desktop-autostart.sh): Linux E2E with `desktop-file-validate` and GLib parsing/launching for XDG autostart `Exec` escaping.
 - [scripts/test-gpu-bundle.sh](scripts/test-gpu-bundle.sh): Tier-2c `REG-026` opens an extracted Vulkan window under Xvfb, checks the loaded wgpu-native path, and enforces the idle PSS budget.
-- [scripts/test-windows.ps1](scripts/test-windows.ps1): `REG-034` rebuild and restart after a Windows source edit; `REG-035` extract and run the portable Windows ZIP.
+- [scripts/test-windows.ps1](scripts/test-windows.ps1): `REG-034` rebuild and restart after a Windows source edit; `REG-035` extract and run the portable Windows ZIP; `REG-082` signed `auro update` verify/install/status/rollback E2E.
 - [.agents/skills/auro-blood-regression-testing/SKILL.md](.agents/skills/auro-blood-regression-testing/SKILL.md): Project-local Agent Skill for `RED -> GREEN -> LOCK` regression testing in Blood `0.0.28`.
 
 ## Governance

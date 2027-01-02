@@ -52,9 +52,9 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 ### Phase 2 — Desktop Parity *(complete)*
 
 - `auro-desktop`: capability-scoped `DesktopHost` (`open_file`, `save_file`, `notify`, `open_url`, `reveal_path`) with a production `LinuxFreedesktop` layer via freedesktop tools (`zenity`, `notify-send`, `xdg-open`) and a deterministic `DesktopHost.Memory` test double.
-- `KeychainHost` backed by Linux `secret-tool` (Secret Service) and an optional Windows Credential Manager adapter in `auro-desktop-windows`; XDG autostart entries with INI/path-traversal guards, a linear single-instance lock, and strict URL/path guards.
+- `KeychainHost` backed by Linux `secret-tool` (Secret Service) and an optional Windows Credential Manager adapter in `auro-desktop-windows`; Windows `DesktopHost.Windows` (PowerShell `-EncodedCommand` scripts with validated quoted literals) and HKCU Run autostart; XDG autostart entries with INI/path-traversal guards, a linear single-instance lock, and strict URL/path guards.
 - `examples/log-viewer`: two-window reference app (log viewer + settings) tested headlessly with `ui.FakeShell` + `DesktopHost.Memory` + `MemFs`.
-- **Deferred:** tray icon, deep links, global shortcuts, D-Bus XDG Portals, and macOS/Windows `DesktopHost` layers.
+- **Deferred:** tray icon, deep links, global shortcuts, D-Bus XDG Portals, and macOS `DesktopHost` layers.
 - **Exit criterion met:** the two-window reference app exercises file open, notifications, autostart, and persisted config headlessly.
 
 ### Phase 3 — Ship It *(complete)*
@@ -62,13 +62,14 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 - **Scope:** portable distribution for Linux and Windows x86_64.
 - **Linux:** a relocatable GPU `.tar.gz` with a bundled renderer, SDK diagnostics, and an automated window test. The [Lovablood tip splitter](https://github.com/adirbenyossef/lovablood/pull/115) ran in a clean Ubuntu VM without Blood or system wgpu-native, with independent confirmation on Debian 13 and Fedora 45.
 - **Windows:** a [portable `.zip`](https://github.com/pdl-clay/auro-blood/pull/6) with the executable, manifest and BLAKE3 sidecar. The extracted Direct3D demo opened and closed in WinBoat with Blood off `PATH`. A clean Windows installation was not tested. The ZIP does not bundle third-party DLLs. `auro dev --watch` rebuilds and restarts on Windows; it does not reload in place.
+- **Signed updates:** `auro-update` verifies detached Ed25519 signatures over exact manifest bytes, checks artifact sizes and BLAKE3 digests, stages installs atomically, and rolls back via an atomic state pointer; `auro update verify|install|rollback|status` exposes it in the CLI. Blood `0.0.28` Ed25519/BLAKE3 crypto is pre-alpha/unaudited.
 - **Exit criterion met:** run the extracted portable artifacts on both platforms; Linux was verified in a clean guest, and Windows was verified in the available VM with a restricted `PATH`. See the [platform support matrix](docs/reference/platform-support.md).
 
 #### Deferred distribution work
 
 - Native package formats: Linux `.deb` packages are available via `auro bundle --deb`; AppImage/RPM for Linux, `.app`/`.dmg` for macOS, and MSI/NSIS for Windows remain deferred.
 - Clean-install Windows validation, and true Windows hot reload once the Blood toolchain supports the host/guest DLL link.
-- `auro-update`: signed release manifests and atomic rollback, pending an audited crypto/TLS foundation.
+- Network transport, archive extraction automation, and an audited cryptographic/TLS foundation for `auro-update` remain deferred; Blood `0.0.28` crypto is pre-alpha/unaudited.
 
 ### Phase 4 — Extensible *(complete)*
 

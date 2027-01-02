@@ -52,9 +52,9 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 ### Fase 2 — Desktop Parity *(concluída)*
 
 - `auro-desktop`: `DesktopHost` com escopo de capabilities (`open_file`, `save_file`, `notify`, `open_url`, `reveal_path`), camada de produção `LinuxFreedesktop` via ferramentas freedesktop (`zenity`, `notify-send`, `xdg-open`) e dublê determinístico `DesktopHost.Memory`.
-- `KeychainHost` com Linux `secret-tool` (Secret Service) e adaptador opcional de Windows Credential Manager em `auro-desktop-windows`; autostart XDG com guardas de INI/path-traversal, trava linear de single-instance e guardas estritas de URL e caminho.
+- `KeychainHost` com Linux `secret-tool` (Secret Service) e adaptador opcional de Windows Credential Manager em `auro-desktop-windows`; `DesktopHost.Windows` no Windows (scripts PowerShell `-EncodedCommand` com literais entre aspas validados) e autostart pela chave HKCU Run; autostart XDG com guardas de INI/path-traversal, trava linear de single-instance e guardas estritas de URL e caminho.
 - `examples/log-viewer`: app de referência com duas janelas (visualizador de logs + configurações) testado de forma headless com `ui.FakeShell` + `DesktopHost.Memory` + `MemFs`.
-- **Adiado:** bandeja do sistema (tray), deep links, atalhos globais, XDG Portals via D-Bus e camadas `DesktopHost` para macOS/Windows.
+- **Adiado:** bandeja do sistema (tray), deep links, atalhos globais, XDG Portals via D-Bus e camadas `DesktopHost` para macOS.
 - **Critério de saída atingido:** o app de referência com duas janelas exercita abrir arquivos, notificações, autostart e config persistida em modo headless.
 
 ### Fase 3 — Ship It *(concluída)*
@@ -62,13 +62,14 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 - **Escopo:** distribuição portátil para Linux e Windows x86_64.
 - **Linux:** `.tar.gz` relocável com a biblioteca de renderização incluída, diagnóstico do SDK e teste automatizado de janela. O [app de gorjetas do Lovablood](https://github.com/adirbenyossef/lovablood/pull/115) rodou em uma VM Ubuntu limpa, sem Blood nem wgpu-native no sistema, com confirmação independente em Debian 13 e Fedora 45.
 - **Windows:** [`.zip` portátil](https://github.com/pdl-clay/auro-blood/pull/6) com executável, manifesto e arquivo de checksum BLAKE3. A demo Direct3D extraída abriu e fechou na WinBoat sem Blood no `PATH`. Não foi testada em uma instalação limpa do Windows. O ZIP não inclui DLLs de terceiros. No Windows, `auro dev --watch` recompila e reinicia o processo.
+- **Atualizações assinadas:** o `auro-update` verifica assinaturas Ed25519 destacadas sobre os bytes exatos do manifesto, confere tamanho e digest BLAKE3 dos artefatos, prepara instalações atomicamente e faz rollback via ponteiro de estado atômico; `auro update verify|install|rollback|status` expõe o fluxo na CLI. A criptografia Ed25519/BLAKE3 do Blood `0.0.28` é pré-alpha/não auditada.
 - **Critério de saída atingido:** executar os artefatos portáteis extraídos nas duas plataformas. Linux foi verificado em VM limpa; Windows, na VM disponível com `PATH` restrito. Veja a [matriz de suporte](docs/reference/platform-support.md).
 
 #### Trabalho de distribuição adiado
 
 - Formatos nativos: pacotes `.deb` para Linux estão disponíveis via `auro bundle --deb`; AppImage/RPM para Linux, `.app`/`.dmg` para macOS e MSI/NSIS para Windows continuam adiados.
 - Validação em instalação limpa do Windows e hot reload no mesmo processo quando o Blood suportar a ligação da DLL convidada ao runtime do host.
-- `auro-update`: manifestos de release assinados e rollback atômico, condicionados a uma base de cripto/TLS auditada.
+- Transporte de rede, automação de extração de arquivos e uma base criptográfica/TLS auditada para o `auro-update` continuam adiados; a criptografia do Blood `0.0.28` é pré-alpha/não auditada.
 
 ### Fase 4 — Extensible *(concluída)*
 

@@ -13,6 +13,7 @@ pub enum Command {
         include_wgpu: bool,
         include_deb: bool,
     },
+    Update { action: UpdateAction },
     Doctor { setup_gpu: bool },
     Version,
     Help,
@@ -49,6 +50,7 @@ pub fn parse_command(args: [str]) -> Command {
             }
         }
         "bundle" => parse_bundle_args(args)
+        "update" => parse_update_args(args)
         "doctor" => {
             if args.len() == 1 {
                 .Doctor { setup_gpu: false }
@@ -122,6 +124,178 @@ fn parse_bundle_args(args: [str]) -> Command {
         }
     }
     .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb }
+}
+
+@derive(Eq)
+pub enum UpdateAction {
+    Verify { manifest: str, signature: str, pubkey: str }
+    Install { root: str, manifest: str, signature: str, pubkey: str, artifact: str, payload: str }
+    Rollback { root: str }
+    Status { root: str, pubkey: Option<str> }
+}
+
+fn update_flag_value_valid(args: [str], i: u64) -> bool {
+    i + 1u64 < args.len() && !args[i + 1u64].is_empty() && !args[i + 1u64].starts_with("-")
+}
+
+fn parse_update_verify_args(args: [str]) -> Command {
+    let manifest: Option<str> = .None
+    let signature: Option<str> = .None
+    let pubkey: Option<str> = .None
+    let i: u64 = 2u64
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--signature" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update verify --signature (expected value)" }
+            }
+            signature = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--pubkey" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update verify --pubkey (expected value)" }
+            }
+            pubkey = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg.is_empty() || arg.starts_with("-") || manifest is .Some(_) {
+            return .Unknown { arg: arg.clone() }
+        } else {
+            manifest = .Some(arg.clone())
+            i += 1u64
+        }
+    }
+    let m = match manifest {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update verify (expected: update verify <manifest> --signature <sig> --pubkey <hex>)" }
+    }
+    let s = match signature {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update verify --signature (expected value)" }
+    }
+    let p = match pubkey {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update verify --pubkey (expected value)" }
+    }
+    .Update { action: .Verify { manifest: m, signature: s, pubkey: p } }
+}
+
+fn parse_update_install_args(args: [str]) -> Command {
+    let root: Option<str> = .None
+    let manifest: Option<str> = .None
+    let signature: Option<str> = .None
+    let pubkey: Option<str> = .None
+    let artifact: Option<str> = .None
+    let payload: Option<str> = .None
+    let i: u64 = 2u64
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--manifest" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update install --manifest (expected value)" }
+            }
+            manifest = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--signature" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update install --signature (expected value)" }
+            }
+            signature = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--pubkey" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update install --pubkey (expected value)" }
+            }
+            pubkey = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--artifact" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update install --artifact (expected value)" }
+            }
+            artifact = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--payload" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update install --payload (expected value)" }
+            }
+            payload = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg.is_empty() || arg.starts_with("-") || root is .Some(_) {
+            return .Unknown { arg: arg.clone() }
+        } else {
+            root = .Some(arg.clone())
+            i += 1u64
+        }
+    }
+    let r = match root {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update install (expected: update install <root> --manifest <path> --signature <path> --pubkey <hex> --artifact <name> --payload <path>)" }
+    }
+    let m = match manifest {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update install --manifest (expected value)" }
+    }
+    let s = match signature {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update install --signature (expected value)" }
+    }
+    let p = match pubkey {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update install --pubkey (expected value)" }
+    }
+    let a = match artifact {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update install --artifact (expected value)" }
+    }
+    let f = match payload {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update install --payload (expected value)" }
+    }
+    .Update { action: .Install { root: r, manifest: m, signature: s, pubkey: p, artifact: a, payload: f } }
+}
+
+fn parse_update_status_args(args: [str]) -> Command {
+    let root: Option<str> = .None
+    let pubkey: Option<str> = .None
+    let i: u64 = 2u64
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--pubkey" {
+            if !update_flag_value_valid(args, i) {
+                return .Unknown { arg: "update status --pubkey (expected value)" }
+            }
+            pubkey = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg.is_empty() || arg.starts_with("-") || root is .Some(_) {
+            return .Unknown { arg: arg.clone() }
+        } else {
+            root = .Some(arg.clone())
+            i += 1u64
+        }
+    }
+    let r = match root {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update status (expected: update status <root> [--pubkey <hex>])" }
+    }
+    .Update { action: .Status { root: r, pubkey: pubkey } }
+}
+
+fn parse_update_args(args: [str]) -> Command {
+    if args.len() < 2u64 {
+        return .Unknown { arg: "update (expected: update verify|install|rollback|status)" }
+    }
+    match args[1] {
+        "verify" => parse_update_verify_args(args)
+        "install" => parse_update_install_args(args)
+        "rollback" => {
+            if args.len() == 3u64 && !args[2].is_empty() && !args[2].starts_with("-") {
+                .Update { action: .Rollback { root: args[2].clone() } }
+            } else {
+                .Unknown { arg: "update rollback (expected: update rollback <root>)" }
+            }
+        }
+        "status" => parse_update_status_args(args)
+        other => .Unknown { arg: other.clone() }
+    }
 }
 
 fn is_unsafe_env_scalar(scalar: u32) -> bool {
@@ -1054,6 +1228,226 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
     }
 }
 
+fn update_error_label(err: auro_update.UpdateError) -> str {
+    match err {
+        .MalformedManifest => "malformed release manifest"
+        .UnsupportedSignatureAlgorithm => "unsupported signature algorithm"
+        .SignatureInvalid => "invalid manifest signature"
+        .InvalidPublicKey => "invalid public key"
+        .UnsupportedTarget => "unsupported release target"
+        .InvalidAppName => "invalid application name"
+        .InvalidVersion => "invalid version"
+        .InvalidArtifactName => "invalid artifact name"
+        .InvalidArtifactDigest => "invalid artifact digest"
+        .InvalidArtifactSize => "invalid artifact size"
+        .EmptyArtifacts => "manifest has no artifacts"
+        .TooManyArtifacts => "manifest has too many artifacts"
+        .DuplicateArtifact => "duplicate artifact name"
+        .ArtifactNotFound => "artifact not found in manifest"
+        .ArtifactSizeMismatch { .. } => "artifact size mismatch"
+        .ArtifactDigestMismatch => "artifact digest mismatch"
+        .ManifestDigestMismatch => "manifest digest mismatch"
+        .IoFailed => "file I/O failed"
+        .InvalidPath => "invalid install path"
+        .CorruptState => "corrupt install state"
+        .AppMismatch => "release application mismatch"
+        .TargetMismatch => "release target mismatch"
+        .DowngradeBlocked { .. } => "downgrade blocked"
+        .MissingPreviousVersion => "missing previous version"
+    }
+}
+
+fn report_update_error(err: auro_update.UpdateError) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error: update failed (${update_error_label(err)})")
+}
+
+fn read_update_file(path: str, max_bytes: u64) -> Result<Vec<u8>, auro_update.UpdateError> needs { std.sys.Fs } {
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, max_bytes) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(data.into_vec())
+}
+
+fn read_update_signature(path: str) -> Result<str, auro_update.UpdateError> needs { std.sys.Fs } {
+    let bytes = read_update_file(path, auro_update.MAX_MANIFEST_BYTES)?
+    let text = std.text.from_utf8_slice(bytes.view_of()) catch {
+        std.Malformed { .. } => return .Err(.SignatureInvalid)
+    }
+    .Ok(text)
+}
+
+fn run_update_verify(manifest_path: str, signature_path: str, pubkey: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let key = match auro_update.parse_public_key_hex(pubkey) {
+        .Ok(k) => k
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    let manifest_bytes = match read_update_file(manifest_path, auro_update.MAX_MANIFEST_BYTES) {
+        .Ok(b) => b
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    let sig_hex = match read_update_signature(signature_path) {
+        .Ok(s) => s
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    let manifest = match auro_update.verify_release_manifest(manifest_bytes.view_of(), sig_hex, key) {
+        .Ok(m) => m
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    std.sys.Stdio.write_out("verified ${escape_env_value(manifest.app_name)} ${escape_env_value(manifest.version)} ${escape_env_value(manifest.target)}\n") catch { err => {
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to write update output: ${err}"))
+        return 1u8
+    } }
+    0u8
+}
+
+@derive(Eq)
+pub struct UpdateInstallRequest {
+    pub root: str
+    pub manifest: str
+    pub signature: str
+    pub pubkey: str
+    pub artifact: str
+    pub payload: str
+}
+
+fn run_update_install(req: UpdateInstallRequest) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let key = match auro_update.parse_public_key_hex(req.pubkey) {
+        .Ok(k) => k
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    let manifest_bytes = match read_update_file(req.manifest, auro_update.MAX_MANIFEST_BYTES) {
+        .Ok(b) => b
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    let sig_hex = match read_update_signature(req.signature) {
+        .Ok(s) => s
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    let payload = match read_update_file(req.payload, auro_update.MAX_ARTIFACT_BYTES) {
+        .Ok(b) => b
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    let outcome = match auro_update.install_release(req.root, manifest_bytes.view_of(), sig_hex, key, req.artifact, payload) {
+        .Ok(o) => o
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    match outcome {
+        .Installed { version, .. } => {
+            std.sys.Stdio.write_out("installed ${escape_env_value(version)}\n") catch { err => {
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write update output: ${err}"))
+                return 1u8
+            } }
+            0u8
+        }
+        .AlreadyCurrent { version } => {
+            std.sys.Stdio.write_out("already current ${escape_env_value(version)}\n") catch { err => {
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write update output: ${err}"))
+                return 1u8
+            } }
+            0u8
+        }
+    }
+}
+
+fn run_update_rollback(root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let outcome = match auro_update.rollback_release(root) {
+        .Ok(o) => o
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    match outcome {
+        .RolledBack { from, to } => {
+            std.sys.Stdio.write_out("rolled back ${escape_env_value(from)} -> ${escape_env_value(to)}\n") catch { err => {
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write update output: ${err}"))
+                return 1u8
+            } }
+            0u8
+        }
+        .NothingToRollback => {
+            std.sys.Stdio.write_out("nothing to roll back\n") catch { err => {
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write update output: ${err}"))
+                return 1u8
+            } }
+            0u8
+        }
+    }
+}
+
+fn run_update_status(root: str, pubkey: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let state = match pubkey {
+        .Some(hex) => {
+            let key = match auro_update.parse_public_key_hex(hex) {
+                .Ok(k) => k
+                .Err(err) => {
+                    report_update_error(err)
+                    return 1u8
+                }
+            }
+            match auro_update.verify_installed_release(root, key) {
+                .Ok(s) => s
+                .Err(err) => {
+                    report_update_error(err)
+                    return 1u8
+                }
+            }
+        }
+        .None => match auro_update.read_install_state(root) {
+            .Ok(s) => s
+            .Err(err) => {
+                report_update_error(err)
+                return 1u8
+            }
+        }
+    }
+    let previous = match state.previous_version {
+        .Some(v) => v
+        .None => "none"
+    }
+    std.sys.Stdio.write_out("active=${escape_env_value(state.active_version)} previous=${escape_env_value(previous)}\n") catch { err => {
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to write update output: ${err}"))
+        return 1u8
+    } }
+    0u8
+}
+
+fn run_update(move action: UpdateAction) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    match action {
+        .Verify { manifest, signature, pubkey } => run_update_verify(manifest, signature, pubkey)
+        .Install { root, manifest, signature, pubkey, artifact, payload } => run_update_install(UpdateInstallRequest { root, manifest, signature, pubkey, artifact, payload })
+        .Rollback { root } => run_update_rollback(root)
+        .Status { root, pubkey } => run_update_status(root, pubkey)
+    }
+}
+
 fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("auro-blood ${auro_core.AURO_VERSION} — native desktop framework for Blood\n\n")?
     std.sys.Stdio.write_out("Usage:\n")?
@@ -1062,6 +1456,7 @@ fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/hot/host)\n")?
     std.sys.Stdio.write_out("  dev [dir] [--watch]    Reload the native view on Linux; rebuild and restart on Windows\n")?
     std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz/.deb or Windows x86_64 .zip and .blake3 (--entry, --name, --app-version, --out, --wgpu, --deb [Linux only])\n")?
+    std.sys.Stdio.write_out("  update <action>        Verify, install, inspect, or roll back signed release manifests (verify|install|rollback|status)\n")?
     std.sys.Stdio.write_out("  doctor [--setup-gpu]   Inspect environment or install Linux wgpu-native v29 + wgpu-clang\n")?
     std.sys.Stdio.write_out("  version                Print Auro-Blood and pinned Blood versions\n")?
     std.sys.Stdio.write_out("  help                   Show this help message\n")?
@@ -1102,6 +1497,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
             let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb }
             run_bundle(move req, std.os.target())
         }
+        .Update { action } => run_update(move action),
         .Doctor { setup_gpu } => {
             if setup_gpu {
                 run_doctor_setup_gpu_for(std.os.target())

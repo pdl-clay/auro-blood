@@ -2,8 +2,8 @@ Package {
     name: "auro_desktop_windows"
     version: "0.1.0"
     // The shared desktop package declares these capabilities for its Linux layers.
-    // This backend does not provide a filesystem or subprocess service.
-    caps: [.Fs, .Process]
+    // This backend also uses .Process and .Env for the PowerShell desktop layer.
+    caps: [.Env, .Fs, .Process]
     deps: [
         Dep { name: "auro_desktop", caps: [.Fs, .Process] }
         Dep { name: "windows_core", source: .Git { url: "https://github.com/awsifying/win32-blood.git", rev: "e395cc659cf9af7cf5c5bcec7dc4754bcba01af0", path: "packages/libs/core" } }

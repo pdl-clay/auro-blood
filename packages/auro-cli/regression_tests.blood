@@ -576,3 +576,101 @@ test "REG-072: Linux dev I/O failures report actionable diagnostics" {
         assert diagnostics.contains("./.auro-dev/host")
     }
 }
+
+fn update_test_seed() -> [u8; 32] {
+    [7u8; 32]
+}
+
+fn update_test_manifest(app_name: str, version: str, target: str, artifact_name: str, payload: [u8]) -> auro_update.ReleaseManifest {
+    let artifacts: Vec<auro_update.ReleaseArtifact> = []
+    artifacts.push(auro_update.ReleaseArtifact {
+        name: artifact_name.clone()
+        size: payload.len()
+        blake3: auro_update.hash_artifact_blake3_hex(payload)
+    })
+    auro_update.ReleaseManifest {
+        schema_version: auro_update.RELEASE_MANIFEST_VERSION
+        app_name: app_name.clone()
+        version: version.clone()
+        target: target.clone()
+        signature_algorithm: "ed25519"
+        artifacts
+    }
+}
+
+// REG-081: `auro update` parses and executes verify/install/rollback/status under MemFs.
+test "REG-081: update subcommands parse and execute verify/install/rollback/status" {
+    assert parse_command(["update", "verify", "/m.json", "--signature", "/m.sig", "--pubkey", "aa"]) == .Update { action: .Verify { manifest: "/m.json", signature: "/m.sig", pubkey: "aa" } }
+    assert parse_command(["update", "install", "/root", "--manifest", "/m.json", "--signature", "/m.sig", "--pubkey", "aa", "--artifact", "demo.zip", "--payload", "/p.bin"]) == .Update { action: .Install { root: "/root", manifest: "/m.json", signature: "/m.sig", pubkey: "aa", artifact: "demo.zip", payload: "/p.bin" } }
+    assert parse_command(["update", "rollback", "/root"]) == .Update { action: .Rollback { root: "/root" } }
+    assert parse_command(["update", "status", "/root"]) == .Update { action: .Status { root: "/root", pubkey: .None } }
+    assert parse_command(["update", "status", "/root", "--pubkey", "aa"]) == .Update { action: .Status { root: "/root", pubkey: .Some("aa") } }
+
+    assert parse_command(["update"]) is .Unknown { .. }
+    assert parse_command(["update", "bogus"]) is .Unknown { .. }
+    assert parse_command(["update", "verify", "/m.json", "--signature", "/m.sig"]) is .Unknown { .. }
+    assert parse_command(["update", "verify", "/m.json", "--signature", "/m.sig", "--pubkey", ""]) is .Unknown { .. }
+    assert parse_command(["update", "install", "/root", "--manifest", "/m.json"]) is .Unknown { .. }
+    assert parse_command(["update", "rollback"]) is .Unknown { .. }
+    assert parse_command(["update", "status", "/root", "--pubkey"]) is .Unknown { .. }
+    assert parse_command(["update", "status", "/root", "--other", "x"]) is .Unknown { .. }
+
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let seed = update_test_seed()
+        let pubkey = std.enc.hex_32(std.crypto.ed25519_public(seed))
+        let p1: Vec<u8> = b"cli-payload-v1"
+        let p2: Vec<u8> = b"cli-payload-v2"
+        let a1 = "demo-1.0.0-linux-x86_64.tar.gz"
+        let a2 = "demo-2.0.0-linux-x86_64.tar.gz"
+        let m1 = update_test_manifest("demo", "1.0.0", "linux-x86_64", a1, p1.view_of())
+        let m2 = update_test_manifest("demo", "2.0.0", "linux-x86_64", a2, p2.view_of())
+        let raw1 = match auro_update.render_release_manifest(m1) {
+            .Ok(text) => text
+            .Err(_) => ""
+        }
+        let raw2 = match auro_update.render_release_manifest(m2) {
+            .Ok(text) => text
+            .Err(_) => ""
+        }
+        let sig1 = auro_update.sign_release_manifest(std.bytes.of_str(raw1).view_of(), seed)
+        let sig2 = auro_update.sign_release_manifest(std.bytes.of_str(raw2).view_of(), seed)
+        std.sys.Fs.make_dir_all("/fx")?
+        std.sys.write_text("/fx/m1.json", raw1)?
+        std.sys.write_text("/fx/m1.sig", sig1)?
+        std.sys.write_text("/fx/m2.json", raw2)?
+        std.sys.write_text("/fx/m2.sig", sig2)?
+        std.sys.write_text("/fx/bad.sig", std.text.repeat("0", 128u64))?
+        std.sys.Fs.write("/fx/p1.bin", p1)?
+        std.sys.Fs.write("/fx/p2.bin", p2)?
+
+        assert run_update_verify("/fx/m1.json", "/fx/m1.sig", pubkey) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("verified demo 1.0.0 linux-x86_64")
+
+        assert run_update_verify("/fx/m1.json", "/fx/bad.sig", pubkey) == 1u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("error: update failed (invalid manifest signature)")
+        assert run_update_verify("/fx/m1.json", "/fx/m1.sig", "zz") == 1u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("error: update failed (invalid public key)")
+
+        assert run_update_install(UpdateInstallRequest { root: "/install", manifest: "/fx/m1.json", signature: "/fx/m1.sig", pubkey: pubkey.clone(), artifact: a1.clone(), payload: "/fx/p1.bin" }) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("installed 1.0.0")
+        assert run_update_status("/install", .Some(pubkey.clone())) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("active=1.0.0 previous=none")
+
+        assert run_update_install(UpdateInstallRequest { root: "/install", manifest: "/fx/m2.json", signature: "/fx/m2.sig", pubkey: pubkey.clone(), artifact: a2.clone(), payload: "/fx/p2.bin" }) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("installed 2.0.0")
+        assert run_update_status("/install", .Some(pubkey.clone())) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("active=2.0.0 previous=1.0.0")
+
+        assert run_update_rollback("/install") == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("rolled back 2.0.0 -> 1.0.0")
+        assert run_update_status("/install", .Some(pubkey.clone())) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("active=1.0.0 previous=none")
+        assert run_update_rollback("/install") == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("nothing to roll back")
+
+        assert run_update_status("/missing", .None) == 1u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("error: update failed (file I/O failed)")
+        assert run_update_install(UpdateInstallRequest { root: "/install", manifest: "/fx/m1.json", signature: "/fx/m1.sig", pubkey: pubkey.clone(), artifact: a1.clone(), payload: "/fx/missing.bin" }) == 1u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("error: update failed (file I/O failed)")
+    }
+}

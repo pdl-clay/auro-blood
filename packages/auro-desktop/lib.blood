@@ -11,7 +11,7 @@ pub enum DesktopError {
     BackendFailed,
 }
 
-fn has_control_bytes(text: str) -> bool {
+pub fn has_control_bytes(text: str) -> bool {
     for i in 0..text.len() {
         let b = text.byte(i)
         if b < 0x20u8 || b == 0x7fu8 {
@@ -50,14 +50,14 @@ pub fn validate_external_url(url: str) -> Result<(), DesktopError> {
     .Err(.InvalidScheme)
 }
 
-fn validate_safe_path(path: str) -> Result<(), DesktopError> {
+pub fn validate_safe_path(path: str) -> Result<(), DesktopError> {
     if path.is_empty() || path.starts_with("-") || has_control_bytes(path) {
         return .Err(.InvalidArgument)
     }
     .Ok(())
 }
 
-fn validate_optional_safe_path(opt: Option<str>) -> Result<(), DesktopError> {
+pub fn validate_optional_safe_path(opt: Option<str>) -> Result<(), DesktopError> {
     match opt {
         .Some(path) => {
             if path.is_empty() {
@@ -70,7 +70,7 @@ fn validate_optional_safe_path(opt: Option<str>) -> Result<(), DesktopError> {
     }
 }
 
-fn validate_app_id(app_id: str) -> Result<(), DesktopError> {
+pub fn validate_app_id(app_id: str) -> Result<(), DesktopError> {
     if app_id.is_empty() || has_control_bytes(app_id) {
         return .Err(.InvalidArgument)
     }

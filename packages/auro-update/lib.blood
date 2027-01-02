@@ -1,0 +1,734 @@
+namespace auro_update
+
+pub const RELEASE_MANIFEST_VERSION: u32 = 1u32
+pub const LINUX_X64_TARGET: str = "linux-x86_64"
+pub const WINDOWS_X64_TARGET: str = "windows-x86_64"
+pub const ED25519_ALGORITHM: str = "ed25519"
+pub const MAX_MANIFEST_BYTES: u64 = 65536u64
+pub const MAX_ARTIFACTS: u64 = 16u64
+pub const MAX_ARTIFACT_BYTES: u64 = 268_435_456u64
+
+/// Failures reported by release-manifest verification and staged installation.
+@derive(Eq)
+pub enum UpdateError {
+    MalformedManifest
+    UnsupportedSignatureAlgorithm
+    SignatureInvalid
+    InvalidPublicKey
+    UnsupportedTarget
+    InvalidAppName
+    InvalidVersion
+    InvalidArtifactName
+    InvalidArtifactDigest
+    InvalidArtifactSize
+    EmptyArtifacts
+    TooManyArtifacts
+    DuplicateArtifact
+    ArtifactNotFound
+    ArtifactSizeMismatch { expected_size: u64, actual_size: u64 }
+    ArtifactDigestMismatch
+    ManifestDigestMismatch
+    IoFailed
+    InvalidPath
+    CorruptState
+    AppMismatch
+    TargetMismatch
+    DowngradeBlocked { current: str, requested: str }
+    MissingPreviousVersion
+}
+
+@derive(std.Json, Eq)
+pub struct ReleaseArtifact {
+    pub name: str
+    pub size: u64
+    pub blake3: str
+}
+
+@derive(std.Json, Eq)
+pub struct ReleaseManifest {
+    pub schema_version: u32 = 1u32
+    pub app_name: str
+    pub version: str
+    pub target: str
+    pub signature_algorithm: str = "ed25519"
+    pub artifacts: Vec<ReleaseArtifact>
+}
+
+@derive(std.Json, Eq)
+pub struct InstallState {
+    pub schema_version: u32 = 1u32
+    pub app_name: str
+    pub target: str
+    pub active_version: str
+    pub previous_version: Option<str>
+    pub active_artifact: str
+    pub active_artifact_blake3: str
+    pub manifest_blake3: str
+    pub previous_artifact: Option<str>
+    pub previous_artifact_blake3: Option<str>
+    pub previous_manifest_blake3: Option<str>
+}
+
+@derive(Eq)
+pub enum UpdateDecision {
+    UpToDate { version: str }
+    UpdateAvailable { current: str, next: str }
+}
+
+@derive(Eq)
+pub enum InstallOutcome {
+    Installed { version: str, previous: Option<str>, version_dir: str }
+    AlreadyCurrent { version: str }
+}
+
+@derive(Eq)
+pub enum RollbackOutcome {
+    RolledBack { from: str, to: str }
+    NothingToRollback
+}
+
+fn has_control_bytes(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 0x20u8 || b == 0x7fu8 {
+            return true
+        }
+    }
+    false
+}
+
+fn is_valid_app_name(name: str) -> bool {
+    let n = name.len()
+    if n == 0u64 || n > 64u64 {
+        return false
+    }
+    let first = name.byte(0u64)
+    let first_ok = (first >= 0x61u8 && first <= 0x7au8)
+        || (first >= 0x41u8 && first <= 0x5au8)
+        || (first >= 0x30u8 && first <= 0x39u8)
+    if !first_ok {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b = name.byte(i)
+        let ok = (b >= 0x61u8 && b <= 0x7au8)
+            || (b >= 0x41u8 && b <= 0x5au8)
+            || (b >= 0x30u8 && b <= 0x39u8)
+            || b == 0x2du8
+            || b == 0x5fu8
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn is_valid_artifact_name(name: str) -> bool {
+    let n = name.len()
+    if n == 0u64 || n > 128u64 || name.starts_with(".") || name.starts_with("-") || name.contains("..") {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b = name.byte(i)
+        let ok = (b >= 0x61u8 && b <= 0x7au8)
+            || (b >= 0x41u8 && b <= 0x5au8)
+            || (b >= 0x30u8 && b <= 0x39u8)
+            || b == 0x2eu8
+            || b == 0x5fu8
+            || b == 0x2du8
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn is_lower_hex_digest(text: str) -> bool {
+    text.len() == 64u64 && std.enc.is_lower_hex(text)
+}
+
+fn is_valid_target(target: str) -> bool {
+    target == LINUX_X64_TARGET || target == WINDOWS_X64_TARGET
+}
+
+fn validate_root(root: str) -> Result<(), UpdateError> {
+    if root.is_empty() || has_control_bytes(root) {
+        return .Err(.InvalidPath)
+    }
+    .Ok(())
+}
+
+fn validate_manifest(manifest: ReleaseManifest) -> Result<(), UpdateError> {
+    if manifest.schema_version != RELEASE_MANIFEST_VERSION {
+        return .Err(.MalformedManifest)
+    }
+    if !is_valid_app_name(manifest.app_name) {
+        return .Err(.InvalidAppName)
+    }
+    let _ = semver.Version.parse(manifest.version) catch {
+        semver.Error { .. } => return .Err(.InvalidVersion)
+    }
+    if !is_valid_target(manifest.target) {
+        return .Err(.UnsupportedTarget)
+    }
+    if manifest.signature_algorithm != ED25519_ALGORITHM {
+        return .Err(.UnsupportedSignatureAlgorithm)
+    }
+    let count = manifest.artifacts.len()
+    if count == 0u64 {
+        return .Err(.EmptyArtifacts)
+    }
+    if count > MAX_ARTIFACTS {
+        return .Err(.TooManyArtifacts)
+    }
+    let i: u64 = 0u64
+    while i < count {
+        let artifact = manifest.artifacts[i]
+        if !is_valid_artifact_name(artifact.name) {
+            return .Err(.InvalidArtifactName)
+        }
+        if artifact.size == 0u64 || artifact.size > MAX_ARTIFACT_BYTES {
+            return .Err(.InvalidArtifactSize)
+        }
+        if !is_lower_hex_digest(artifact.blake3) {
+            return .Err(.InvalidArtifactDigest)
+        }
+        let j: u64 = 0u64
+        while j < i {
+            if manifest.artifacts[j].name == artifact.name {
+                return .Err(.DuplicateArtifact)
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    .Ok(())
+}
+
+fn find_artifact_index(manifest: ReleaseManifest, name: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < manifest.artifacts.len() {
+        if manifest.artifacts[i].name == name {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+fn digest_bytes(text: str) -> Result<[u8; 32], UpdateError> {
+    if !is_lower_hex_digest(text) {
+        return .Err(.InvalidArtifactDigest)
+    }
+    let decoded = std.enc.hex_decode_vec(text) catch {
+        std.Malformed { .. } => return .Err(.InvalidArtifactDigest)
+    }
+    if decoded.len() != 32u64 {
+        return .Err(.InvalidArtifactDigest)
+    }
+    let out: [u8; 32] = [0u8; 32]
+    let i: u64 = 0u64
+    while i < 32u64 {
+        out[i] = decoded[i]
+        i += 1u64
+    }
+    .Ok(out)
+}
+
+fn digests_equal(a: str, b: str) -> bool {
+    let da = match digest_bytes(a) {
+        .Ok(v) => v
+        .Err(_) => return false
+    }
+    let db = match digest_bytes(b) {
+        .Ok(v) => v
+        .Err(_) => return false
+    }
+    std.crypto.ct_eq_fixed(da, db)
+}
+
+/// Parses a 64-character lowercase hex Ed25519 public key.
+pub fn parse_public_key_hex(text: str) -> Result<[u8; 32], UpdateError> {
+    if text.len() != 64u64 || !std.enc.is_lower_hex(text) {
+        return .Err(.InvalidPublicKey)
+    }
+    let decoded = std.enc.hex_decode_vec(text) catch {
+        std.Malformed { .. } => return .Err(.InvalidPublicKey)
+    }
+    if decoded.len() != 32u64 {
+        return .Err(.InvalidPublicKey)
+    }
+    let out: [u8; 32] = [0u8; 32]
+    let i: u64 = 0u64
+    while i < 32u64 {
+        out[i] = decoded[i]
+        i += 1u64
+    }
+    .Ok(out)
+}
+
+/// Computes the lowercase BLAKE3 hex digest of `bytes`.
+pub fn hash_artifact_blake3_hex(bytes: [u8]) -> str {
+    std.enc.hex_32(std.hash.blake3(bytes))
+}
+
+/// Signs `manifest_bytes` with a 32-byte Ed25519 seed, returning 128 lowercase hex characters.
+/// Intended for release tooling and tests; verification happens before parsing.
+pub fn sign_release_manifest(manifest_bytes: [u8], seed: [u8; 32]) -> str {
+    let signature = std.crypto.ed25519_sign_bytes(seed, manifest_bytes)
+    std.enc.hex_str(signature)
+}
+
+/// Renders a validated release manifest as JSON text.
+pub fn render_release_manifest(manifest: ReleaseManifest) -> Result<str, UpdateError> {
+    validate_manifest(manifest)?
+    .Ok(std.json.encode<ReleaseManifest>(manifest))
+}
+
+/// Verifies a detached Ed25519 signature over the exact raw manifest bytes, then strictly
+/// validates the decoded manifest schema.
+pub fn verify_release_manifest(manifest_bytes: [u8], sig_hex: str, trusted_key: [u8; 32]) -> Result<ReleaseManifest, UpdateError> {
+    if sig_hex.len() != 128u64 || !std.enc.is_lower_hex(sig_hex) {
+        return .Err(.SignatureInvalid)
+    }
+    let signature = std.enc.hex_decode_vec(sig_hex) catch {
+        std.Malformed { .. } => return .Err(.SignatureInvalid)
+    }
+    if signature.len() != 64u64 {
+        return .Err(.SignatureInvalid)
+    }
+    if !(std.crypto.ed25519_verify_bytes(trusted_key, manifest_bytes, signature.view_of()) is .Valid) {
+        return .Err(.SignatureInvalid)
+    }
+    let raw = std.text.from_utf8_slice(manifest_bytes) catch {
+        std.Malformed { .. } => return .Err(.MalformedManifest)
+    }
+    let manifest = std.json.decode<ReleaseManifest>(raw) catch {
+        std.json.Bad { .. } => return .Err(.MalformedManifest)
+    }
+    validate_manifest(manifest)?
+    .Ok(manifest)
+}
+
+fn verify_artifact_fields(size: u64, blake3: str, bytes: [u8]) -> Result<(), UpdateError> {
+    if size == 0u64 || size > MAX_ARTIFACT_BYTES {
+        return .Err(.InvalidArtifactSize)
+    }
+    let expected = digest_bytes(blake3)?
+    if bytes.len() != size {
+        return .Err(.ArtifactSizeMismatch { expected_size: size, actual_size: bytes.len() })
+    }
+    let actual = std.hash.blake3(bytes)
+    if !std.crypto.ct_eq_fixed(actual, expected) {
+        return .Err(.ArtifactDigestMismatch)
+    }
+    .Ok(())
+}
+
+/// Validates an artifact entry and checks its exact size and BLAKE3 digest against `bytes`.
+pub fn verify_artifact_bytes(artifact: ReleaseArtifact, bytes: [u8]) -> Result<(), UpdateError> {
+    if !is_valid_artifact_name(artifact.name) {
+        return .Err(.InvalidArtifactName)
+    }
+    if artifact.size == 0u64 || artifact.size > MAX_ARTIFACT_BYTES {
+        return .Err(.InvalidArtifactSize)
+    }
+    if !is_lower_hex_digest(artifact.blake3) {
+        return .Err(.InvalidArtifactDigest)
+    }
+    verify_artifact_fields(artifact.size, artifact.blake3, bytes)
+}
+
+/// Decides whether a signed release manifest is newer than `current_version` by SemVer precedence.
+pub fn resolve_update(current_version: str, manifest: ReleaseManifest) -> Result<UpdateDecision, UpdateError> {
+    validate_manifest(manifest)?
+    let current = semver.Version.parse(current_version) catch {
+        semver.Error { .. } => return .Err(.InvalidVersion)
+    }
+    let next = semver.Version.parse(manifest.version) catch {
+        semver.Error { .. } => return .Err(.InvalidVersion)
+    }
+    match semver.Version.cmp_precedence(next, current) {
+        .Greater => .Ok(.UpdateAvailable { current: current_version.clone(), next: manifest.version.clone() })
+        _ => .Ok(.UpToDate { version: current_version.clone() })
+    }
+}
+
+fn join_path(base: str, child: str) -> str {
+    std.path.join_in(std.path.host_flavor(), base, child)
+}
+
+fn exists_path(path: str) -> Result<bool, UpdateError> needs { std.sys.Fs } {
+    let exists = std.sys.Fs.exists(path) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(exists)
+}
+
+fn remove_tree_quiet(path: str) needs { std.sys.Fs } {
+    match try std.sys.Fs.remove_tree(path) {
+        .Ok(()) => {}
+        .Err(err) => {
+            let _ = err
+        }
+    }
+}
+
+fn read_file_bounded(path: str, max_bytes: u64) -> Result<Vec<u8>, UpdateError> needs { std.sys.Fs } {
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, max_bytes) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(data.into_vec())
+}
+
+fn validate_install_state(state: InstallState) -> Result<(), UpdateError> {
+    if state.schema_version != RELEASE_MANIFEST_VERSION
+        || !is_valid_app_name(state.app_name)
+        || !is_valid_target(state.target)
+        || !is_valid_artifact_name(state.active_artifact)
+        || !is_lower_hex_digest(state.active_artifact_blake3)
+        || !is_lower_hex_digest(state.manifest_blake3)
+    {
+        return .Err(.CorruptState)
+    }
+    let _ = semver.Version.parse(state.active_version) catch {
+        semver.Error { .. } => return .Err(.CorruptState)
+    }
+    match state.previous_version {
+        .Some(prev) => {
+            let _ = semver.Version.parse(prev) catch {
+                semver.Error { .. } => return .Err(.CorruptState)
+            }
+            let prev_artifact = match state.previous_artifact {
+                .Some(v) => v
+                .None => return .Err(.CorruptState)
+            }
+            if !is_valid_artifact_name(prev_artifact) {
+                return .Err(.CorruptState)
+            }
+            let prev_hash = match state.previous_artifact_blake3 {
+                .Some(v) => v
+                .None => return .Err(.CorruptState)
+            }
+            if !is_lower_hex_digest(prev_hash) {
+                return .Err(.CorruptState)
+            }
+            let prev_manifest = match state.previous_manifest_blake3 {
+                .Some(v) => v
+                .None => return .Err(.CorruptState)
+            }
+            if !is_lower_hex_digest(prev_manifest) {
+                return .Err(.CorruptState)
+            }
+        }
+        .None => {
+            if state.previous_artifact is .Some(_)
+                || state.previous_artifact_blake3 is .Some(_)
+                || state.previous_manifest_blake3 is .Some(_)
+            {
+                return .Err(.CorruptState)
+            }
+        }
+    }
+    .Ok(())
+}
+
+/// Reads and validates `<root>/state.json`.
+pub fn read_install_state(root: str) -> Result<InstallState, UpdateError> needs { std.sys.Fs } {
+    validate_root(root)?
+    let path = join_path(root, "state.json")
+    let bytes = read_file_bounded(path, MAX_MANIFEST_BYTES)?
+    let raw = std.text.from_utf8_slice(bytes.view_of()) catch {
+        std.Malformed { .. } => return .Err(.CorruptState)
+    }
+    let state = std.json.decode<InstallState>(raw) catch {
+        std.json.Bad { .. } => return .Err(.CorruptState)
+    }
+    validate_install_state(state)?
+    .Ok(state)
+}
+
+fn read_state_optional(root: str) -> Result<Option<InstallState>, UpdateError> needs { std.sys.Fs } {
+    validate_root(root)?
+    let path = join_path(root, "state.json")
+    if !(exists_path(path)?) {
+        return .Ok(.None)
+    }
+    .Ok(.Some(read_install_state(root)?))
+}
+
+fn write_state_atomic(root: str, state: InstallState) -> Result<(), UpdateError> needs { std.sys.Fs } {
+    let encoded = std.json.encode<InstallState>(state)
+    let path = join_path(root, "state.json")
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(encoded).view_of()) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(())
+}
+
+fn copy_bytes(bytes: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(bytes.len())
+    for b in bytes {
+        out.push(b)
+    }
+    out
+}
+
+fn write_stage_files(
+    stage_dir: str,
+    manifest_bytes: [u8],
+    sig_hex: str,
+    artifact_name: str,
+    artifact_bytes: Vec<u8>,
+) -> Result<(), UpdateError> needs { std.sys.Fs } {
+    let manifest_vec = copy_bytes(manifest_bytes)
+    std.sys.Fs.write(join_path(stage_dir, "release-manifest.json"), manifest_vec) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    std.sys.write_text(join_path(stage_dir, "release-manifest.sig"), sig_hex) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    std.sys.Fs.write(join_path(stage_dir, artifact_name), artifact_bytes) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(())
+}
+
+struct VersionDigests {
+    manifest: str
+    artifact: str
+    artifact_blake3: str
+}
+
+fn verify_version_dir(
+    version_dir: str,
+    version: str,
+    digests: VersionDigests,
+) -> Result<(), UpdateError> needs { std.sys.Fs } {
+    let manifest_path = join_path(version_dir, "release-manifest.json")
+    let manifest_bytes = read_file_bounded(manifest_path, MAX_MANIFEST_BYTES)?
+    let actual_manifest_hash = hash_artifact_blake3_hex(manifest_bytes.view_of())
+    if !digests_equal(actual_manifest_hash, digests.manifest) {
+        return .Err(.ManifestDigestMismatch)
+    }
+    let raw = std.text.from_utf8_slice(manifest_bytes.view_of()) catch {
+        std.Malformed { .. } => return .Err(.MalformedManifest)
+    }
+    let manifest = std.json.decode<ReleaseManifest>(raw) catch {
+        std.json.Bad { .. } => return .Err(.MalformedManifest)
+    }
+    validate_manifest(manifest)?
+    if manifest.version != version {
+        return .Err(.CorruptState)
+    }
+    let artifact_index = match find_artifact_index(manifest, digests.artifact) {
+        .Some(i) => i
+        .None => return .Err(.ArtifactNotFound)
+    }
+    let artifact_size = manifest.artifacts[artifact_index].size
+    let artifact_digest = manifest.artifacts[artifact_index].blake3.clone()
+    if !digests_equal(artifact_digest, digests.artifact_blake3) {
+        return .Err(.ArtifactDigestMismatch)
+    }
+    let artifact_bytes = read_file_bounded(join_path(version_dir, digests.artifact), MAX_ARTIFACT_BYTES)?
+    verify_artifact_fields(artifact_size, artifact_digest, artifact_bytes.view_of())?
+    .Ok(())
+}
+
+/// Verifies the signed manifest, stages the artifact atomically under `<root>/versions/<version>`,
+/// then commits the new `<root>/state.json` pointer (with the previous version retained for rollback).
+pub fn install_release(
+    root: str,
+    manifest_bytes: [u8],
+    sig_hex: str,
+    trusted_key: [u8; 32],
+    artifact_name: str,
+    artifact_bytes: Vec<u8>,
+) -> Result<InstallOutcome, UpdateError> needs { std.sys.Fs } {
+    validate_root(root)?
+    let manifest = verify_release_manifest(manifest_bytes, sig_hex, trusted_key)?
+    if !is_valid_artifact_name(artifact_name) {
+        return .Err(.InvalidArtifactName)
+    }
+    let artifact_index = match find_artifact_index(manifest, artifact_name) {
+        .Some(i) => i
+        .None => return .Err(.ArtifactNotFound)
+    }
+    let artifact_size = manifest.artifacts[artifact_index].size
+    let artifact_digest = manifest.artifacts[artifact_index].blake3.clone()
+    verify_artifact_fields(artifact_size, artifact_digest, artifact_bytes.view_of())?
+
+    let previous: (Option<str>, Option<str>, Option<str>, Option<str>) = match read_state_optional(root)? {
+        .Some(state) => {
+            if state.app_name != manifest.app_name {
+                return .Err(.AppMismatch)
+            }
+            if state.target != manifest.target {
+                return .Err(.TargetMismatch)
+            }
+            let current = semver.Version.parse(state.active_version) catch {
+                semver.Error { .. } => return .Err(.CorruptState)
+            }
+            let next = semver.Version.parse(manifest.version) catch {
+                semver.Error { .. } => return .Err(.InvalidVersion)
+            }
+            match semver.Version.cmp_precedence(next, current) {
+                .Less => return .Err(.DowngradeBlocked { current: state.active_version.clone(), requested: manifest.version.clone() })
+                .Equal => return .Ok(.AlreadyCurrent { version: state.active_version.clone() })
+                .Greater => {}
+            }
+            (
+                .Some(state.active_version.clone()),
+                .Some(state.active_artifact.clone()),
+                .Some(state.active_artifact_blake3.clone()),
+                .Some(state.manifest_blake3.clone()),
+            )
+        }
+        .None => (.None, .None, .None, .None)
+    }
+    let (prev_version, prev_artifact, prev_artifact_blake3, prev_manifest_blake3) = previous
+
+    let versions_dir = join_path(root, "versions")
+    std.sys.Fs.make_dir_all(versions_dir) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    let stage_dir = join_path(versions_dir, ".stage-${manifest.version}")
+    remove_tree_quiet(stage_dir)
+    std.sys.Fs.make_dir_all(stage_dir) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    match write_stage_files(stage_dir, manifest_bytes, sig_hex, artifact_name, artifact_bytes) {
+        .Ok(()) => {}
+        .Err(err) => {
+            remove_tree_quiet(stage_dir)
+            return .Err(err)
+        }
+    }
+    let version_dir = join_path(versions_dir, manifest.version)
+    if exists_path(version_dir)? {
+        match try std.sys.Fs.remove_tree(version_dir) {
+            .Ok(()) => {}
+            .Err(_) => {
+                remove_tree_quiet(stage_dir)
+                return .Err(.IoFailed)
+            }
+        }
+    }
+    std.sys.Fs.rename(stage_dir, version_dir) catch {
+        std.sys.IoError { .. } => {
+            remove_tree_quiet(stage_dir)
+            return .Err(.IoFailed)
+        }
+    }
+    let new_state = InstallState {
+        schema_version: RELEASE_MANIFEST_VERSION
+        app_name: manifest.app_name.clone()
+        target: manifest.target.clone()
+        active_version: manifest.version.clone()
+        previous_version: prev_version.clone()
+        active_artifact: artifact_name.clone()
+        active_artifact_blake3: artifact_digest
+        manifest_blake3: hash_artifact_blake3_hex(manifest_bytes)
+        previous_artifact: prev_artifact
+        previous_artifact_blake3: prev_artifact_blake3
+        previous_manifest_blake3: prev_manifest_blake3
+    }
+    match write_state_atomic(root, new_state) {
+        .Ok(()) => {}
+        .Err(err) => {
+            remove_tree_quiet(version_dir)
+            return .Err(err)
+        }
+    }
+    .Ok(.Installed { version: manifest.version.clone(), previous: prev_version, version_dir })
+}
+
+/// Restores the retained previous version via an atomic state update; returns `NothingToRollback`
+/// when no version is retained.
+pub fn rollback_release(root: str) -> Result<RollbackOutcome, UpdateError> needs { std.sys.Fs } {
+    validate_root(root)?
+    let state = match read_state_optional(root)? {
+        .Some(s) => s
+        .None => return .Err(.CorruptState)
+    }
+    let previous_version = match state.previous_version {
+        .Some(v) => v
+        .None => return .Ok(.NothingToRollback)
+    }
+    let prev_artifact = match state.previous_artifact {
+        .Some(v) => v
+        .None => return .Err(.CorruptState)
+    }
+    let prev_artifact_blake3 = match state.previous_artifact_blake3 {
+        .Some(v) => v
+        .None => return .Err(.CorruptState)
+    }
+    let prev_manifest_blake3 = match state.previous_manifest_blake3 {
+        .Some(v) => v
+        .None => return .Err(.CorruptState)
+    }
+    let prev_dir = join_path(join_path(root, "versions"), previous_version)
+    if !(exists_path(prev_dir)?) {
+        return .Err(.MissingPreviousVersion)
+    }
+    verify_version_dir(prev_dir, previous_version, VersionDigests {
+        manifest: prev_manifest_blake3.clone()
+        artifact: prev_artifact.clone()
+        artifact_blake3: prev_artifact_blake3.clone()
+    })?
+    let new_state = InstallState {
+        schema_version: RELEASE_MANIFEST_VERSION
+        app_name: state.app_name.clone()
+        target: state.target.clone()
+        active_version: previous_version.clone()
+        previous_version: .None
+        active_artifact: prev_artifact
+        active_artifact_blake3: prev_artifact_blake3
+        manifest_blake3: prev_manifest_blake3
+        previous_artifact: .None
+        previous_artifact_blake3: .None
+        previous_manifest_blake3: .None
+    }
+    write_state_atomic(root, new_state)?
+    .Ok(.RolledBack { from: state.active_version.clone(), to: previous_version })
+}
+
+/// Re-verifies the active release against `trusted_key`: manifest signature over exact bytes,
+/// manifest digest recorded in state, artifact digest/size, and state consistency.
+pub fn verify_installed_release(root: str, trusted_key: [u8; 32]) -> Result<InstallState, UpdateError> needs { std.sys.Fs } {
+    let state = read_install_state(root)?
+    let version_dir = join_path(join_path(root, "versions"), state.active_version)
+    let manifest_path = join_path(version_dir, "release-manifest.json")
+    let sig_path = join_path(version_dir, "release-manifest.sig")
+    let manifest_bytes = read_file_bounded(manifest_path, MAX_MANIFEST_BYTES)?
+    let sig_bytes = read_file_bounded(sig_path, MAX_MANIFEST_BYTES)?
+    let sig_hex = std.text.from_utf8_slice(sig_bytes.view_of()) catch {
+        std.Malformed { .. } => return .Err(.SignatureInvalid)
+    }
+    let manifest = verify_release_manifest(manifest_bytes.view_of(), sig_hex, trusted_key)?
+    if manifest.app_name != state.app_name
+        || manifest.target != state.target
+        || manifest.version != state.active_version
+    {
+        return .Err(.CorruptState)
+    }
+    if !digests_equal(hash_artifact_blake3_hex(manifest_bytes.view_of()), state.manifest_blake3) {
+        return .Err(.ManifestDigestMismatch)
+    }
+    let artifact_index = match find_artifact_index(manifest, state.active_artifact) {
+        .Some(i) => i
+        .None => return .Err(.ArtifactNotFound)
+    }
+    let artifact_size = manifest.artifacts[artifact_index].size
+    let artifact_digest = manifest.artifacts[artifact_index].blake3.clone()
+    if !digests_equal(artifact_digest, state.active_artifact_blake3) {
+        return .Err(.ArtifactDigestMismatch)
+    }
+    let artifact_bytes = read_file_bounded(join_path(version_dir, state.active_artifact), MAX_ARTIFACT_BYTES)?
+    verify_artifact_fields(artifact_size, artifact_digest, artifact_bytes.view_of())?
+    .Ok(state)
+}

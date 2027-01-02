@@ -1,0 +1,398 @@
+namespace auro_update
+
+// Append-only regression suite for auro-update.
+// See AGENTS.md and .agents/skills/auro-blood-regression-testing/SKILL.md.
+
+fn test_seed() -> [u8; 32] {
+    [7u8; 32]
+}
+
+fn test_public_key() -> [u8; 32] {
+    std.crypto.ed25519_public(test_seed())
+}
+
+fn test_other_key() -> [u8; 32] {
+    std.crypto.ed25519_public([8u8; 32])
+}
+
+fn test_artifact(name: str, size: u64, blake3: str) -> ReleaseArtifact {
+    ReleaseArtifact { name: name.clone(), size, blake3: blake3.clone() }
+}
+
+fn test_artifact_for(name: str, payload: [u8]) -> ReleaseArtifact {
+    ReleaseArtifact { name: name.clone(), size: payload.len(), blake3: hash_artifact_blake3_hex(payload) }
+}
+
+fn test_manifest_with(
+    app_name: str,
+    version: str,
+    target: str,
+    signature_algorithm: str,
+    artifacts: Vec<ReleaseArtifact>,
+) -> ReleaseManifest {
+    ReleaseManifest {
+        schema_version: RELEASE_MANIFEST_VERSION
+        app_name: app_name.clone()
+        version: version.clone()
+        target: target.clone()
+        signature_algorithm: signature_algorithm.clone()
+        artifacts: artifacts.clone()
+    }
+}
+
+fn test_manifest(app_name: str, version: str, target: str, artifact_name: str, payload: [u8]) -> ReleaseManifest {
+    let artifacts: Vec<ReleaseArtifact> = []
+    artifacts.push(test_artifact_for(artifact_name, payload))
+    test_manifest_with(app_name, version, target, "ed25519", artifacts)
+}
+
+fn test_hex64() -> str {
+    std.text.repeat("a", 64u64)
+}
+
+fn signed_valid(manifest: ReleaseManifest) -> (Vec<u8>, str) {
+    let raw = match render_release_manifest(manifest) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    let bytes = std.bytes.of_str(raw)
+    let sig = sign_release_manifest(bytes.view_of(), test_seed())
+    (bytes, sig)
+}
+
+fn signed_unchecked(manifest: ReleaseManifest) -> (Vec<u8>, str) {
+    let raw = std.json.encode<ReleaseManifest>(manifest)
+    let bytes = std.bytes.of_str(raw)
+    let sig = sign_release_manifest(bytes.view_of(), test_seed())
+    (bytes, sig)
+}
+
+fn signed_raw(raw: str) -> (Vec<u8>, str) {
+    let bytes = std.bytes.of_str(raw)
+    let sig = sign_release_manifest(bytes.view_of(), test_seed())
+    (bytes, sig)
+}
+
+fn test_join(a: str, b: str) -> str {
+    std.path.join_in(std.path.host_flavor(), a, b)
+}
+
+// REG-077: release manifest signature and schema validation.
+test "REG-077: release manifest verification enforces Ed25519 signature and strict schema" {
+    let payload: Vec<u8> = b"payload-v1"
+    let artifact_name = "demo-1.0.0-linux-x86_64.tar.gz"
+    let manifest = test_manifest("demo", "1.0.0", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    let (bytes, sig) = signed_valid(manifest)
+
+    let verified = verify_release_manifest(bytes.view_of(), sig, test_public_key())
+    assert verified is .Ok(_)
+    match verified {
+        .Ok(m) => {
+            assert m.schema_version == RELEASE_MANIFEST_VERSION
+            assert m.app_name == "demo"
+            assert m.version == "1.0.0"
+            assert m.target == LINUX_X64_TARGET
+            assert m.signature_algorithm == "ed25519"
+            assert m.artifacts.len() == 1u64
+            assert m.artifacts[0].name == artifact_name
+            assert m.artifacts[0].size == payload.len()
+            assert m.artifacts[0].blake3 == hash_artifact_blake3_hex(payload.view_of())
+        }
+        .Err(_) => assert false
+    }
+
+    // Signature tampering, wrong key, malformed signature hex, and non-UTF-8 payloads.
+    let tampered = bytes.clone()
+    tampered.push(32u8)
+    assert verify_release_manifest(tampered.view_of(), sig, test_public_key()) is .Err(.SignatureInvalid)
+    assert verify_release_manifest(bytes.view_of(), sig, test_other_key()) is .Err(.SignatureInvalid)
+    assert verify_release_manifest(bytes.view_of(), std.text.repeat("0", 128u64), test_public_key()) is .Err(.SignatureInvalid)
+    assert verify_release_manifest(bytes.view_of(), std.text.ascii_upper_str(sig), test_public_key()) is .Err(.SignatureInvalid)
+    assert verify_release_manifest(bytes.view_of(), std.text.repeat("0", 127u64), test_public_key()) is .Err(.SignatureInvalid)
+    assert verify_release_manifest(bytes.view_of(), "short", test_public_key()) is .Err(.SignatureInvalid)
+    assert verify_release_manifest(b"\xff\xfe", sign_release_manifest(b"\xff\xfe", test_seed()), test_public_key()) is .Err(.MalformedManifest)
+    let (bad_json, bad_json_sig) = signed_raw("not json")
+    assert verify_release_manifest(bad_json.view_of(), bad_json_sig, test_public_key()) is .Err(.MalformedManifest)
+
+    // Schema validation over validly signed documents.
+    let bad_schema = test_manifest("demo", "1.0.0", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    bad_schema.schema_version = 2u32
+    let (bad_schema_bytes, bad_schema_sig) = signed_unchecked(bad_schema)
+    assert verify_release_manifest(bad_schema_bytes.view_of(), bad_schema_sig, test_public_key()) is .Err(.MalformedManifest)
+
+    let bad_alg = test_manifest_with("demo", "1.0.0", LINUX_X64_TARGET, "rsa", test_manifest_artifacts(artifact_name, payload.view_of()))
+    let (bad_alg_bytes, bad_alg_sig) = signed_unchecked(bad_alg)
+    assert verify_release_manifest(bad_alg_bytes.view_of(), bad_alg_sig, test_public_key()) is .Err(.UnsupportedSignatureAlgorithm)
+
+    let bad_target = test_manifest("demo", "1.0.0", "macos-arm64", artifact_name, payload.view_of())
+    let (bad_target_bytes, bad_target_sig) = signed_unchecked(bad_target)
+    assert verify_release_manifest(bad_target_bytes.view_of(), bad_target_sig, test_public_key()) is .Err(.UnsupportedTarget)
+
+    let bad_app = test_manifest("../evil", "1.0.0", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    let (bad_app_bytes, bad_app_sig) = signed_unchecked(bad_app)
+    assert verify_release_manifest(bad_app_bytes.view_of(), bad_app_sig, test_public_key()) is .Err(.InvalidAppName)
+
+    let bad_version = test_manifest("demo", "1.0", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    let (bad_version_bytes, bad_version_sig) = signed_unchecked(bad_version)
+    assert verify_release_manifest(bad_version_bytes.view_of(), bad_version_sig, test_public_key()) is .Err(.InvalidVersion)
+    assert render_release_manifest(bad_version) is .Err(.InvalidVersion)
+
+    let good_prerelease = test_manifest("demo", "1.0.0-alpha.1+build.7", WINDOWS_X64_TARGET, "demo.exe", payload.view_of())
+    let (pre_bytes, pre_sig) = signed_valid(good_prerelease)
+    assert verify_release_manifest(pre_bytes.view_of(), pre_sig, test_public_key()) is .Ok(_)
+
+    let empty_artifacts: Vec<ReleaseArtifact> = []
+    let (empty_bytes, empty_sig) = signed_unchecked(test_manifest_with("demo", "1.0.0", LINUX_X64_TARGET, "ed25519", empty_artifacts))
+    assert verify_release_manifest(empty_bytes.view_of(), empty_sig, test_public_key()) is .Err(.EmptyArtifacts)
+
+    let many_artifacts: Vec<ReleaseArtifact> = []
+    for i in 0..17u64 {
+        many_artifacts.push(test_artifact("artifact-${i}.bin", 1u64, test_hex64()))
+    }
+    let (many_bytes, many_sig) = signed_unchecked(test_manifest_with("demo", "1.0.0", LINUX_X64_TARGET, "ed25519", many_artifacts))
+    assert verify_release_manifest(many_bytes.view_of(), many_sig, test_public_key()) is .Err(.TooManyArtifacts)
+
+    let dup_artifacts: Vec<ReleaseArtifact> = []
+    dup_artifacts.push(test_artifact("demo.zip", 1u64, test_hex64()))
+    dup_artifacts.push(test_artifact("demo.zip", 1u64, test_hex64()))
+    let (dup_bytes, dup_sig) = signed_unchecked(test_manifest_with("demo", "1.0.0", LINUX_X64_TARGET, "ed25519", dup_artifacts))
+    assert verify_release_manifest(dup_bytes.view_of(), dup_sig, test_public_key()) is .Err(.DuplicateArtifact)
+
+    let bad_art_name = test_manifest("demo", "1.0.0", LINUX_X64_TARGET, "../evil.zip", payload.view_of())
+    let (bad_art_name_bytes, bad_art_name_sig) = signed_unchecked(bad_art_name)
+    assert verify_release_manifest(bad_art_name_bytes.view_of(), bad_art_name_sig, test_public_key()) is .Err(.InvalidArtifactName)
+
+    let bad_art_digest = test_manifest_with("demo", "1.0.0", LINUX_X64_TARGET, "ed25519", single_artifact(test_artifact("demo.zip", 1u64, "ABC")))
+    let (bad_digest_bytes, bad_digest_sig) = signed_unchecked(bad_art_digest)
+    assert verify_release_manifest(bad_digest_bytes.view_of(), bad_digest_sig, test_public_key()) is .Err(.InvalidArtifactDigest)
+
+    let bad_art_size = test_manifest_with("demo", "1.0.0", LINUX_X64_TARGET, "ed25519", single_artifact(test_artifact("demo.zip", 0u64, test_hex64())))
+    let (bad_size_bytes, bad_size_sig) = signed_unchecked(bad_art_size)
+    assert verify_release_manifest(bad_size_bytes.view_of(), bad_size_sig, test_public_key()) is .Err(.InvalidArtifactSize)
+
+    let huge_art_size = test_manifest_with("demo", "1.0.0", LINUX_X64_TARGET, "ed25519", single_artifact(test_artifact("demo.zip", MAX_ARTIFACT_BYTES + 1u64, test_hex64())))
+    let (huge_size_bytes, huge_size_sig) = signed_unchecked(huge_art_size)
+    assert verify_release_manifest(huge_size_bytes.view_of(), huge_size_sig, test_public_key()) is .Err(.InvalidArtifactSize)
+
+    // Artifact verification is constant-time digest + exact size checking.
+    let artifact = test_artifact_for(artifact_name, payload.view_of())
+    assert verify_artifact_bytes(artifact, payload.view_of()) is .Ok(())
+    assert hash_artifact_blake3_hex([]) == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+    let wrong_len: Vec<u8> = b"short"
+    assert verify_artifact_bytes(artifact, wrong_len.view_of()) is .Err(.ArtifactSizeMismatch { .. })
+    let wrong_payload: Vec<u8> = b"payload-vX"
+    assert verify_artifact_bytes(artifact, wrong_payload.view_of()) is .Err(.ArtifactDigestMismatch)
+    let bad_digest_artifact = test_artifact(artifact_name, payload.len(), "bad")
+    assert verify_artifact_bytes(bad_digest_artifact, payload.view_of()) is .Err(.InvalidArtifactDigest)
+
+    // Public key hex parsing and signature rendering.
+    let key = test_public_key()
+    let key_hex = std.enc.hex_32(key)
+    assert parse_public_key_hex(key_hex) == .Ok(key)
+    assert parse_public_key_hex("") is .Err(.InvalidPublicKey)
+    assert parse_public_key_hex(std.text.ascii_upper_str(key_hex)) is .Err(.InvalidPublicKey)
+    assert parse_public_key_hex(std.text.repeat("0", 63u64)) is .Err(.InvalidPublicKey)
+    assert sig.len() == 128u64
+    assert std.enc.is_lower_hex(sig)
+}
+
+fn test_manifest_artifacts(name: str, payload: [u8]) -> Vec<ReleaseArtifact> {
+    let artifacts: Vec<ReleaseArtifact> = []
+    artifacts.push(test_artifact_for(name, payload))
+    artifacts
+}
+
+fn single_artifact(artifact: ReleaseArtifact) -> Vec<ReleaseArtifact> {
+    let artifacts: Vec<ReleaseArtifact> = []
+    artifacts.push(artifact.clone())
+    artifacts
+}
+
+// REG-078: SemVer update decision and downgrade protection.
+test "REG-078: resolve_update compares SemVer precedence strictly" {
+    let payload: Vec<u8> = b"payload"
+    let artifact_name = "demo.zip"
+    let newer = test_manifest("demo", "1.0.1", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    match resolve_update("1.0.0", newer) {
+        .Ok(.UpdateAvailable { current, next }) => {
+            assert current == "1.0.0"
+            assert next == "1.0.1"
+        }
+        _ => assert false
+    }
+    let same = test_manifest("demo", "1.0.0", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    match resolve_update("1.0.0", same) {
+        .Ok(.UpToDate { version }) => assert version == "1.0.0"
+        _ => assert false
+    }
+    let build_newer = test_manifest("demo", "1.0.0+build.2", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    match resolve_update("1.0.0+build.1", build_newer) {
+        .Ok(.UpToDate { version }) => assert version == "1.0.0+build.1"
+        _ => assert false
+    }
+    let older = test_manifest("demo", "1.9.9", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    match resolve_update("2.0.0", older) {
+        .Ok(.UpToDate { .. }) => {}
+        _ => assert false
+    }
+    let release = test_manifest("demo", "1.0.0", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    match resolve_update("1.0.0-alpha.1", release) {
+        .Ok(.UpdateAvailable { current, next }) => {
+            assert current == "1.0.0-alpha.1"
+            assert next == "1.0.0"
+        }
+        _ => assert false
+    }
+    let prerelease = test_manifest("demo", "1.0.0-alpha.1", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    match resolve_update("1.0.0", prerelease) {
+        .Ok(.UpToDate { .. }) => {}
+        _ => assert false
+    }
+    assert resolve_update("1.0", newer) is .Err(.InvalidVersion)
+    let bad_manifest = test_manifest("demo", "1.0", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    assert resolve_update("1.0.0", bad_manifest) is .Err(.InvalidVersion)
+}
+
+// REG-079: atomic MemFs install, tamper detection, and rollback.
+test "REG-079: install_release stages atomically and rollback_release restores the previous version" {
+    provide { std.sys.MemFs } {
+        let p1: Vec<u8> = b"payload-v1"
+        let p2: Vec<u8> = b"payload-v2"
+        let a1 = "demo-1.0.0-linux-x86_64.tar.gz"
+        let a2 = "demo-2.0.0-linux-x86_64.tar.gz"
+        let (m1, sig1) = signed_valid(test_manifest("demo", "1.0.0", LINUX_X64_TARGET, a1, p1.view_of()))
+        let (m2, sig2) = signed_valid(test_manifest("demo", "2.0.0", LINUX_X64_TARGET, a2, p2.view_of()))
+        let root = "/updates"
+
+        let out1 = install_release(root, m1.view_of(), sig1, test_public_key(), a1, p1)
+        match out1 {
+            .Ok(.Installed { version, previous, version_dir }) => {
+                assert version == "1.0.0"
+                assert previous is .None
+                assert version_dir.contains("1.0.0")
+                assert std.sys.Fs.exists(test_join(version_dir, "release-manifest.json"))?
+                assert std.sys.Fs.exists(test_join(version_dir, "release-manifest.sig"))?
+                assert std.sys.Fs.exists(test_join(version_dir, a1))?
+            }
+            _ => assert false
+        }
+        assert !std.sys.Fs.exists(test_join(test_join(root, "versions"), ".stage-1.0.0"))?
+        let state1 = read_install_state(root)?
+        assert state1.active_version == "1.0.0"
+        assert state1.previous_version is .None
+        assert state1.active_artifact == a1
+        assert state1.active_artifact_blake3 == hash_artifact_blake3_hex(p1.view_of())
+        assert state1.manifest_blake3 == hash_artifact_blake3_hex(m1.view_of())
+        assert state1.previous_artifact is .None
+
+        // Re-install is a no-op; downgrade is blocked once a newer version is active.
+        let out_again = install_release(root, m1.view_of(), sig1, test_public_key(), a1, p1)
+        assert out_again is .Ok(.AlreadyCurrent { .. })
+        let out2 = install_release(root, m2.view_of(), sig2, test_public_key(), a2, p2)
+        match out2 {
+            .Ok(.Installed { version, previous, .. }) => {
+                assert version == "2.0.0"
+                match previous {
+                    .Some(v) => assert v == "1.0.0"
+                    .None => assert false
+                }
+            }
+            _ => assert false
+        }
+        let state2 = read_install_state(root)?
+        assert state2.active_version == "2.0.0"
+        match state2.previous_version {
+            .Some(v) => assert v == "1.0.0"
+            .None => assert false
+        }
+        assert state2.previous_artifact == .Some(a1.clone())
+        assert state2.previous_artifact_blake3 == .Some(hash_artifact_blake3_hex(p1.view_of()))
+        assert state2.previous_manifest_blake3 == .Some(hash_artifact_blake3_hex(m1.view_of()))
+
+        let downgrade = install_release(root, m1.view_of(), sig1, test_public_key(), a1, p1)
+        assert downgrade is .Err(.DowngradeBlocked { .. })
+
+        // Mismatched app/target and bad artifact payloads leave state untouched.
+        let other_app = test_manifest("other", "3.0.0", LINUX_X64_TARGET, "other-3.0.0-linux-x86_64.tar.gz", p1.view_of())
+        let (other_app_bytes, other_app_sig) = signed_valid(other_app)
+        assert install_release(root, other_app_bytes.view_of(), other_app_sig, test_public_key(), "other-3.0.0-linux-x86_64.tar.gz", p1) is .Err(.AppMismatch)
+        let win_target = test_manifest("demo", "3.0.0", WINDOWS_X64_TARGET, "demo-3.0.0-windows-x86_64.zip", p1.view_of())
+        let (win_bytes, win_sig) = signed_valid(win_target)
+        assert install_release(root, win_bytes.view_of(), win_sig, test_public_key(), "demo-3.0.0-windows-x86_64.zip", p1) is .Err(.TargetMismatch)
+        assert install_release(root, m2.view_of(), sig2, test_public_key(), "missing.zip", p2) is .Err(.ArtifactNotFound)
+        let wrong_payload: Vec<u8> = b"payload-vX"
+        assert install_release(root, m2.view_of(), sig2, test_public_key(), a2, wrong_payload) is .Err(.ArtifactDigestMismatch)
+        let wrong_len: Vec<u8> = b"short"
+        assert install_release(root, m2.view_of(), sig2, test_public_key(), a2, wrong_len) is .Err(.ArtifactSizeMismatch { .. })
+        assert read_install_state(root)?.active_version == "2.0.0"
+
+        // Re-verification detects artifact tampering and wrong keys.
+        assert verify_installed_release(root, test_public_key()) is .Ok(_)
+        assert verify_installed_release(root, test_other_key()) is .Err(.SignatureInvalid)
+        let v2_dir = test_join(test_join(root, "versions"), "2.0.0")
+        let v2_artifact = test_join(v2_dir, a2)
+        let tampered_payload: Vec<u8> = b"payload-vX"
+        std.sys.Fs.write(v2_artifact, tampered_payload)?
+        assert verify_installed_release(root, test_public_key()) is .Err(.ArtifactDigestMismatch)
+        std.sys.Fs.write(v2_artifact, p2)?
+        assert verify_installed_release(root, test_public_key()) is .Ok(_)
+
+        // Rollback restores v1 and verifies its files; a second rollback is a no-op.
+        assert rollback_release(root) == .Ok(.RolledBack { from: "2.0.0", to: "1.0.0" })
+        let state3 = read_install_state(root)?
+        assert state3.active_version == "1.0.0"
+        assert state3.previous_version is .None
+        assert state3.active_artifact == a1
+        assert verify_installed_release(root, test_public_key()) is .Ok(_)
+        assert rollback_release(root) == .Ok(.NothingToRollback)
+
+        // Fresh root and corrupt state fail closed.
+        assert rollback_release("/empty-root") is .Err(.CorruptState)
+        std.sys.Fs.make_dir_all("/corrupt")?
+        std.sys.write_text("/corrupt/state.json", "{bad")?
+        assert read_install_state("/corrupt") is .Err(.CorruptState)
+        assert rollback_release("/corrupt") is .Err(.CorruptState)
+        assert install_release("/corrupt", m1.view_of(), sig1, test_public_key(), a1, p1) is .Err(.CorruptState)
+
+        // A failed verification does not create install state or staging directories.
+        let bad_root = "/bad-root"
+        assert install_release(bad_root, m1.view_of(), sig1, test_public_key(), a1, wrong_payload) is .Err(.ArtifactDigestMismatch)
+        assert !std.sys.Fs.exists(test_join(bad_root, "state.json"))?
+        assert !std.sys.Fs.exists(test_join(bad_root, "versions"))?
+
+        // Rollback fails closed when the previous version directory is missing.
+        let root2 = "/updates2"
+        assert install_release(root2, m1.view_of(), sig1, test_public_key(), a1, p1) is .Ok(.Installed { .. })
+        assert install_release(root2, m2.view_of(), sig2, test_public_key(), a2, p2) is .Ok(.Installed { .. })
+        std.sys.Fs.remove_tree(test_join(test_join(root2, "versions"), "1.0.0"))?
+        assert rollback_release(root2) is .Err(.MissingPreviousVersion)
+    }
+}
+
+// REG-080: property test over signed manifests and artifact digests.
+test "REG-080: signed manifests and artifact digests reject tampering across seeds" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let payload = t.bytes(31u64)
+    payload.push(t.pick(256u64).to_u8())
+    let artifact_name = "demo-1.0.0-linux-x86_64.tar.gz"
+    let manifest = test_manifest("demo", "1.0.0", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    let (bytes, sig) = signed_valid(manifest)
+    assert verify_release_manifest(bytes.view_of(), sig, test_public_key()) is .Ok(_)
+
+    let tampered = bytes.clone()
+    tampered.push(t.pick(256u64).to_u8())
+    assert verify_release_manifest(tampered.view_of(), sig, test_public_key()) is .Err(.SignatureInvalid)
+
+    let artifact = test_artifact_for(artifact_name, payload.view_of())
+    assert verify_artifact_bytes(artifact, payload.view_of()) is .Ok(())
+    let other = t.bytes(32u64)
+    match verify_artifact_bytes(artifact, other.view_of()) {
+        .Ok(()) => {
+            assert other.len() == payload.len()
+            assert hash_artifact_blake3_hex(other.view_of()) == hash_artifact_blake3_hex(payload.view_of())
+        }
+        .Err(err) => {
+            let _ = err
+        }
+    }
+}

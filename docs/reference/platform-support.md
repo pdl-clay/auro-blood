@@ -6,7 +6,7 @@ Auro-Blood tracks upstream Blood (`0.0.28`) and `pkg/ui` honestly from day one.
 |---|---|---|---|---|
 | **Linux x86_64** (Wayland / X11) | Supported (CI, Clang 16+) | Vulkan via `wgpu-native v29` + FreeType/HarfBuzz (requires Clang 19+; no a11y / Wayland IME yet) | **Verified** (~200 ms logic / ~693 ms UI tweak) | Upstream stub (`Unsupported`); `auro-desktop` provides `LinuxFreedesktop` (`zenity`, `notify-send`, `xdg-open`), `KeychainHost.LinuxSecretService` (`secret-tool`), XDG autostart, and single-instance lock |
 | **macOS arm64** (15.0+) | Supported upstream (no Auro-Blood CI in this repository yet) | Metal + CoreText (most mature upstream; Xcode CLT 16.3+) | Supported upstream (`--export-rt` + Mach-O dylib); not CI-tested here | Upstream `ui.desktop` only (file dialogs, notifications, dock badge, Keychain); Auro-Blood has no macOS `DesktopHost` implementation and no macOS CI in this repository yet |
-| **Windows x86_64** | **Experimental** (`0.x`) | Direct3D 12 + DirectWrite (experimental) | Rebuild and restart with `auro dev --watch`; in-process reload unavailable in Blood `0.0.28` | Partial (upstream file dialogs/links; experimental app-scoped keychain lookup/delete via `auro-desktop-windows`; no notifications) |
+| **Windows x86_64** | **Experimental** (`0.x`) | Direct3D 12 + DirectWrite (experimental) | Rebuild and restart with `auro dev --watch`; in-process reload unavailable in Blood `0.0.28` | `auro-desktop-windows` provides `DesktopHost.Windows` (PowerShell `-EncodedCommand` file dialogs, tray balloon notifications, URL open, Explorer reveal), HKCU Run autostart, and experimental app-scoped `WindowsKeychain` lookup/delete |
 
 ## Plugins and optional webview
 
@@ -34,7 +34,19 @@ Expand-Archive .\dist\demo-0.1.0-windows-x86_64.zip .\unpacked
 
 The Windows 11 builder uses the system `tar.exe` (bsdtar) to write a ZIP, alongside a BLAKE3 sidecar. The ZIP contains the executable and `bundle-manifest.json`; the target does not need Blood or Clang. The ZIP does not install prerequisites or copy third-party DLLs or assets. Use an entry that only needs built-in Windows libraries, such as a Direct3D app. `--wgpu` is Linux-only.
 
-Run `scripts/test-windows.ps1 -Auro .\auro.exe` from the Windows developer shell to exercise restart, recovery after a failed edit, and execution from the extracted ZIP.
+Run `scripts/test-windows.ps1 -Auro .\auro.exe` from the Windows developer shell to exercise restart, recovery after a failed edit, execution from the extracted ZIP, and the signed `auro update` verify/install/status/rollback flow (`REG-082`).
+
+## Windows desktop backend and autostart
+
+`auro_desktop_windows.DesktopHost.Windows` implements `open_file`, `save_file`, `notify`, `open_url`, and `reveal_path` by launching `powershell.exe` directly with `-NoProfile -NonInteractive -STA -EncodedCommand <base64 UTF-16LE>`, using validated PowerShell single-quoted literals and the shared URL/path guards (no `cmd.exe` or raw shell strings). A Windows x86_64 app with `Ffi {}` provides `std.sys.Process`, `std.sys.Env`, and installs the `DesktopHost.Windows` layer; real dialogs and notifications require an interactive desktop session, while fake-`Process` coverage runs on both Linux and Windows.
+
+`enable_windows_autostart`, `disable_windows_autostart`, and `is_windows_autostart_enabled` manage a `REG_SZ` UTF-16LE value in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` through `windows_sys_core.win32.system.registry` (no shell). App IDs and executable paths are validated, and the command is quoted. On Windows, run `blood test -k REG-076 --engine native` to exercise the real registry lifecycle with a unique temporary app ID.
+
+## Signed updates (`auro-update`)
+
+`packages/auro-update` provides detached Ed25519 verification over exact manifest bytes, strict manifest schema validation, SemVer comparison, bounded artifact reads, constant-time BLAKE3 digest checks, atomic staging (`<root>/versions/.stage-<version>` → `<root>/versions/<version>`), atomic `<root>/state.json` updates, downgrade protection, and rollback (`install_release`, `rollback_release`, `verify_installed_release`, `read_install_state`). `auro update verify <manifest> --signature <sig> --pubkey <64-hex>`, `auro update install <root> --manifest <path> --signature <path> --pubkey <hex> --artifact <name> --payload <path>`, `auro update rollback <root>`, and `auro update status <root> [--pubkey <hex>]` expose the flow on Linux and Windows x86_64. `scripts/fixtures/update/` holds deterministic signed fixtures for the Windows E2E check (`REG-082`).
+
+**Caveat:** Blood `0.0.28` `std.crypto` Ed25519 and `std.hash` BLAKE3 are pre-alpha and unaudited. The package performs no network fetch or archive extraction; callers supply local manifest/signature/payload bytes. Native installers (MSI/NSIS/AppImage/RPM) remain deferred.
 
 ## Windows Credential Manager
 

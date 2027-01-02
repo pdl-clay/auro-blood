@@ -88,3 +88,293 @@ test "REG-071: Windows keychain rejects whitespace-only components" {
     assert credential_target("my app", "my svc", "my acct") is .Ok(_)
     assert decode_credential_blob(std.bytes.of_str(" ç ").view_of()) == .Ok(" ç ")
 }
+
+// REG-073: Windows DesktopHost pure helpers encode PowerShell scripts safely and reject injection.
+test "REG-073: Windows DesktopHost renders escaped PowerShell scripts and encoded commands" {
+    assert powershell_quote("Auro Demo") == .Ok("'Auro Demo'")
+    assert powershell_quote("Auro's $(calc) `n") == .Ok("'Auro''s $(calc) `n'")
+    assert powershell_quote("bad\nline") is .Err(.InvalidArgument)
+    assert powershell_quote("bad\rline") is .Err(.InvalidArgument)
+    assert powershell_quote(test_string_with_byte(27u8)) is .Err(.InvalidArgument)
+    assert powershell_quote(test_string_with_byte(0u8)) is .Err(.InvalidArgument)
+    assert powershell_quote(test_string_with_scalar(0x2028u32)) is .Err(.InvalidArgument)
+    assert powershell_quote(test_string_with_scalar(0x2029u32)) is .Err(.InvalidArgument)
+
+    match render_windows_open_file_script("Open Log", .None) {
+        .Ok(script) => {
+            assert script.contains("System.Windows.Forms.OpenFileDialog")
+            assert script.contains(r#"$d.Title = 'Open Log'"#)
+            assert script.contains("ShowDialog()")
+            assert script.contains("exit 1")
+        }
+        .Err(_) => assert false
+    }
+    assert render_windows_open_file_script("", .None) is .Err(.InvalidArgument)
+    assert render_windows_open_file_script("Open", .Some("-flag")) is .Err(.InvalidArgument)
+    assert render_windows_open_file_script("Open", .Some("bad\npath")) is .Err(.InvalidArgument)
+    match render_windows_open_file_script("Open", .Some(r#"C:\My Docs"#)) {
+        .Ok(script) => assert script.contains(r#"$d.InitialDirectory = 'C:\My Docs'"#)
+        .Err(_) => assert false
+    }
+
+    match render_windows_save_file_script("Save Report", .Some("out.md")) {
+        .Ok(script) => {
+            assert script.contains("System.Windows.Forms.SaveFileDialog")
+            assert script.contains(r#"$d.FileName = 'out.md'"#)
+        }
+        .Err(_) => assert false
+    }
+    assert render_windows_save_file_script("Save", .Some("-out.md")) is .Err(.InvalidArgument)
+    assert render_windows_save_file_script("Save", .Some("bad\"name")) is .Err(.InvalidArgument)
+
+    match render_windows_notify_script("Build Ready", "Hot reload completed") {
+        .Ok(script) => {
+            assert script.contains("NotifyIcon")
+            assert script.contains("ShowBalloonTip")
+            assert script.contains("'Build Ready'")
+            assert script.contains("'Hot reload completed'")
+        }
+        .Err(_) => assert false
+    }
+    assert render_windows_notify_script("", "Done") is .Err(.InvalidArgument)
+    assert render_windows_notify_script("Build", "bad\nbody") is .Err(.InvalidArgument)
+
+    assert render_windows_open_url_script("https://example.test/a?b=1&c=2") is .Ok(_)
+    assert render_windows_open_url_script("javascript:alert(1)") is .Err(.InvalidScheme)
+    assert render_windows_open_url_script("file:///etc/passwd") is .Err(.InvalidScheme)
+    assert render_windows_open_url_script("https://example.test\n--evil") is .Err(.InvalidScheme)
+
+    match render_windows_reveal_path_script(r#"C:\Users\pld\app.log"#) {
+        .Ok(script) => {
+            assert script.contains("explorer.exe")
+            assert script.contains("/select,")
+            assert script.contains(r#"$p = 'C:\Users\pld\app.log'"#)
+        }
+        .Err(_) => assert false
+    }
+    assert render_windows_reveal_path_script("") is .Err(.InvalidArgument)
+    assert render_windows_reveal_path_script("--help") is .Err(.InvalidArgument)
+    assert render_windows_reveal_path_script("C:\\bad\"path") is .Err(.InvalidArgument)
+
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("SystemRoot", r#"C:\Windows"#)
+        let script = r#"Write-Output 'ok'"#
+        let cmd = render_powershell_command(script)
+        assert cmd.program == r#"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"#
+        assert cmd.args.len() == 5u64
+        assert cmd.args[0] == "-NoProfile"
+        assert cmd.args[1] == "-NonInteractive"
+        assert cmd.args[2] == "-STA"
+        assert cmd.args[3] == "-EncodedCommand"
+        let raw = std.enc.base64_decode_vec(std.bytes.of_str(cmd.args[4]).view_of(), .Standard)?
+        assert raw.len() > 0u64
+        assert raw.len() % 2u64 == 0u64
+        let units = Vec.with_capacity<u16>(raw.len() / 2u64)
+        let at: u64 = 0u64
+        while at < raw.len() {
+            units.push(std.bytes.load_u16_le(raw.view_of(), at))
+            at += 2u64
+        }
+        assert windows_core.wide.decode_nul(units.view_of())? == script
+    }
+    provide { std.sys.Env.Test } {
+        assert render_powershell_command("x").program == "powershell.exe"
+    }
+}
+
+// REG-074: DesktopHost.Windows maps PowerShell results and rejects unsafe inputs.
+test "REG-074: DesktopHost.Windows maps process results and validates inputs" {
+    provide { WindowsHostSuccessProcess, std.sys.Env.Test, DesktopHost.Windows } {
+        std.sys.Env.Test.set("SystemRoot", r#"C:\Windows"#)
+        assert auro_desktop.DesktopHost.open_file("", .None) is .Err(.InvalidArgument)
+        assert auro_desktop.DesktopHost.open_file("Open\nBad", .None) is .Err(.InvalidArgument)
+        assert auro_desktop.DesktopHost.open_file("Open", .Some("-flag")) is .Err(.InvalidArgument)
+        assert auro_desktop.DesktopHost.save_file("Save", .Some("bad\"name")) is .Err(.InvalidArgument)
+        assert auro_desktop.DesktopHost.open_file("Open", .None) == .Ok(r#"C:\Users\pld\My File.txt"#)
+        assert auro_desktop.DesktopHost.save_file("Save Report", .Some("out.md")) == .Ok(r#"C:\Users\pld\My File.txt"#)
+        assert auro_desktop.DesktopHost.notify("Build Ready", "Hot reload completed") is .Ok(())
+        assert auro_desktop.DesktopHost.notify("Build", "bad\nbody") is .Err(.InvalidArgument)
+        assert auro_desktop.DesktopHost.open_url("https://example.test") is .Ok(())
+        assert auro_desktop.DesktopHost.open_url("javascript:alert(1)") is .Err(.InvalidScheme)
+        assert auro_desktop.DesktopHost.reveal_path(r#"C:\Users\pld\app.log"#) is .Ok(())
+        assert auro_desktop.DesktopHost.reveal_path("--help") is .Err(.InvalidArgument)
+    }
+    provide { WindowsDialogCancelProcess, std.sys.Env.Test, DesktopHost.Windows } {
+        std.sys.Env.Test.set("SystemRoot", r#"C:\Windows"#)
+        assert auro_desktop.DesktopHost.open_file("Open", .None) is .Err(.Cancelled)
+        assert auro_desktop.DesktopHost.save_file("Save", .None) is .Err(.Cancelled)
+    }
+    provide { WindowsDialogFailProcess, std.sys.Env.Test, DesktopHost.Windows } {
+        std.sys.Env.Test.set("SystemRoot", r#"C:\Windows"#)
+        assert auro_desktop.DesktopHost.open_file("Open", .None) is .Err(.BackendFailed)
+        assert auro_desktop.DesktopHost.notify("Build", "Done") is .Err(.BackendFailed)
+    }
+    provide { WindowsProcessIoFail, std.sys.Env.Test, DesktopHost.Windows } {
+        std.sys.Env.Test.set("SystemRoot", r#"C:\Windows"#)
+        assert auro_desktop.DesktopHost.open_file("Open", .None) is .Err(.Unsupported)
+        assert auro_desktop.DesktopHost.save_file("Save", .None) is .Err(.Unsupported)
+        assert auro_desktop.DesktopHost.notify("Build", "Done") is .Err(.Unsupported)
+        assert auro_desktop.DesktopHost.open_url("https://example.test") is .Err(.Unsupported)
+        assert auro_desktop.DesktopHost.reveal_path(r#"C:\Users\pld\app.log"#) is .Err(.Unsupported)
+    }
+}
+
+// REG-075: Windows autostart command formatting rejects shell/registry injection.
+test "REG-075: Windows autostart formatting validates app ids and executable paths" {
+    assert format_windows_autostart_command(test_autostart_entry("com.auro.demo", r#"C:\Program Files\Auro\demo.exe"#)) == .Ok(r#""C:\Program Files\Auro\demo.exe""#)
+    assert format_windows_autostart_command(test_autostart_entry("com.auro.demo", "")) is .Err(.InvalidArgument)
+    assert format_windows_autostart_command(test_autostart_entry("com.auro.demo", "-evil")) is .Err(.InvalidArgument)
+    assert format_windows_autostart_command(test_autostart_entry("com.auro.demo", r#"C:\bad"path"#)) is .Err(.InvalidArgument)
+    assert format_windows_autostart_command(test_autostart_entry("com.auro.demo", r#"C:\bad%PATH%\app.exe"#)) is .Err(.InvalidArgument)
+    assert format_windows_autostart_command(test_autostart_entry("com.auro.demo", "C:\\bad\nline")) is .Err(.InvalidArgument)
+    assert format_windows_autostart_command(test_autostart_entry("", r#"C:\Program Files\Auro\demo.exe"#)) is .Err(.InvalidArgument)
+    assert format_windows_autostart_command(test_autostart_entry("../evil", r#"C:\Program Files\Auro\demo.exe"#)) is .Err(.InvalidArgument)
+    assert format_windows_autostart_command(test_autostart_entry("a/b", r#"C:\Program Files\Auro\demo.exe"#)) is .Err(.InvalidArgument)
+}
+
+fn test_autostart_entry(app_id: str, exec_path: str) -> auro_desktop.AutostartEntry {
+    auro_desktop.AutostartEntry {
+        app_id: app_id.clone()
+        name: "Auro Demo"
+        exec_path: exec_path.clone()
+    }
+}
+
+@target(os: "windows")
+test "REG-076: Windows autostart writes, detects, and removes the HKCU Run entry" {
+    provide { windows_sys_core.Advapi32 } {
+        let nonce = std.perf.now_ns()
+        let app_id = "org.auro-blood.regression.${nonce}"
+        let entry = auro_desktop.AutostartEntry {
+            app_id: app_id.clone()
+            name: "Auro Regression"
+            exec_path: r#"C:\Windows\System32\cmd.exe"#
+        }
+        defer remove_autostart_fixture(app_id)
+        assert is_windows_autostart_enabled(app_id) == .Ok(false)
+        assert disable_windows_autostart(app_id) == .Ok(false)
+        assert enable_windows_autostart(entry) is .Ok(())
+        assert is_windows_autostart_enabled(app_id) == .Ok(true)
+        assert disable_windows_autostart(app_id) == .Ok(true)
+        assert is_windows_autostart_enabled(app_id) == .Ok(false)
+        assert disable_windows_autostart(app_id) == .Ok(false)
+    }
+}
+
+fn remove_autostart_fixture(app_id: str) needs { windows_sys_core.Advapi32 } {
+    let _ = disable_windows_autostart(app_id)
+}
+
+fn test_string_with_byte(byte: u8) -> str {
+    let out = std.text.Builder.new()
+    out.push_byte(byte)
+    out.finish()
+}
+
+fn test_string_with_scalar(cp: u32) -> str {
+    let out = std.text.Builder.new()
+    let _ = out.push_scalar(cp)
+    out.finish()
+}
+
+fn fake_dialog_output() -> str {
+    let out = std.text.Builder.new()
+    out.push_str(r#"C:\Users\pld\My File.txt"#)
+    out.push_byte(13u8)
+    out.push_byte(10u8)
+    out.finish()
+}
+
+fn check_windows_host_command(cmd: std.sys.Command) {
+    assert cmd.program == r#"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"#
+    assert cmd.args.len() == 5u64
+    assert cmd.args[0] == "-NoProfile"
+    assert cmd.args[1] == "-NonInteractive"
+    assert cmd.args[2] == "-STA"
+    assert cmd.args[3] == "-EncodedCommand"
+    assert !cmd.args[4].is_empty()
+}
+
+layer WindowsHostSuccessProcess: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        check_windows_host_command(cmd)
+        std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: fake_dialog_output(), stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } {
+        fail std.sys.io(std.sys.IoKind.NotFound, "")
+    }
+    fn pid() -> u32 { 1u32 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        let _ = pid
+        let _ = sig
+        fail std.os.Errno { code: std.os.ESRCH }
+    }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) {
+        let _ = code
+        ()
+    }
+}
+
+layer WindowsDialogCancelProcess: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        check_windows_host_command(cmd)
+        std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } {
+        fail std.sys.io(std.sys.IoKind.NotFound, "")
+    }
+    fn pid() -> u32 { 1u32 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        let _ = pid
+        let _ = sig
+        fail std.os.Errno { code: std.os.ESRCH }
+    }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) {
+        let _ = code
+        ()
+    }
+}
+
+layer WindowsDialogFailProcess: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        check_windows_host_command(cmd)
+        std.sys.Output { status: std.sys.Exit.Code { code: 2 }, stdout: "", stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } {
+        fail std.sys.io(std.sys.IoKind.NotFound, "")
+    }
+    fn pid() -> u32 { 1u32 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        let _ = pid
+        let _ = sig
+        fail std.os.Errno { code: std.os.ESRCH }
+    }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) {
+        let _ = code
+        ()
+    }
+}
+
+layer WindowsProcessIoFail: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let _ = cmd
+        fail std.sys.io(std.sys.IoKind.NotFound, "")
+    }
+    fn self_path() -> str fails { std.sys.IoError } {
+        fail std.sys.io(std.sys.IoKind.NotFound, "")
+    }
+    fn pid() -> u32 { 1u32 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {
+        let _ = pid
+        let _ = sig
+        fail std.os.Errno { code: std.os.ESRCH }
+    }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) {
+        let _ = code
+        ()
+    }
+}

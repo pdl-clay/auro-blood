@@ -1,0 +1,157 @@
+namespace auro_desktop_windows
+
+const RUN_SUBKEY: str = r#"Software\Microsoft\Windows\CurrentVersion\Run"#
+const QUERY_VALUE_BUFFER_BYTES: u64 = 2048u64
+
+fn wide_utf16le_bytes(text: str) -> Vec<u8> {
+    let units = windows_core.wide.encode(text)
+    let out = Vec.with_capacity<u8>(units.len() * 2u64)
+    for i in 0..units.len() {
+        let unit = units[i]
+        out.push((unit & 0xffu16).to_u8())
+        out.push((unit >> 8u16).to_u8())
+    }
+    out
+}
+
+/// Formats the HKCU Run command for `entry` (`"<exec_path>"`).
+///
+/// Rejects control bytes, leading `-`, `"`, and `%` so the value cannot inject arguments,
+/// quoting, or environment expansion when Windows starts the application.
+pub fn format_windows_autostart_command(entry: auro_desktop.AutostartEntry) -> Result<str, auro_desktop.DesktopError> {
+    auro_desktop.validate_app_id(entry.app_id)?
+    if entry.exec_path.is_empty()
+        || auro_desktop.has_control_bytes(entry.exec_path)
+        || entry.exec_path.starts_with("-")
+        || entry.exec_path.contains("\"")
+        || entry.exec_path.contains("%")
+    {
+        return .Err(.InvalidArgument)
+    }
+    let out = std.text.Builder.with_capacity(entry.exec_path.len() + 2u64)
+    out.push_byte(34u8)
+    out.push_str(entry.exec_path)
+    out.push_byte(34u8)
+    .Ok(out.finish())
+}
+
+/// Writes `entry` to the current user's `Run` registry key (REG_SZ, UTF-16LE).
+pub fn enable_windows_autostart(entry: auro_desktop.AutostartEntry) -> Result<(), auro_desktop.DesktopError> needs { windows_sys_core.Advapi32 } {
+    let command = format_windows_autostart_command(entry)?
+    if !supported() {
+        return .Err(.Unsupported)
+    }
+    let subkey = windows_core.wide.encode(RUN_SUBKEY)
+    let value_name = windows_core.wide.encode(entry.app_id)
+    let data = wide_utf16le_bytes(command)
+    let hkey = windows_core.Hkey.null()
+    let disposition: u32 = 0u32
+    let rc = windows_sys_core.win32.system.registry.reg_create_key_ex_w(
+        windows_core.Hkey.from_raw(windows_sys_core.win32.system.registry.HKEY_CURRENT_USER),
+        subkey.view_of(),
+        0u32,
+        .None,
+        windows_sys_core.win32.system.registry.REG_OPTION_NON_VOLATILE,
+        windows_sys_core.win32.system.registry.KEY_SET_VALUE,
+        .None,
+        mut hkey,
+        mut disposition,
+    )
+    if rc != windows_sys_core.win32.foundation.ERROR_SUCCESS {
+        return .Err(.BackendFailed)
+    }
+    defer windows_sys_core.win32.system.registry.reg_close_key(hkey)
+    let set_rc = windows_sys_core.win32.system.registry.reg_set_value_ex_w(
+        hkey,
+        .Some(value_name.view_of()),
+        0u32,
+        windows_sys_core.win32.system.registry.REG_SZ,
+        .Some(data.view_of()),
+        data.len().to_u32(),
+    )
+    if set_rc != windows_sys_core.win32.foundation.ERROR_SUCCESS {
+        return .Err(.BackendFailed)
+    }
+    .Ok(())
+}
+
+/// Removes `app_id` from the current user's `Run` registry key.
+/// Returns `Ok(true)` if removed, `Ok(false)` if absent.
+pub fn disable_windows_autostart(app_id: str) -> Result<bool, auro_desktop.DesktopError> needs { windows_sys_core.Advapi32 } {
+    auro_desktop.validate_app_id(app_id)?
+    if !supported() {
+        return .Err(.Unsupported)
+    }
+    let subkey = windows_core.wide.encode(RUN_SUBKEY)
+    let value_name = windows_core.wide.encode(app_id)
+    let hkey = windows_core.Hkey.null()
+    let rc = windows_sys_core.win32.system.registry.reg_open_key_ex_w(
+        windows_core.Hkey.from_raw(windows_sys_core.win32.system.registry.HKEY_CURRENT_USER),
+        .Some(subkey.view_of()),
+        0u32,
+        windows_sys_core.win32.system.registry.KEY_SET_VALUE,
+        mut hkey,
+    )
+    if rc == windows_sys_core.win32.foundation.ERROR_FILE_NOT_FOUND
+        || rc == windows_sys_core.win32.foundation.ERROR_PATH_NOT_FOUND
+    {
+        return .Ok(false)
+    }
+    if rc != windows_sys_core.win32.foundation.ERROR_SUCCESS {
+        return .Err(.BackendFailed)
+    }
+    defer windows_sys_core.win32.system.registry.reg_close_key(hkey)
+    let del_rc = windows_sys_core.win32.system.registry.reg_delete_value_w(hkey, .Some(value_name.view_of()))
+    if del_rc == windows_sys_core.win32.foundation.ERROR_SUCCESS {
+        return .Ok(true)
+    }
+    if del_rc == windows_sys_core.win32.foundation.ERROR_FILE_NOT_FOUND {
+        return .Ok(false)
+    }
+    .Err(.BackendFailed)
+}
+
+/// Reports whether `app_id` has a value in the current user's `Run` registry key.
+pub fn is_windows_autostart_enabled(app_id: str) -> Result<bool, auro_desktop.DesktopError> needs { windows_sys_core.Advapi32 } {
+    auro_desktop.validate_app_id(app_id)?
+    if !supported() {
+        return .Err(.Unsupported)
+    }
+    let subkey = windows_core.wide.encode(RUN_SUBKEY)
+    let value_name = windows_core.wide.encode(app_id)
+    let hkey = windows_core.Hkey.null()
+    let rc = windows_sys_core.win32.system.registry.reg_open_key_ex_w(
+        windows_core.Hkey.from_raw(windows_sys_core.win32.system.registry.HKEY_CURRENT_USER),
+        .Some(subkey.view_of()),
+        0u32,
+        windows_sys_core.win32.system.registry.KEY_QUERY_VALUE,
+        mut hkey,
+    )
+    if rc == windows_sys_core.win32.foundation.ERROR_FILE_NOT_FOUND
+        || rc == windows_sys_core.win32.foundation.ERROR_PATH_NOT_FOUND
+    {
+        return .Ok(false)
+    }
+    if rc != windows_sys_core.win32.foundation.ERROR_SUCCESS {
+        return .Err(.BackendFailed)
+    }
+    defer windows_sys_core.win32.system.registry.reg_close_key(hkey)
+    let value_type: u32 = 0u32
+    let data: [u8; 2048] = [0u8; 2048]
+    let size: u32 = QUERY_VALUE_BUFFER_BYTES.to_u32()
+    let query_rc = windows_sys_core.win32.system.registry.reg_query_value_ex_w(
+        hkey,
+        .Some(value_name.view_of()),
+        .None,
+        mut value_type,
+        mut data,
+        mut size,
+    )
+    if query_rc == windows_sys_core.win32.foundation.ERROR_SUCCESS {
+        return .Ok(true)
+    }
+    if query_rc == windows_sys_core.win32.foundation.ERROR_FILE_NOT_FOUND {
+        return .Ok(false)
+    }
+    .Err(.BackendFailed)
+}

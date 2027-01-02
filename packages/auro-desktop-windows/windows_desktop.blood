@@ -1,0 +1,302 @@
+namespace auro_desktop_windows
+
+fn has_script_unsafe_chars(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 0x20u8 || b == 0x7fu8 {
+            return true
+        }
+    }
+    for c in text.chars() {
+        let scalar: u32 = c
+        if scalar == 0x2028u32 || scalar == 0x2029u32 {
+            return true
+        }
+    }
+    false
+}
+
+/// Quotes `value` as a PowerShell single-quoted string literal.
+///
+/// Control bytes, DEL, and Unicode line/paragraph separators are rejected so the value
+/// cannot alter the script structure; a literal `'` is doubled (`''`) per PowerShell rules.
+pub fn powershell_quote(value: str) -> Result<str, auro_desktop.DesktopError> {
+    if has_script_unsafe_chars(value) {
+        return .Err(.InvalidArgument)
+    }
+    let out = std.text.Builder.with_capacity(value.len() + 8u64)
+    out.push_byte(39u8)
+    for c in value.chars() {
+        let scalar: u32 = c
+        if scalar == 39u32 {
+            out.push_byte(39u8)
+            out.push_byte(39u8)
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.push_byte(39u8)
+    .Ok(out.finish())
+}
+
+fn validate_script_title(title: str) -> Result<(), auro_desktop.DesktopError> {
+    if title.is_empty() || auro_desktop.has_control_bytes(title) || has_script_unsafe_chars(title) {
+        return .Err(.InvalidArgument)
+    }
+    .Ok(())
+}
+
+fn validate_windows_path(path: str) -> Result<(), auro_desktop.DesktopError> {
+    auro_desktop.validate_safe_path(path)?
+    if path.contains("\"") {
+        return .Err(.InvalidArgument)
+    }
+    .Ok(())
+}
+
+/// Renders the PowerShell script for `DesktopHost.open_file` (WinForms `OpenFileDialog`).
+pub fn render_windows_open_file_script(title: str, default_dir: Option<str>) -> Result<str, auro_desktop.DesktopError> {
+    validate_script_title(title)?
+    auro_desktop.validate_optional_safe_path(default_dir)?
+    let title_lit = powershell_quote(title)?
+    let dir_lit: Option<str> = match default_dir {
+        .Some(dir) => {
+            if dir.is_empty() {
+                .None
+            } else {
+                validate_windows_path(dir)?
+                .Some(powershell_quote(dir)?)
+            }
+        }
+        .None => .None
+    }
+    let out = std.text.Builder.new()
+    out.push_str(r#"Add-Type -AssemblyName System.Windows.Forms"#)
+    out.push_byte(10u8)
+    out.push_str(r#"$d = New-Object System.Windows.Forms.OpenFileDialog"#)
+    out.push_byte(10u8)
+    out.push_str(r#"$d.Title = "#)
+    out.push_str(title_lit)
+    out.push_byte(10u8)
+    match dir_lit {
+        .Some(dir_lit_value) => {
+            out.push_str(r#"$d.InitialDirectory = "#)
+            out.push_str(dir_lit_value)
+            out.push_byte(10u8)
+        }
+        .None => {}
+    }
+    out.push_str(r#"$d.CheckFileExists = $true"#)
+    out.push_byte(10u8)
+    out.push_str(r#"if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName); exit 0 } else { exit 1 }"#)
+    out.push_byte(10u8)
+    .Ok(out.finish())
+}
+
+/// Renders the PowerShell script for `DesktopHost.save_file` (WinForms `SaveFileDialog`).
+pub fn render_windows_save_file_script(title: str, default_name: Option<str>) -> Result<str, auro_desktop.DesktopError> {
+    validate_script_title(title)?
+    auro_desktop.validate_optional_safe_path(default_name)?
+    let title_lit = powershell_quote(title)?
+    let name_lit: Option<str> = match default_name {
+        .Some(name) => {
+            if name.is_empty() {
+                .None
+            } else {
+                validate_windows_path(name)?
+                .Some(powershell_quote(name)?)
+            }
+        }
+        .None => .None
+    }
+    let out = std.text.Builder.new()
+    out.push_str(r#"Add-Type -AssemblyName System.Windows.Forms"#)
+    out.push_byte(10u8)
+    out.push_str(r#"$d = New-Object System.Windows.Forms.SaveFileDialog"#)
+    out.push_byte(10u8)
+    out.push_str(r#"$d.Title = "#)
+    out.push_str(title_lit)
+    out.push_byte(10u8)
+    match name_lit {
+        .Some(name_lit_value) => {
+            out.push_str(r#"$d.FileName = "#)
+            out.push_str(name_lit_value)
+            out.push_byte(10u8)
+        }
+        .None => {}
+    }
+    out.push_str(r#"$d.OverwritePrompt = $true"#)
+    out.push_byte(10u8)
+    out.push_str(r#"if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName); exit 0 } else { exit 1 }"#)
+    out.push_byte(10u8)
+    .Ok(out.finish())
+}
+
+/// Renders the PowerShell script for `DesktopHost.notify` (WinForms tray balloon tip).
+pub fn render_windows_notify_script(title: str, body: str) -> Result<str, auro_desktop.DesktopError> {
+    validate_script_title(title)?
+    if has_script_unsafe_chars(body) {
+        return .Err(.InvalidArgument)
+    }
+    let title_lit = powershell_quote(title)?
+    let body_lit = powershell_quote(body)?
+    let out = std.text.Builder.new()
+    out.push_str(r#"Add-Type -AssemblyName System.Windows.Forms"#)
+    out.push_byte(10u8)
+    out.push_str(r#"Add-Type -AssemblyName System.Drawing"#)
+    out.push_byte(10u8)
+    out.push_str(r#"$n = New-Object System.Windows.Forms.NotifyIcon"#)
+    out.push_byte(10u8)
+    out.push_str(r#"$n.Icon = [System.Drawing.SystemIcons]::Information"#)
+    out.push_byte(10u8)
+    out.push_str(r#"$n.BalloonTipTitle = "#)
+    out.push_str(title_lit)
+    out.push_byte(10u8)
+    out.push_str(r#"$n.BalloonTipText = "#)
+    out.push_str(body_lit)
+    out.push_byte(10u8)
+    out.push_str(r#"$n.Visible = $true"#)
+    out.push_byte(10u8)
+    out.push_str(r#"$n.ShowBalloonTip(3000)"#)
+    out.push_byte(10u8)
+    out.push_str(r#"[System.Windows.Forms.Application]::DoEvents()"#)
+    out.push_byte(10u8)
+    out.push_str(r#"Start-Sleep -Seconds 3"#)
+    out.push_byte(10u8)
+    out.push_str(r#"$n.Dispose()"#)
+    out.push_byte(10u8)
+    .Ok(out.finish())
+}
+
+/// Renders the PowerShell script for `DesktopHost.open_url` after the shared URL allowlist check.
+pub fn render_windows_open_url_script(url: str) -> Result<str, auro_desktop.DesktopError> {
+    auro_desktop.validate_external_url(url)?
+    let url_lit = powershell_quote(url)?
+    let out = std.text.Builder.new()
+    out.push_str(r#"try { Start-Process -FilePath "#)
+    out.push_str(url_lit)
+    out.push_str(r#"; exit 0 } catch { exit 1 }"#)
+    out.push_byte(10u8)
+    .Ok(out.finish())
+}
+
+/// Renders the PowerShell script for `DesktopHost.reveal_path` (`explorer.exe /select,`).
+pub fn render_windows_reveal_path_script(path: str) -> Result<str, auro_desktop.DesktopError> {
+    validate_windows_path(path)?
+    let path_lit = powershell_quote(path)?
+    let out = std.text.Builder.new()
+    out.push_str(r#"$p = "#)
+    out.push_str(path_lit)
+    out.push_byte(10u8)
+    out.push_str(r#"$a = '/select,' + [char]34 + $p + [char]34"#)
+    out.push_byte(10u8)
+    out.push_str(r#"try { Start-Process -FilePath 'explorer.exe' -ArgumentList $a; exit 0 } catch { exit 1 }"#)
+    out.push_byte(10u8)
+    .Ok(out.finish())
+}
+
+fn utf16le_bytes(text: str) -> Vec<u8> {
+    let units = windows_core.wide.encode_no_nul(text)
+    let out = Vec.with_capacity<u8>(units.len() * 2u64)
+    for i in 0..units.len() {
+        let unit = units[i]
+        out.push((unit & 0xffu16).to_u8())
+        out.push((unit >> 8u16).to_u8())
+    }
+    out
+}
+
+fn powershell_program() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("SystemRoot") {
+        .Some(root) => {
+            if root.is_empty() || has_script_unsafe_chars(root) {
+                "powershell.exe"
+            } else {
+                let system32 = std.path.join_in(.Windows, root, "System32")
+                let powershell_dir = std.path.join_in(.Windows, system32, "WindowsPowerShell")
+                let powershell_v1 = std.path.join_in(.Windows, powershell_dir, "v1.0")
+                std.path.join_in(.Windows, powershell_v1, "powershell.exe")
+            }
+        }
+        .None => "powershell.exe"
+    }
+}
+
+/// Builds a direct `powershell.exe` command whose script is passed as UTF-16LE base64.
+/// Never invokes `cmd.exe` or any shell command string.
+pub fn render_powershell_command(script: str) -> std.sys.Command needs { std.sys.Env } {
+    let encoded = std.enc.base64_str(utf16le_bytes(script).view_of(), .Standard)
+    std.sys.Command {
+        args: ["-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encoded]
+        ..std.sys.command(powershell_program())
+    }
+}
+
+fn trim_line_endings(text: str) -> str {
+    let end = text.len()
+    while end > 0u64 {
+        let b = text.byte(end - 1u64)
+        if b == 10u8 || b == 13u8 {
+            end -= 1u64
+        } else {
+            break
+        }
+    }
+    text[0..end].clone()
+}
+
+fn run_dialog_script(cmd: std.sys.Command) -> Result<str, auro_desktop.DesktopError> needs { std.sys.Process } {
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .Err(.Unsupported)
+        std.sys.Nonzero { output } => {
+            match output.status {
+                std.sys.Exit.Code { code: 1u8 } => return .Err(.Cancelled)
+                _ => return .Err(.BackendFailed)
+            }
+        }
+    }
+    let chosen = trim_line_endings(out.stdout)
+    if chosen.is_empty() {
+        return .Err(.Cancelled)
+    }
+    .Ok(chosen)
+}
+
+fn run_void_script(cmd: std.sys.Command) -> Result<(), auro_desktop.DesktopError> needs { std.sys.Process } {
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .Err(.Unsupported)
+        std.sys.Nonzero { .. } => return .Err(.BackendFailed)
+    }
+    .Ok(())
+}
+
+/// Windows desktop backend using direct `powershell.exe` invocations with UTF-16LE base64 scripts.
+/// Values are validated and quoted as PowerShell single-quoted literals; no shell is invoked.
+pub layer DesktopHost.Windows: auro_desktop.DesktopHost needs { std.sys.Process, std.sys.Env } {
+    fn open_file(title: str, default_dir: Option<str>) -> Result<str, auro_desktop.DesktopError> {
+        let script = render_windows_open_file_script(title, default_dir)?
+        let cmd = render_powershell_command(script)
+        run_dialog_script(cmd)
+    }
+
+    fn save_file(title: str, default_name: Option<str>) -> Result<str, auro_desktop.DesktopError> {
+        let script = render_windows_save_file_script(title, default_name)?
+        let cmd = render_powershell_command(script)
+        run_dialog_script(cmd)
+    }
+
+    fn notify(title: str, body: str) -> Result<(), auro_desktop.DesktopError> {
+        let script = render_windows_notify_script(title, body)?
+        run_void_script(render_powershell_command(script))
+    }
+
+    fn open_url(url: str) -> Result<(), auro_desktop.DesktopError> {
+        let script = render_windows_open_url_script(url)?
+        run_void_script(render_powershell_command(script))
+    }
+
+    fn reveal_path(path: str) -> Result<(), auro_desktop.DesktopError> {
+        let script = render_windows_reveal_path_script(path)?
+        run_void_script(render_powershell_command(script))
+    }
+}

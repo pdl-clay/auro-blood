@@ -6,6 +6,7 @@ Workspace {
         "packages/auro-desktop",
         "packages/auro-desktop-windows",
         "packages/auro-bundle",
+        "packages/auro-update",
         "packages/auro-cli",
         "packages/auro-plugin",
         "packages/auro-plugin-native",
