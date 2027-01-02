@@ -15,7 +15,7 @@
 
 **Tauri's app shell. Blood's native GPU UI. View-level hot reload. Zero webview.**
 
-Auro-Blood is a native desktop application framework for the [Blood](https://blood-lang.org) programming language — sister project to [Auro (Rust + GPUI)](https://github.com/pdl-clay/auro). It layers the missing application shell over Blood's first-party `pkg/ui`: live view-level hot reload (`auro dev`), GPU toolchain diagnostics (`auro doctor`), relocatable Linux bundles (`auro bundle`), single-instance & lifecycle management, state snapshots, and native desktop services where upstream `ui.desktop` is still incomplete — Linux desktop services through freedesktop tools (`zenity`, `notify-send`, `xdg-open`), XDG autostart, Secret Service plus optional Windows Credential Manager keychain access, and strict URL/path guards.
+Auro-Blood is a native desktop application framework for the [Blood](https://blood-lang.org) programming language — sister project to [Auro (Rust + GPUI)](https://github.com/pdl-clay/auro). It layers the missing application shell over Blood's first-party `pkg/ui`: live view-level hot reload (`auro dev`), GPU toolchain diagnostics (`auro doctor`), relocatable Linux bundles (`auro bundle`), single-instance & lifecycle management, state snapshots, and native desktop services where upstream `ui.desktop` is still incomplete — Linux desktop services through freedesktop tools (`zenity`, `notify-send`, `xdg-open`), native dialogs, per-app `AppDirs` (XDG/AppData), atomic `AppStore`, theme/locale detection, XDG autostart, deep-link handler registration, Secret Service plus optional Windows Credential Manager keychain access, strict URL/path guards, and plugin RPC/native-loader hosts on Linux and Windows.
 
 > [!NOTE]
 > ### 🇧🇷 Brazilian Open-Source Project
@@ -35,7 +35,7 @@ Blood itself is in rapid pre-alpha (`0.0.x`), so Auro-Blood pins an explicit com
 | 1 | Hot Native | **complete** |
 | 2 | Desktop Parity | **complete** |
 | 3 | Ship It | **complete** *(portable Linux and Windows bundles)* |
-| 4 | Extensible | **complete** *(Linux plugin boundaries, native loader, optional webview)* |
+| 4 | Extensible | **complete** *(Linux/Windows plugin boundaries, native loader, optional webview)* |
 | 5 | 1.0 | planned |
 
 Full roadmap and exit criteria: [ROADMAP.md](ROADMAP.md) · [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
@@ -49,7 +49,7 @@ Blood's `pkg/ui` already gives us a fast GPU-accelerated renderer, widgets (`ui.
 - **No `dev` server with live UI hot reload:** Blood provides `--export-rt`, `--emit dylib`, `std.hot`, and `pkg/watch` as low-level primitives, not a turnkey edit-to-see loop.
 - **Manual Linux GPU setup:** Building a `pkg/ui` app on Linux today requires manually downloading `wgpu-native v29` and crafting a `BLOOD_CC` Clang wrapper.
 - **Incomplete desktop integration:** `ui.desktop` is currently an `Unsupported` stub on Linux (no file dialogs, notifications, or keychain).
-- **Native package ecosystem gaps:** macOS `.app`/`.dmg` and a fully audited update pipeline remain outside the current scope; Auro-Blood covers Linux `.tar.gz`/`.deb`/`.rpm`/`.pkg.tar.zst`/`.AppImage`/`.flatpak` and Windows `.zip`/self-extracting `setup.exe`/NSIS/MSI.
+- **Native package ecosystem gaps:** macOS `.app`/`.dmg` and an audited cryptographic/TLS foundation for updates remain outside the current scope; Auro-Blood covers Linux `.tar.gz`/`.deb`/`.rpm`/`.pkg.tar.zst`/`.AppImage`/`.flatpak` and Windows `.zip`/self-extracting `setup.exe`/NSIS/MSI, plus signed update feeds and HTTPS update check/download.
 
 Auro-Blood fills that exact gap without forking `pkg/ui`.
 
@@ -74,7 +74,7 @@ Auro-Blood fills that exact gap without forking `pkg/ui`.
 
 ```text
 +-------------------------------------------------------------------+
-|  auro-cli      new · dev · doctor · bundle                        |
+|  auro-cli      new · dev · doctor · bundle · update               |
 +-------------------------------------------------------------------+
 |  auro-core     App contract · Config · Lifecycle · State Snapshot |
 +-----------------------------+-------------------------------------+
@@ -84,6 +84,8 @@ Auro-Blood fills that exact gap without forking `pkg/ui`.
 |  rodata-safe generation map |  Keychain (Linux Secret Service +   |
 |                             |    optional Windows Credential Mgr) |
 |                             |  Single-instance · XDG Autostart    |
+|                             |  AppDirs · dialogs · AppStore       |
+|                             |  Theme/locale · deep links          |
 |                             |  URL & path guards                  |
 +-----------------------------+-------------------------------------+
 |  Upstream Blood stdlib + pkg/ui + ui.app + ui.kit + pkg/watch     |
@@ -114,6 +116,8 @@ blood run auro_cli.main -- doctor
 To distribute a Linux x86_64 GPU app, follow the [GPU bundle guide](docs/reference/platform-support.md#bundle-a-linux-gpu-app). The destination needs the system graphics libraries and driver, but not Blood or a separate wgpu-native install. Add `--deb`, `--rpm`, `--arch-pkg`, `--appimage`, or `--flatpak` to `auro bundle` to also produce installable Debian (`.deb`), RPM (`.rpm`), Arch Linux (`.pkg.tar.zst`), AppImage, or single-file Flatpak packages with `.blake3` sidecars.
 
 On Windows x86_64, see [Windows development and portable ZIPs](docs/reference/platform-support.md#develop-and-bundle-on-windows). Pass `--installer`, `--nsis`, or `--msi` to also build a self-extracting `.exe` setup, NSIS installer, or MSI installer with `.blake3` sidecars; `auro dev --watch` rebuilds and restarts the process instead of reloading it in place.
+
+Add `--emit-update-manifest <latest.json>` (with `--update-url`, optionally `--update-key`/`--update-key-id`/`--update-channel`/`--update-notes`) to `auro bundle` to build or merge a multi-platform update feed; `auro update check <feed> --current <ver> --target <triple>` and `auro update download <feed> --current <ver> --target <triple> --out <dir>` resolve and verify updates over a bounded HTTPS transport. Desktop apps get XDG/AppData `AppDirs`, native `message`/`ask`/`confirm` dialogs, an atomic typed `AppStore`, theme/locale detection, and deep-link handler rendering on both Linux and Windows; plugin RPC and native plugins now have Windows parity (restricted-environment RPC and validated `LoadLibraryW` loading).
 
 ---
 

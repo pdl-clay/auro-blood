@@ -15,7 +15,7 @@
 
 **O modelo de app do Tauri. A UI nativa em GPU do Blood. Hot reload de view de verdade. Zero webview.**
 
-Auro-Blood é um framework de aplicações desktop nativas para a linguagem [Blood](https://blood-lang.org) — projeto irmão do [Auro (Rust + GPUI)](https://github.com/pdl-clay/auro). Ele constrói a camada de aplicação que falta em cima do `pkg/ui` oficial do Blood: hot reload ao vivo no nível da view (`auro dev`), diagnóstico da toolchain GPU (`auro doctor`), pacotes relocáveis para Linux (`auro bundle`), gerenciamento de ciclo de vida e single-instance, snapshots de estado e serviços nativos de desktop onde o `ui.desktop` ainda é incompleto — serviços de desktop no Linux via ferramentas freedesktop (`zenity`, `notify-send`, `xdg-open`), autostart XDG, Secret Service e keychain opcional no Windows Credential Manager, além de guardas estritas de URL e caminho.
+Auro-Blood é um framework de aplicações desktop nativas para a linguagem [Blood](https://blood-lang.org) — projeto irmão do [Auro (Rust + GPUI)](https://github.com/pdl-clay/auro). Ele constrói a camada de aplicação que falta em cima do `pkg/ui` oficial do Blood: hot reload ao vivo no nível da view (`auro dev`), diagnóstico da toolchain GPU (`auro doctor`), pacotes relocáveis para Linux (`auro bundle`), gerenciamento de ciclo de vida e single-instance, snapshots de estado e serviços nativos de desktop onde o `ui.desktop` ainda é incompleto — serviços de desktop no Linux via ferramentas freedesktop (`zenity`, `notify-send`, `xdg-open`), diálogos nativos, `AppDirs` por aplicação (XDG/AppData), `AppStore` atômico, detecção de tema/locale, autostart XDG, registro de handlers de deep link, Secret Service e keychain opcional no Windows Credential Manager, guardas estritas de URL e caminho, e hosts de RPC/loader nativo de plugins no Linux e no Windows.
 
 > [!NOTE]
 > ### 🇧🇷 Projeto Brasileiro de Código Aberto
@@ -35,7 +35,7 @@ Como o próprio Blood está em pré-alpha acelerado (`0.0.x`), o Auro-Blood fixa
 | 1 | Hot Native | **concluída** |
 | 2 | Desktop Parity | **concluída** |
 | 3 | Ship It | **concluída** *(pacotes portáteis para Linux e Windows)* |
-| 4 | Extensible | **concluída** *(fronteiras de plugins Linux, loader nativo, webview opcional)* |
+| 4 | Extensible | **concluída** *(fronteiras de plugins Linux/Windows, loader nativo, webview opcional)* |
 | 5 | 1.0 | planejada |
 
 Roadmap completo e critérios de conclusão: [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md) · [ROADMAP.md](ROADMAP.md).
@@ -49,7 +49,7 @@ O `pkg/ui` do Blood já entrega um renderer acelerado por GPU, widgets (`ui.kit`
 - **Sem servidor `dev` com hot reload pronto:** o Blood fornece `--export-rt`, `--emit dylib`, `std.hot` e `pkg/watch` como primitivas de baixo nível, não como um loop pronto de salvar-e-ver.
 - **Setup manual de GPU no Linux:** compilar um app `pkg/ui` no Linux hoje exige baixar o `wgpu-native v29` manualmente e criar um wrapper `BLOOD_CC` para o Clang.
 - **Integração de desktop incompleta:** o `ui.desktop` hoje é um stub `Unsupported` no Linux (sem diálogos de arquivo, notificações ou keychain).
-- **Lacunas no ecossistema de pacotes nativos:** `.app`/`.dmg` para macOS e um pipeline de atualização totalmente auditado continuam fora do escopo atual; o Auro-Blood cobre Linux `.tar.gz`/`.deb`/`.rpm`/`.pkg.tar.zst`/`.AppImage`/`.flatpak` e Windows `.zip`/`setup.exe` autoextraível/NSIS/MSI.
+- **Lacunas no ecossistema de pacotes nativos:** `.app`/`.dmg` para macOS e uma base criptográfica/TLS auditada para atualizações continuam fora do escopo atual; o Auro-Blood cobre Linux `.tar.gz`/`.deb`/`.rpm`/`.pkg.tar.zst`/`.AppImage`/`.flatpak` e Windows `.zip`/`setup.exe` autoextraível/NSIS/MSI, além de feeds de atualização assinados e verificação/download de atualizações via HTTPS.
 
 O Auro-Blood resolve exatamente essa camada, sem forkear o `pkg/ui`.
 
@@ -74,7 +74,7 @@ O Auro-Blood resolve exatamente essa camada, sem forkear o `pkg/ui`.
 
 ```text
 +-------------------------------------------------------------------+
-|  auro-cli      new · dev · doctor · bundle                        |
+|  auro-cli      new · dev · doctor · bundle · update               |
 +-------------------------------------------------------------------+
 |  auro-core     Contrato App · Config · Lifecycle · State Snapshot |
 +-----------------------------+-------------------------------------+
@@ -84,6 +84,8 @@ O Auro-Blood resolve exatamente essa camada, sem forkear o `pkg/ui`.
 |  Mapa de gerações (rodata)  |  Keychain (Linux Secret Service +   |
 |                             |    Windows Credential Mgr opcional) |
 |                             |  Single-instance · Autostart XDG    |
+|                             |  AppDirs · diálogos · AppStore      |
+|                             |  Tema/locale · deep links           |
 |                             |  Guardas de URL e caminho           |
 +-----------------------------+-------------------------------------+
 |  Blood stdlib + pkg/ui + ui.app + ui.kit + pkg/watch (upstream)   |
@@ -114,6 +116,8 @@ blood run auro_cli.main -- doctor
 Para distribuir um app GPU no Linux x86_64, siga o [guia de empacotamento GPU](docs/reference/platform-support.md#bundle-a-linux-gpu-app). O destino precisa das bibliotecas gráficas e do driver do sistema, mas não do Blood nem de uma instalação separada do wgpu-native. Adicione `--deb`, `--rpm`, `--arch-pkg`, `--appimage` ou `--flatpak` ao `auro bundle` para também gerar pacotes instaláveis Debian (`.deb`), RPM (`.rpm`), Arch Linux (`.pkg.tar.zst`), AppImage ou Flatpak em arquivo único com sidecars `.blake3`.
 
 No Windows x86_64, veja [desenvolvimento e ZIPs portáteis](docs/reference/platform-support.md#develop-and-bundle-on-windows). Passe `--installer`, `--nsis` ou `--msi` para também gerar um instalador `.exe` autoextraível, instalador NSIS ou instalador MSI com sidecars `.blake3`; o `auro dev --watch` recompila e reinicia o processo em vez de recarregá-lo no mesmo processo.
+
+Adicione `--emit-update-manifest <latest.json>` (com `--update-url`, opcionalmente `--update-key`/`--update-key-id`/`--update-channel`/`--update-notes`) ao `auro bundle` para construir ou mesclar um feed de atualização multiplataforma; `auro update check <feed> --current <ver> --target <triple>` e `auro update download <feed> --current <ver> --target <triple> --out <dir>` resolvem e verificam atualizações por um transporte HTTPS limitado. Apps desktop ganham `AppDirs` XDG/AppData, diálogos nativos `message`/`ask`/`confirm`, `AppStore` tipado e atômico, detecção de tema/locale e renderização de handlers de deep link no Linux e no Windows; plugins RPC e nativos agora têm paridade no Windows (RPC com ambiente restrito e carregamento `LoadLibraryW` validado).
 
 ---
 

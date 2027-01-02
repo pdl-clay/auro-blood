@@ -58,13 +58,15 @@ Limits: the Linux path is a reference integration, not a full sandbox security a
 
 ## Updater security boundary (`auro-update`)
 
-`auro-update` treats release manifests, update feeds, artifacts, and on-disk install state as untrusted input. It never performs network transfers, redirects, or archive extraction: callers supply local manifest/signature/payload bytes or a local artifact path, and the package verifies and stages them.
+`auro-update` treats release manifests, update feeds, artifacts, and on-disk install state as untrusted input. The package itself grants no `.Net` or `.Process`: network access is a caller-provided `UpdateTransport` service seam (the CLI supplies a `curl`/`curl.exe` transport restricted to HTTPS), and archive extraction is a pure-Blood routine in the package. The package verifies and stages manifests and artifacts, checks/downloads updates through the transport seam, and extracts ZIPs safely.
 
 **Trust model.**
 
 - **Detached Ed25519 over exact manifest bytes.** `verify_release_manifest` requires a 128-character lowercase hex signature decoding to 64 bytes and verifies it over the **exact raw manifest bytes before any JSON parsing**; malformed UTF-8/JSON or schema violations fail closed. The manifest must use schema version `1`, app name `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`, a SemVer version, `linux-x86_64`/`windows-x86_64` target, `signature_algorithm == "ed25519"`, `1..=16` uniquely named artifacts with ASCII-safe names (no leading `.`/`-`, no `..`, <=128 bytes), lowercase 64-hex BLAKE3 digests, and `1..=256 MiB` sizes.
 - **Key rotation.** `verify_release_manifest_with_keyring` resolves the caller-supplied `key_id` against `TrustedKey[]` and fails closed with `UnknownKeyId` when absent (including revoked or old rings); a matching id with the wrong key yields `SignatureInvalid`. The keyring is trusted caller configuration; duplicate ids resolve to the first entry.
-- **HTTPS-only feed/artifact URLs.** `UpdateFeed` validation requires `schema_version == 1`, channel `stable`/`beta`/`nightly`, validated `key_id`/`pub_date`/bounded `notes`, `1..=16` unique targets, and `https://` artifact URLs (<=2048 bytes, no controls or spaces); non-HTTPS URLs fail with `InvalidUrl`. This is syntactic URL validation only: `auro-update` does not fetch URLs or follow redirects, so a future fetcher must enforce TLS and refuse HTTPS→HTTP redirect downgrades.
+- **HTTPS-only feed/artifact URLs.** `UpdateFeed` validation requires `schema_version == 1`, channel `stable`/`beta`/`nightly`, validated `key_id`/`pub_date`/bounded `notes`, `1..=16` unique targets, and `https://` artifact URLs (<=2048 bytes, no controls or spaces); non-HTTPS URLs fail with `InvalidUrl`. Transport implementations must enforce HTTPS; the CLI `curl` transport pins `--proto =https --proto-redir =https`, bounds file size and time, and never follows HTTPS→HTTP downgrades.
+- **Bounded transport and verified download.** `check_remote_update` fetches `latest.json` through `UpdateTransport` with a byte cap and validates the feed; `download_and_verify_update` downloads the selected artifact into the destination directory with a byte cap, then checks exact size, BLAKE3 digest, and the detached Ed25519 artifact signature through the keyring before publishing the final path atomically.
+- **Safe ZIP extraction.** `extract_zip_safe` validates every entry path (rejecting absolute, drive-letter/ADS colon, backslash-escape, and `.`/`..` traversal components), entry type (no symlinks), supported methods (STORE/raw DEFLATE), per-entry and aggregate uncompressed sizes, entry count, and CRC32, bounding DEFLATE expansion before writing under `dest_dir`.
 - **BLAKE3 digest + exact byte size before staging.** `verify_artifact_bytes`/`verify_artifact_fields` check exact byte length (`ArtifactSizeMismatch`) and compare BLAKE3 digests constant-time with `std.crypto.ct_eq_fixed` (`ArtifactDigestMismatch`) before any staging. Manifest, signature, state, and artifact reads use `std.sys.Fs.read_regular_bounded_nofollow` with byte caps (64 KiB manifest/state, 256 MiB artifact) to reject symlinks and unbounded reads.
 - **Atomic staging, pointer switch, and rollback.** `install_release` verifies signature, artifact-name membership, size, and digest, blocks downgrades by SemVer precedence (`DowngradeBlocked` for lower; `AlreadyCurrent` for equal), rejects app/target drift (`AppMismatch`/`TargetMismatch`), writes `<root>/versions/.stage-<version>` (manifest, signature, artifact), renames it to `<root>/versions/<version>`, and commits the `<root>/state.json` active pointer with `std.sys.Fs.write_atomic`. Staging failure cleans the stage directory and leaves prior state untouched; a failed state write removes the new version directory. `rollback_release` re-verifies the retained version directory's recorded manifest hash, schema, version match, and artifact size/digest (digests come from `state.json`; rollback takes no key and does not re-run Ed25519 verification), then atomically rewrites the active pointer—callers should run `verify_installed_release` after rollback. `verify_installed_release` re-verifies the active manifest signature, recorded manifest digest, artifact size/digest, and state consistency.
 
@@ -79,9 +81,11 @@ Limits: the Linux path is a reference integration, not a full sandbox security a
 | Unknown/revoked key ID or wrong key | `verify_release_manifest_with_keyring` fails closed with `UnknownKeyId`; matching id with wrong key gives `SignatureInvalid`; 64-lowercase-hex key parsing | `REG-077`, `REG-090`, `REG-093` |
 | Truncated, extended, or modified artifact | Exact size check (`ArtifactSizeMismatch`) + constant-time BLAKE3 (`ArtifactDigestMismatch`) before staging; bounded nofollow read; `verify_installed_release` re-checks | `REG-077`, `REG-079`, `REG-080`, `REG-091` |
 | Path traversal in artifact name, version, or install root | Manifest artifact names reject `.`/`-` prefixes, `..`, and out-of-set bytes; app/version/target/state validated before path joins; corrupt state fails closed; root rejects empty/control bytes | `REG-077`, `REG-079`, `REG-091` |
-| Non-HTTPS URL / redirect downgrade | Feed platform URLs require `https://`, <=2048 bytes, no controls/spaces (`InvalidUrl` on render/parse/select). Redirect/TLS enforcement is **not implemented** (no network code in this package) and remains a fetcher responsibility | `REG-090` |
+| Non-HTTPS URL / redirect downgrade | Feed platform URLs require `https://`, <=2048 bytes, no controls/spaces (`InvalidUrl` on render/parse/select). Live CLI `curl` transport enforces `--proto =https --proto-redir =https`; any custom transport must enforce HTTPS and refuse downgrade redirects | `REG-090`, `REG-110`, `REG-114` |
+| Oversized or unverified download | Transport byte caps; downloaded artifact checked for exact size, BLAKE3, and Ed25519 signature before atomic publish | `REG-110`, `REG-114` |
+| Malicious archive (Zip Slip, symlink, bomb, bad CRC) | `extract_zip_safe` rejects absolute/drive/ADS/traversal paths, symlinks, unsupported methods, oversized/too-many entries, CRC mismatches, and bounds DEFLATE expansion | `REG-111` |
 
-Residual limits: `latest.json` itself has no detached signature verified by this package (per-platform `signature`/`key_id`/`blake3`/`size` are validated as data; callers must verify the fetched manifest/signature with `verify_release_manifest`/`verify_release_manifest_with_keyring`); no network fetch, redirect policy, archive extraction, revocation list, expiry, or concurrent-install lock; staging/state atomicity relies on `std.sys.Fs.rename`/`write_atomic` and the filesystem rather than fsync or power-loss guarantees; the install root is assumed owned and writable only by the local user. `REG-077`–`REG-080`, `REG-081`, `REG-082`, `REG-090`, `REG-091`, `REG-093`, and `scripts/test-windows.ps1` cover the library and CLI flows.
+Residual limits: `latest.json` itself has no detached signature verified by this package (per-platform `signature`/`key_id`/`blake3`/`size` are validated as data; callers must verify the fetched manifest/signature with `verify_release_manifest`/`verify_release_manifest_with_keyring`); the package grants no network capability itself and relies on the CLI `curl` transport or a caller-supplied `UpdateTransport`; no revocation list, expiry, or concurrent-install lock; staging/state atomicity relies on `std.sys.Fs.rename`/`write_atomic` and the filesystem rather than fsync or power-loss guarantees; the install root is assumed owned and writable only by the local user. `REG-077`–`REG-080`, `REG-081`, `REG-082`, `REG-090`, `REG-091`, `REG-093`, `REG-110`–`REG-114`, and `scripts/test-windows.ps1` cover the library and CLI flows.
 
 ## Bundle packaging tool boundaries
 
@@ -89,7 +93,7 @@ Residual limits: `latest.json` itself has no detached signature verified by this
 
 ## GPU SDK download
 
-`auro doctor --setup-gpu` downloads the pinned wgpu-native release over HTTPS and verifies its fixed SHA-256 before extracting with `unzip`. The `auro-update` package does not perform network downloads; its verification and rollback flow is described above.
+`auro doctor --setup-gpu` downloads the pinned wgpu-native release over HTTPS and verifies its fixed SHA-256 before extracting with `unzip`. `auro-update` performs network access only through a caller-provided `UpdateTransport` (the CLI supplies a bounded HTTPS `curl` transport); its verification, download, and safe extraction flow is described above.
 
 ## Verification
 
@@ -135,6 +139,16 @@ Residual limits: `latest.json` itself has no detached signature verified by this
 - `blood test -k REG-095`
 - `blood test -k REG-096`
 - `blood test -k REG-097`
+- `blood test -k REG-102`
+- `blood test -k REG-103`
+- `blood test -k REG-104`
+- `blood test -k REG-105`
+- `blood test -k REG-106`
+- `blood test -k REG-110`
+- `blood test -k REG-111`
+- `blood test -k REG-112`
+- `blood test -k REG-113`
+- `blood test -k REG-114`
 - `scripts/test-windows.ps1` (`REG-098`, `REG-099`)
 - `scripts/test-bundle.sh`
 - `scripts/test-windows.ps1` (`REG-082`)
