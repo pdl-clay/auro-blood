@@ -46,6 +46,27 @@ fi
 export PATH="$HOME/.blood/bin:$PATH"
 cd "$ROOT"
 
+missing=0
+for tool in blood xvfb-run xauth xdotool; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "error: missing prerequisite '$tool'; install it before running scripts/test-gpu-bundle.sh" >&2
+        missing=1
+    fi
+done
+wgpu_headers_ready=0
+for header_dir in /usr/local/include/webgpu /usr/include/webgpu; do
+    if [[ -f "$header_dir/webgpu.h" && -s "$header_dir/webgpu.h" && -f "$header_dir/wgpu.h" && -s "$header_dir/wgpu.h" ]]; then
+        wgpu_headers_ready=1
+    fi
+done
+if [[ "$wgpu_headers_ready" -eq 0 ]]; then
+    echo "error: wgpu-native system headers missing; install webgpu.h and wgpu.h into /usr/local/include/webgpu (or /usr/include/webgpu). Run 'blood run auro_cli.main -- doctor' for details." >&2
+    missing=1
+fi
+if [[ "$missing" -ne 0 ]]; then
+    exit 1
+fi
+
 mkdir -p "$WORK/plain"
 cat > "$WORK/plain/package.blood" <<'EOF'
 Package { name: "plain", entry: "plain.main" }
@@ -59,7 +80,10 @@ if ERROR=$(blood run auro_cli.main -- bundle "$WORK/plain" \
     echo 'REG-026: a binary without a renderer must not produce a GPU archive' >&2
     exit 1
 fi
-printf '%s\n' "$ERROR" | grep -F 'binary does not link libwgpu_native.so'
+if ! grep -Fq 'binary does not link libwgpu_native.so' <<<"$ERROR"; then
+    printf 'REG-026: unexpected --wgpu bundle error:\n%s\n' "$ERROR" >&2
+    exit 1
+fi
 test ! -e "$WORK/plain-output/plain.AppDir"
 
 # Reuse the pinned UI dependencies of the hot-window example without its dylib host.

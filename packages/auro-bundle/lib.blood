@@ -323,6 +323,15 @@ pub fn stage_appdir(
     }
 
     let appdir = std.path.join(out_dir, "${spec.app_name}.AppDir")
+    let appdir_exists = std.sys.Fs.exists(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    if appdir_exists {
+        let info = std.sys.Fs.stat(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+        if info.kind is .Dir {
+            std.sys.Fs.remove_tree(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+        } else {
+            std.sys.Fs.remove(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+        }
+    }
     let bin_dir = std.path.join(appdir, "usr/bin")
     std.sys.Fs.make_dir_all(bin_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
 
@@ -448,7 +457,7 @@ fn build_linux_bundle_stage(
         ..std.sys.command("env")
     }
     let _ = std.sys.Process.run(build_cmd) catch {
-        std.sys.IoError { .. } => return .Err(.BuildFailed { detail: "" })
+        std.sys.IoError { .. } => return .Err(.BuildFailed { detail: "could not start blood build; check that the project directory exists and blood is on PATH" })
         std.sys.Nonzero { output } => return .Err(.BuildFailed { detail: output.stderr })
     }
 

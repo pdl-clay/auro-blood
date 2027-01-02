@@ -58,6 +58,7 @@ Generic code indexers (`prowl`, `spannercg`) do not index `.blood` files yet. **
 
 ## Hard Engineering Invariants
 
+0. **Linux and Windows have equal first-class priority.** Stabilize both Linux (`x86_64`) and Windows (`x86_64`) equally before prioritizing other platforms. Never treat Windows as a secondary or best-effort target: every feature, bugfix, CLI behavior, path/filesystem/process change, and release gate must be designed and verified for both Linux and Windows (including running `blood test --guard` and `scripts/test-windows.ps1` on Windows / WinBoat VM when available).
 1. **Never fork `pkg/ui` or `std`.** Keep the adapter boundary thin so `0.0.x` Blood upgrades stay cheap.
 2. **Never `dlclose` old guest `.so`/`.dylib` generations during a dev session.** Unloading unmaps `.rodata` and invalidates static `str` slices stored in host-owned state. `auro_hot.GenerationTable` retains all loaded handles until host exit.
 3. **Decouple staging from promotion (`stage_load` → ABI probe → `commit_active`).** Never promote a newly `dlopen`'d handle to `active_handle` before `std.hot.try_with_box_mut` succeeds.
@@ -113,3 +114,14 @@ blood test --asan
 ```
 
 For Linux GPU bundle changes, also run `./scripts/test-gpu-bundle.sh` with the [builder SDK and system headers](docs/reference/platform-support.md#bundle-a-linux-gpu-app), Xvfb, xauth, xdotool, and a Vulkan driver. Run the target-side check on a clean Linux guest before publishing a Linux preview.
+
+**Windows parity gate (equal priority with Linux):** on Windows (or the local WinBoat Windows 11 VM), run:
+
+```powershell
+blood check
+blood lint
+blood test --guard
+blood test --release --guard --seeds 0:64
+blood build auro_cli.main -o auro.exe
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows.ps1 -Auro .\auro.exe
+```

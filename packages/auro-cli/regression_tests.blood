@@ -382,3 +382,95 @@ test "REG-056: bundle error reporting escapes inspect and archive diagnostics" {
         assert !diagnostics.contains(env_marked_text("", 0x202eu32, ""))
     }
 }
+
+// REG-057: `auro new` refuses non-empty directories before writing or clobbering files.
+test "REG-057: scaffold_project refuses non-empty directory without clobbering files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/existing/view")?
+        std.sys.write_text("/existing/view/lib.blood", "// user sentinel\n")?
+        std.sys.write_text("/existing/user.txt", "keep\n")?
+        assert scaffold_project("/existing") is .Err(.AlreadyExists)
+        assert std.sys.Fs.read_text("/existing/view/lib.blood")? == "// user sentinel\n"
+        assert std.sys.Fs.read_text("/existing/user.txt")? == "keep\n"
+        assert !std.sys.Fs.exists("/existing/workspace.blood")?
+        assert !std.sys.Fs.exists("/existing/host/main.blood")?
+
+        std.sys.Fs.make_dir_all("/empty-dir")?
+        assert scaffold_project("/empty-dir") is .Ok(())
+        assert std.sys.Fs.exists("/empty-dir/workspace.blood")?
+        assert scaffold_project("/fresh-dir") is .Ok(())
+        assert std.sys.Fs.exists("/fresh-dir/workspace.blood")?
+    }
+}
+
+// REG-058: `new` and `dev` reject option-like directory arguments.
+test "REG-058: parse_command rejects dash-prefixed new and dev directory arguments" {
+    assert parse_command(["new", "--bogus"]) is .Unknown { .. }
+    assert parse_command(["new", "-x"]) is .Unknown { .. }
+    assert parse_command(["dev", "--bogus"]) is .Unknown { .. }
+    assert parse_command(["dev", "-x"]) is .Unknown { .. }
+    assert parse_command(["dev", "--bogus", "--watch"]) is .Unknown { .. }
+    assert parse_command(["dev", "--watch"]) == .Dev { dir: ".", watch_mode: true }
+    assert parse_command(["dev", "-w"]) == .Dev { dir: ".", watch_mode: true }
+    assert parse_command(["dev", "demo", "--watch"]) == .Dev { dir: "demo", watch_mode: true }
+    assert parse_command(["dev", "demo", "-w"]) == .Dev { dir: "demo", watch_mode: true }
+}
+
+// REG-060: `auro bundle` rejects a missing project directory without creating out_dir.
+test "REG-060: run_bundle rejects nonexistent project directory before creating output" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        let req = BundleCliRequest {
+            dir: "/missing-project"
+            entry: "host.main"
+            app_name: "demo"
+            app_version: auro_core.AURO_VERSION
+            out_dir: "/dist"
+            include_wgpu: false
+            include_deb: false
+        }
+        assert run_bundle(move req, .Linux) == 1u8
+        let diagnostics = std.sys.Stdio.Capture.stderr_text()?
+        assert diagnostics.contains("error: project directory '/missing-project' does not exist\n")
+        assert !std.sys.Fs.exists("/dist")?
+    }
+}
+
+// REG-061: doctor resolves the managed wgpu-native cache from XDG_CACHE_HOME before HOME.
+test "REG-061: doctor uses XDG_CACHE_HOME for managed wgpu-native cache" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("HOME", "/home-builder")
+        std.sys.Env.Test.set("XDG_CACHE_HOME", "/xdg-cache")
+        std.sys.Fs.make_dir_all("/xdg-cache/auro/wgpu-native/lib")?
+        std.sys.write_text("/xdg-cache/auro/wgpu-native/lib/libwgpu_native.so", "wgpu library")?
+        std.sys.Fs.make_dir_all("/usr/local/include/webgpu")?
+        std.sys.write_text("/usr/local/include/webgpu/webgpu.h", "header")?
+        std.sys.write_text("/usr/local/include/webgpu/wgpu.h", "header")?
+        run_doctor()?
+        let report = std.sys.Stdio.Capture.stdout_text()?
+        assert report.contains("managed wgpu-native (v29.0.1.1): ready for bundling")
+        assert !report.contains("library missing")
+    }
+}
+
+// REG-062: doctor warns when BLOOD_CC points to a missing or non-regular path.
+test "REG-062: doctor warns on missing BLOOD_CC path without altering its line" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("HOME", "/home-builder")
+        std.sys.Env.Test.set("BLOOD_CC", "/missing/compiler")
+        run_doctor()?
+        let report = std.sys.Stdio.Capture.stdout_text()?
+        assert report.contains("  BLOOD_CC: /missing/compiler\n")
+        assert report.contains("  warning: BLOOD_CC path does not exist or is not a regular file\n")
+    }
+}
+
+// REG-063: doctor --setup-gpu rejects Windows before touching the cache.
+test "REG-063: run_doctor_setup_gpu_for rejects Windows with Linux-only error" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("HOME", "/home-builder")
+        assert run_doctor_setup_gpu_for(.Windows) == 1u8
+        let diagnostics = std.sys.Stdio.Capture.stderr_text()?
+        assert diagnostics.contains("error: doctor --setup-gpu is Linux-only\n")
+        assert !std.sys.Fs.exists("/home-builder/.cache/auro/wgpu-native/bin/wgpu-clang")?
+    }
+}

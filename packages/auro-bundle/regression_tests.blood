@@ -300,3 +300,20 @@ test "REG-055: build_linux_bundle removes its staging directory on failure" {
         assert !std.sys.Fs.exists("/dist/.auro-bundle-stage")?
     }
 }
+
+// REG-059: stage_appdir removes stale files from a pre-existing AppDir before staging.
+test "REG-059: stage_appdir removes stale files from an existing AppDir" {
+    provide { std.sys.MemFs } {
+        let spec = base_spec()
+        std.sys.Fs.make_dir_all("/dist/demo-app.AppDir/usr/lib")?
+        std.sys.write_text("/dist/demo-app.AppDir/usr/lib/stale.txt", "stale\n")?
+        std.sys.write_text("/dist/demo-app.AppDir/old.desktop", "stale\n")?
+        let fake_bin: Vec<u8> = [0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8]
+        let res = stage_appdir(spec, "/dist", fake_bin, .None)
+        assert res is .Ok(_)
+        assert !std.sys.Fs.exists("/dist/demo-app.AppDir/usr/lib/stale.txt")?
+        assert !std.sys.Fs.exists("/dist/demo-app.AppDir/old.desktop")?
+        assert std.sys.Fs.exists("/dist/demo-app.AppDir/AppRun")?
+        assert std.sys.Fs.exists("/dist/demo-app.AppDir/usr/bin/demo-app")?
+    }
+}

@@ -25,7 +25,7 @@ pub fn parse_command(args: [str]) -> Command {
     }
     match args[0] {
         "new" => {
-            if args.len() == 2 && !args[1].is_empty() {
+            if args.len() == 2 && !args[1].is_empty() && !args[1].starts_with("-") {
                 .New { dir: args[1].clone() }
             } else {
                 .Unknown { arg: "new (expected: new <dir>)" }
@@ -37,12 +37,12 @@ pub fn parse_command(args: [str]) -> Command {
             } else if args.len() == 2 {
                 if args[1] == "--watch" || args[1] == "-w" {
                     .Dev { dir: ".", watch_mode: true }
-                } else if !args[1].is_empty() {
+                } else if !args[1].is_empty() && !args[1].starts_with("-") {
                     .Dev { dir: args[1].clone(), watch_mode: false }
                 } else {
                     .Unknown { arg: "dev (expected: dev [dir] [--watch])" }
                 }
-            } else if args.len() == 3 && !args[1].is_empty() && (args[2] == "--watch" || args[2] == "-w") {
+            } else if args.len() == 3 && !args[1].is_empty() && !args[1].starts_with("-") && (args[2] == "--watch" || args[2] == "-w") {
                 .Dev { dir: args[1].clone(), watch_mode: true }
             } else {
                 .Unknown { arg: "dev (expected: dev [dir] [--watch])" }
@@ -440,9 +440,12 @@ pub fn scaffold_project(dir: str) -> Result<(), ScaffoldError> needs { std.sys.F
 
 fn scaffold_for(dir: str, platform: std.os.Os) -> Result<(), ScaffoldError> needs { std.sys.Fs } {
     let ws_path = std.path.join(dir, "workspace.blood")
-    let already_exists = std.sys.Fs.exists(ws_path) catch { std.sys.IoError { .. } => false }
-    if already_exists {
-        return .Err(.AlreadyExists)
+    let dir_exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if dir_exists {
+        let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+        if entries.len() > 0u64 {
+            return .Err(.AlreadyExists)
+        }
     }
 
     std.sys.Fs.make_dir_all(std.path.join(dir, "shared")) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
@@ -665,16 +668,28 @@ const WGPU_VERSION: str = "v29.0.1.1"
 const WGPU_LINUX_X64_URL: str = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip"
 const WGPU_LINUX_X64_SHA256: str = "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a"
 
-fn default_wgpu_prefix() -> Option<str> needs { std.sys.Env } {
+fn home_wgpu_prefix() -> Option<str> needs { std.sys.Env } {
     match std.sys.Env.var("HOME") {
         .Some(home) => if home.is_empty() { .None } else { .Some(std.path.join(home, ".cache/auro/wgpu-native")) }
         .None => .None
     }
 }
 
+fn default_wgpu_prefix() -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var("XDG_CACHE_HOME") {
+        .Some(xdg) => if xdg.is_empty() { home_wgpu_prefix() } else { .Some(std.path.join(xdg, "auro/wgpu-native")) }
+        .None => home_wgpu_prefix()
+    }
+}
+
 fn has_sdk_file(path: str) -> bool needs { std.sys.Fs } {
     let info = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
     info.kind is .File && info.len > 0u64
+}
+
+fn is_regular_file(path: str) -> bool needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    info.kind is .File
 }
 
 fn wgpu_library_ready(prefix: str) -> bool needs { std.sys.Fs } {
@@ -698,6 +713,14 @@ fn run_doctor() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys
     std.sys.Stdio.write_out("Auro-Blood Doctor (v${auro_core.AURO_VERSION})\n")?
     std.sys.Stdio.write_out("  pinned Blood toolchain: ${auro_core.BLOOD_PIN}\n")?
     std.sys.Stdio.write_out(format_env_status("BLOOD_CC", std.sys.Env.var("BLOOD_CC")))?
+    match std.sys.Env.var("BLOOD_CC") {
+        .Some(value) => {
+            if !is_regular_file(value) {
+                std.sys.Stdio.write_out("  warning: BLOOD_CC path does not exist or is not a regular file\n")?
+            }
+        }
+        .None => {}
+    }
     std.sys.Stdio.write_out(format_env_status("WAYLAND_DISPLAY", std.sys.Env.var("WAYLAND_DISPLAY")))?
     std.sys.Stdio.write_out(format_env_status("DISPLAY", std.sys.Env.var("DISPLAY")))?
     match default_wgpu_prefix() {
@@ -720,6 +743,14 @@ fn run_doctor() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys
             std.sys.Stdio.write_out("\nNote: On Linux, GPU windows require Clang 19+, Vulkan, wgpu-native v29, and a BLOOD_CC wrapper.\n")?
         }
     }
+}
+
+fn run_doctor_setup_gpu_for(platform: std.os.Os) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if platform is .Windows {
+        std.sys.Stdio.eprintln("error: doctor --setup-gpu is Linux-only")
+        return 1u8
+    }
+    run_doctor_setup_gpu()
 }
 
 fn run_doctor_setup_gpu() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
@@ -931,6 +962,14 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
     } else {
         .None
     }
+    let dir_info = std.sys.Fs.stat(req.dir) catch { std.sys.IoError { .. } => {
+        std.sys.Stdio.eprintln(escape_env_value("error: project directory '${req.dir}' does not exist"))
+        return 1u8
+    } }
+    if !(dir_info.kind is .Dir) {
+        std.sys.Stdio.eprintln(escape_env_value("error: project directory '${req.dir}' does not exist"))
+        return 1u8
+    }
     let deb_out_dir = req.out_dir.clone()
     let result = if windows {
         auro_bundle.build_windows_bundle(req.dir, req.out_dir, spec)
@@ -1021,7 +1060,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
                     0u8
                 }
                 .Err(.AlreadyExists) => {
-                    std.sys.Stdio.eprintln("error: '${escape_env_value(dir)}/workspace.blood' already exists; refusing to overwrite")
+                    std.sys.Stdio.eprintln("error: '${escape_env_value(dir)}' is not empty; refusing to overwrite")
                     1u8
                 }
                 .Err(.IoFailed) => {
@@ -1045,7 +1084,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
         }
         .Doctor { setup_gpu } => {
             if setup_gpu {
-                run_doctor_setup_gpu()
+                run_doctor_setup_gpu_for(std.os.target())
             } else {
                 run_doctor() catch { err => {
                     std.sys.Stdio.eprintln(escape_env_value("error: failed to write doctor output: ${err}"))
