@@ -90,6 +90,49 @@ try {
     if (Test-Path -LiteralPath (Join-Path $installDir 'bundle-manifest.json')) { throw 'Installed bundle manifest was not removed' }
     Write-Host 'PASS: REG-089 Windows --installer verifies, installs, runs standalone, and uninstalls'
 
+    $env:PATH = $originalPath
+    & $Auro bundle demo --entry host.main --name demo --app-version 2.4.1 --out dist-nsis --nsis
+    if ($LASTEXITCODE -ne 0) { throw 'Windows NSIS bundle failed' }
+    $nsisInstaller = Join-Path $work 'dist-nsis/demo-2.4.1-windows-x86_64-nsis-setup.exe'
+    if (-not (Test-Path -LiteralPath $nsisInstaller)) { throw 'NSIS installer missing' }
+    $nsisChecksum = Get-Content -LiteralPath "$nsisInstaller.blake3" -Raw
+    if ($nsisChecksum -notmatch '^[a-f0-9]{64}  demo-2\.4\.1-windows-x86_64-nsis-setup\.exe\s*$') { throw 'Wrong NSIS sidecar' }
+    $nsisDir = Join-Path $work 'nsis-install'
+    $nsisProc = Start-Process -FilePath $nsisInstaller -ArgumentList "/S /D=$nsisDir" -PassThru -Wait
+    if ($nsisProc.ExitCode -ne 0) { throw "NSIS silent install failed: $($nsisProc.ExitCode)" }
+    if (-not (Test-Path -LiteralPath (Join-Path $nsisDir 'demo.exe'))) { throw 'NSIS installed demo.exe missing' }
+    $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+    if (Get-Command blood -ErrorAction SilentlyContinue) { throw 'Blood is on the clean runtime PATH' }
+    $nsisOutput = & (Join-Path $nsisDir 'demo.exe')
+    if ($LASTEXITCODE -ne 0 -or ($nsisOutput -join "`n") -notmatch 'count=1 label=v2') { throw 'NSIS installed Windows executable failed' }
+    $nsisUninstaller = Join-Path $nsisDir 'Uninstall.exe'
+    $nsisUninstallProc = Start-Process -FilePath $nsisUninstaller -ArgumentList '/S' -PassThru -Wait
+    if ($nsisUninstallProc.ExitCode -ne 0) { throw "NSIS silent uninstall failed: $($nsisUninstallProc.ExitCode)" }
+    if (Test-Path -LiteralPath (Join-Path $nsisDir 'demo.exe')) { throw 'NSIS uninstall did not remove demo.exe' }
+    $env:PATH = $originalPath
+    Write-Host 'PASS: REG-098 Windows --nsis builds, installs silently, runs standalone, and uninstalls'
+
+    & $Auro bundle demo --entry host.main --name demo --app-version 2.4.1 --out dist-msi --msi
+    if ($LASTEXITCODE -ne 0) { throw 'Windows MSI bundle failed' }
+    $msi = Join-Path $work 'dist-msi/demo-2.4.1-windows-x86_64.msi'
+    if (-not (Test-Path -LiteralPath $msi)) { throw 'MSI installer missing' }
+    $msiChecksum = Get-Content -LiteralPath "$msi.blake3" -Raw
+    if ($msiChecksum -notmatch '^[a-f0-9]{64}  demo-2\.4\.1-windows-x86_64\.msi\s*$') { throw 'Wrong MSI sidecar' }
+    $msiInstallProc = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/i `"$msi`" /qn /norestart" -PassThru -Wait
+    if ($msiInstallProc.ExitCode -ne 0) { throw "MSI silent install failed: $($msiInstallProc.ExitCode)" }
+    $msiExe = Join-Path $env:LOCALAPPDATA 'demo\demo.exe'
+    if (-not (Test-Path -LiteralPath $msiExe)) { throw 'MSI installed demo.exe missing' }
+    $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+    if (Get-Command blood -ErrorAction SilentlyContinue) { throw 'Blood is on the clean runtime PATH' }
+    $msiOutput = & $msiExe
+    if ($LASTEXITCODE -ne 0 -or ($msiOutput -join "`n") -notmatch 'count=1 label=v2') { throw 'MSI installed Windows executable failed' }
+    $env:PATH = $originalPath
+    $msiUninstallProc = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/x `"$msi`" /qn /norestart" -PassThru -Wait
+    if ($msiUninstallProc.ExitCode -ne 0) { throw "MSI silent uninstall failed: $($msiUninstallProc.ExitCode)" }
+    if (Test-Path -LiteralPath $msiExe) { throw 'MSI uninstall did not remove demo.exe' }
+    Write-Host 'PASS: REG-099 Windows --msi builds, installs per-user, runs standalone, and uninstalls'
+
+    $env:PATH = $originalPath
     $updateFixtures = Join-Path $PSScriptRoot 'fixtures/update'
     $pubkey = (Get-Content -LiteralPath (Join-Path $updateFixtures 'pubkey.hex') -Raw).Trim()
     $manifest1 = Join-Path $updateFixtures 'manifest-1.0.0.json'

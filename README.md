@@ -49,7 +49,7 @@ Blood's `pkg/ui` already gives us a fast GPU-accelerated renderer, widgets (`ui.
 - **No `dev` server with live UI hot reload:** Blood provides `--export-rt`, `--emit dylib`, `std.hot`, and `pkg/watch` as low-level primitives, not a turnkey edit-to-see loop.
 - **Manual Linux GPU setup:** Building a `pkg/ui` app on Linux today requires manually downloading `wgpu-native v29` and crafting a `BLOOD_CC` Clang wrapper.
 - **Incomplete desktop integration:** `ui.desktop` is currently an `Unsupported` stub on Linux (no file dialogs, notifications, or keychain).
-- **Native package ecosystem gaps:** AppImage, macOS `.app`/`.dmg`, MSI/NSIS installers, and a fully audited update pipeline remain outside the current scope; Auro-Blood covers Linux `.tar.gz`/`.deb`/`.rpm`/`.pkg.tar.zst` and Windows `.zip`/self-extracting `setup.exe`.
+- **Native package ecosystem gaps:** macOS `.app`/`.dmg` and a fully audited update pipeline remain outside the current scope; Auro-Blood covers Linux `.tar.gz`/`.deb`/`.rpm`/`.pkg.tar.zst`/`.AppImage` and Windows `.zip`/self-extracting `setup.exe`/NSIS/MSI.
 
 Auro-Blood fills that exact gap without forking `pkg/ui`.
 
@@ -111,9 +111,9 @@ blood lint
 blood run auro_cli.main -- doctor
 ```
 
-To distribute a Linux x86_64 GPU app, follow the [GPU bundle guide](docs/reference/platform-support.md#bundle-a-linux-gpu-app). The destination needs the system graphics libraries and driver, but not Blood or a separate wgpu-native install. Add `--deb`, `--rpm`, or `--arch-pkg` to `auro bundle` to also produce installable Debian (`.deb`), RPM (`.rpm`), or Arch Linux (`.pkg.tar.zst`) packages with `.blake3` sidecars.
+To distribute a Linux x86_64 GPU app, follow the [GPU bundle guide](docs/reference/platform-support.md#bundle-a-linux-gpu-app). The destination needs the system graphics libraries and driver, but not Blood or a separate wgpu-native install. Add `--deb`, `--rpm`, `--arch-pkg`, or `--appimage` to `auro bundle` to also produce installable Debian (`.deb`), RPM (`.rpm`), Arch Linux (`.pkg.tar.zst`), or AppImage packages with `.blake3` sidecars.
 
-On Windows x86_64, see [Windows development and portable ZIPs](docs/reference/platform-support.md#develop-and-bundle-on-windows). Pass `--installer` to also build a self-extracting `.exe` setup and `.blake3` sidecar; `auro dev --watch` rebuilds and restarts the process instead of reloading it in place.
+On Windows x86_64, see [Windows development and portable ZIPs](docs/reference/platform-support.md#develop-and-bundle-on-windows). Pass `--installer`, `--nsis`, or `--msi` to also build a self-extracting `.exe` setup, NSIS installer, or MSI installer with `.blake3` sidecars; `auro dev --watch` rebuilds and restarts the process instead of reloading it in place.
 
 ---
 

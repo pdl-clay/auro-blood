@@ -320,7 +320,15 @@ test "REG-059: stage_appdir removes stale files from an existing AppDir" {
 
 layer BundleFailingProcess: std.sys.Process {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
-        let _ = cmd
+        if cmd.program == "chmod" {
+            return std.sys.Output {
+                status: std.sys.Exit.Code { code: 0u8 }
+                stdout: ""
+                stderr: ""
+                timed_out: false
+                elapsed_ms: 0u64
+            }
+        }
         fail std.sys.io(std.sys.IoKind.NotFound, "")
     }
     fn self_path() -> str fails { std.sys.IoError } {
@@ -521,10 +529,21 @@ test "REG-084: RPM v4 validation builds lead, headers, and cpio.gz payload" {
                 let sig_nindex = test_be32(b, 104u64)
                 let sig_hsize = test_be32(b, 108u64)
                 let sig_len = 16u64 + sig_nindex * 16u64 + sig_hsize
+                assert test_be32(b, 120u64) == sig_hsize - 16u64
                 let main_off = 96u64 + ((sig_len + 7u64) / 8u64) * 8u64
                 assert b[main_off] == 0x8eu8 && b[main_off + 1u64] == 0xadu8 && b[main_off + 2u64] == 0xe8u8 && b[main_off + 3u64] == 1u8
                 let main_nindex = test_be32(b, main_off + 8u64)
                 let main_hsize = test_be32(b, main_off + 12u64)
+                assert test_be32(b, main_off + 24u64) == main_hsize - 16u64
+                let has_1046 = false
+                let tag_i: u64 = 0u64
+                while tag_i < main_nindex {
+                    if test_be32(b, main_off + 16u64 + tag_i * 16u64) == 1046u64 {
+                        has_1046 = true
+                    }
+                    tag_i += 1u64
+                }
+                assert !has_1046
                 let main_len = 16u64 + main_nindex * 16u64 + main_hsize
                 let payload_off = main_off + main_len
                 assert b[payload_off] == 0x1fu8 && b[payload_off + 1u64] == 0x8bu8
@@ -534,6 +553,10 @@ test "REG-084: RPM v4 validation builds lead, headers, and cpio.gz payload" {
                 assert test_bytes_contains(cpio, "TRAILER!!!")
                 assert test_bytes_contains(cpio, "usr/bin/demo-app")
                 assert test_bytes_contains(cpio, "usr/share/applications/demo-app.desktop")
+                assert !test_bytes_contains(cpio, "usr\0")
+                assert !test_bytes_contains(cpio, "usr/bin\0")
+                assert !test_bytes_contains(cpio, "usr/share\0")
+                assert !test_bytes_contains(cpio, "usr/share/applications\0")
                 assert test_bytes_contains(b, "0.1.0~alpha.1")
                 assert test_bytes_contains(b, "cpio")
                 assert test_bytes_contains(b, "gzip")
@@ -699,5 +722,205 @@ test "REG-087: SFX trailer verifies BLAKE3, extracts ZIP entries, and rejects Zi
             assert source.contains("bundle-manifest.json")
         }
         .Err(_) => assert false
+    }
+}
+
+// REG-094: AppImage helpers and appimagetool invocation.
+test "REG-094: AppImage helpers render icon, filename, and build output with sidecar" {
+    let spec = base_spec()
+    assert appimage_filename(spec) == .Ok("demo-app-0.1.0-alpha.1-x86_64.AppImage")
+    let svg = render_default_appimage_svg("demo-app")
+    assert svg.contains("<svg")
+    assert svg.contains("http://www.w3.org/2000/svg")
+    assert svg.contains("demo-app")
+    assert svg.ends_with("</svg>\n")
+    let png = default_appimage_png_bytes()
+    assert png.len() == 68u64
+    assert png[0] == 0x89u8 && png[1] == 0x50u8 && png[2] == 0x4eu8 && png[3] == 0x47u8
+    assert png[4] == 0x0du8 && png[5] == 0x0au8 && png[6] == 0x1au8 && png[7] == 0x0au8
+
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/app/usr/bin")?
+        std.sys.Fs.write("/app/usr/bin/demo-app", [0x7fu8, 0x45u8, 0x4cu8, 0x46u8])?
+        std.sys.write_text("/app/demo-app.desktop", "[Desktop Entry]\nType=Application\nName=Demo App\nExec=demo-app\nTerminal=false\n")?
+        std.sys.Fs.make_dir_all("/out")?
+        let output_name = "demo-app-0.1.0-alpha.1-x86_64.AppImage"
+        std.sys.Fs.write("/out/${output_name}", [0x7fu8, 0x45u8, 0x4cu8, 0x46u8])?
+        match build_linux_appimage("/out", "/app", spec) {
+            .Ok(out) => {
+                assert out.appimage_path.ends_with(output_name)
+                assert out.checksum_path == "${out.appimage_path}.blake3"
+                assert out.archive_blake3.len() == 64u64
+                assert std.sys.Fs.exists("/app/demo-app.svg")?
+                assert std.sys.Fs.exists("/app/demo-app.png")?
+                assert std.sys.Fs.exists("/app/.DirIcon")?
+                assert std.sys.Fs.read_text("/app/demo-app.desktop")?.contains("Icon=demo-app\n")
+                assert std.sys.Fs.read("/app/demo-app.png")? == default_appimage_png_bytes()
+                assert std.sys.Fs.read("/app/.DirIcon")? == default_appimage_png_bytes()
+                assert std.sys.Fs.read_text(out.checksum_path)? == "${out.archive_blake3}  ${output_name}\n"
+            }
+            .Err(_) => assert false
+        }
+    }
+    provide { std.sys.MemFs, std.sys.Env.Test, BundleFailingProcess } {
+        std.sys.Fs.make_dir_all("/app/usr/bin")?
+        std.sys.write_text("/app/demo-app.desktop", "[Desktop Entry]\n")?
+        std.sys.Fs.make_dir_all("/out")?
+        match build_linux_appimage("/out", "/app", spec) {
+            .Ok(_) => assert false
+            .Err(err) => match err {
+                .ArchiveFailed { detail } => assert detail.contains("appimagetool"),
+                _ => assert false
+            }
+        }
+    }
+}
+
+// REG-095: NSIS escaping, script rendering, and makensis build.
+test "REG-095: NSIS escaping, script rendering, and build with makensis" {
+    let spec = base_spec()
+    assert nsis_filename(spec) == .Ok("demo-app-0.1.0-alpha.1-windows-x86_64-nsis-setup.exe")
+    match nsis_escape("Demo App") {
+        .Ok(value) => assert value == "Demo App"
+        .Err(_) => assert false
+    }
+    assert nsis_escape("bad\"quote") is .Err(_)
+    assert nsis_escape("bad$$var") is .Err(_)
+    assert nsis_escape("bad\\path") is .Err(_)
+    assert nsis_escape("bad\nline") is .Err(_)
+    assert nsis_escape("bad\0line") is .Err(_)
+
+    match render_nsis_script(spec, "C:/out/setup.exe", "C:/stage/demo-app.exe", "C:/stage/bundle-manifest.json") {
+        .Ok(script) => {
+            assert script.contains("Unicode True\n")
+            assert script.contains("RequestExecutionLevel user\n")
+            assert script.contains("Name \"Demo App\"\n")
+            assert script.contains("OutFile \"C:\\out\\setup.exe\"\n")
+            assert script.contains("InstallDir \"$$LOCALAPPDATA\\demo-app\"\n")
+            assert script.contains("File \"C:\\stage\\demo-app.exe\"\n")
+            assert script.contains("File \"C:\\stage\\bundle-manifest.json\"\n")
+            assert script.contains("WriteUninstaller \"$$INSTDIR\\Uninstall.exe\"\n")
+            assert script.contains("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\demo-app")
+            assert script.contains("\"DisplayName\" \"Demo App\"")
+            assert script.contains("\"DisplayVersion\" \"0.1.0-alpha.1\"")
+            assert script.contains("\"UninstallString\"")
+            assert script.contains("\"InstallLocation\" \"$$INSTDIR\"")
+            assert script.contains("$$SMPROGRAMS\\Demo App.lnk")
+            assert script.contains("Delete \"$$INSTDIR\\demo-app.exe\"")
+            assert script.contains("Delete \"$$INSTDIR\\bundle-manifest.json\"")
+            assert script.contains("Delete \"$$INSTDIR\\Uninstall.exe\"")
+            assert script.contains("RMDir \"$$INSTDIR\"")
+            assert script.contains("DeleteRegKey HKCU \"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\demo-app\"")
+        }
+        .Err(_) => assert false
+    }
+
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/project")?
+        std.sys.Fs.make_dir_all("/out")?
+        std.sys.Fs.make_dir_all("/fx")?
+        std.sys.Fs.write("/out/demo-app-0.1.0-alpha.1-windows-x86_64-nsis-setup.exe", [0x4du8, 0x5au8])?
+        let entries: Vec<ZipEntry> = [
+            ZipEntry { name: "demo-app.exe", data: [0x4du8, 0x5au8] },
+            ZipEntry { name: "bundle-manifest.json", data: b"{}" },
+        ]
+        let zip = match build_zip_archive(move entries) {
+            .Ok(v) => v
+            .Err(_) => assert false
+        }
+        std.sys.Fs.write("/fx/demo.zip", zip)?
+        match build_windows_nsis("/project", spec, "/out", "/fx/demo.zip") {
+            .Ok(out) => {
+                assert out.installer_path.ends_with("demo-app-0.1.0-alpha.1-windows-x86_64-nsis-setup.exe")
+                assert out.checksum_path == "${out.installer_path}.blake3"
+                assert out.archive_blake3.len() == 64u64
+                assert std.sys.Fs.read_text(out.checksum_path)? == "${out.archive_blake3}  demo-app-0.1.0-alpha.1-windows-x86_64-nsis-setup.exe\n"
+                assert !std.sys.Fs.exists("/out/.auro-nsis-stage-demo-app")?
+            }
+            .Err(_) => assert false
+        }
+    }
+}
+
+// REG-096: MSI numeric version, deterministic GUID, XML escaping, WiX source, and build.
+test "REG-096: MSI version mapping, GUID, XML escaping, WiX rendering, and build" {
+    let spec = base_spec()
+    assert msi_filename(spec) == .Ok("demo-app-0.1.0-alpha.1-windows-x86_64.msi")
+    assert msi_numeric_version("2.4.1") == .Ok("2.4.1")
+    assert msi_numeric_version("2.4.1-rc.1+build.7") == .Ok("2.4.1")
+    assert msi_numeric_version("0.1.0-alpha.1") == .Ok("0.1.0")
+    assert msi_numeric_version("256.0.0") is .Err(.InvalidVersion)
+    assert msi_numeric_version("1.256.0") is .Err(.InvalidVersion)
+    assert msi_numeric_version("1.2.65536") is .Err(.InvalidVersion)
+    assert msi_numeric_version("1.2") is .Err(.InvalidVersion)
+    assert msi_numeric_version("1.2.x") is .Err(.InvalidVersion)
+    assert msi_numeric_version("1.2.3-") is .Err(.InvalidVersion)
+
+    let guid1 = deterministic_msi_guid("demo-app")
+    let guid2 = deterministic_msi_guid("demo-app")
+    assert guid1 == guid2
+    assert guid1.len() == 36u64
+    assert guid1.byte(8u64) == 0x2du8 && guid1.byte(13u64) == 0x2du8
+    assert guid1.byte(18u64) == 0x2du8 && guid1.byte(23u64) == 0x2du8
+    assert guid1.byte(14u64) == 0x35u8
+    let variant = guid1.byte(19u64)
+    assert (variant >= 0x38u8 && variant <= 0x39u8) || (variant >= 0x61u8 && variant <= 0x62u8)
+    assert deterministic_msi_guid("other-app") != guid1
+
+    assert xml_escape("A & B <c> \"q\" 's'") == .Ok("A &amp; B &lt;c&gt; &quot;q&quot; &apos;s&apos;")
+    assert xml_escape("bad\nline") is .Err(_)
+    assert xml_escape("bad\x1b[31m") is .Err(_)
+
+    let expected_guid = deterministic_msi_guid("demo-app")
+    let expected_component_guid = deterministic_msi_guid("auro:msi:component:demo-app")
+    match render_wix_source(spec, "C:/stage/demo-app.exe", "C:/stage/bundle-manifest.json") {
+        .Ok(wix) => {
+            assert wix.contains("<Wix xmlns=\"http://schemas.microsoft.com/wix/2006/wi\">")
+            assert wix.contains("Product Id=\"*\"")
+            assert wix.contains("UpgradeCode=\"{${expected_guid}}\"")
+            assert wix.contains("Package InstallerVersion=\"500\" Compressed=\"yes\" InstallScope=\"perUser\" Platform=\"x64\"")
+            assert wix.contains("<MediaTemplate EmbedCab=\"yes\" />")
+            assert wix.contains("<MajorUpgrade DowngradeErrorMessage=")
+            assert wix.contains("<Directory Id=\"TARGETDIR\" Name=\"SourceDir\">")
+            assert wix.contains("<Directory Id=\"LocalAppDataFolder\">")
+            assert wix.contains("<Directory Id=\"INSTALLFOLDER\" Name=\"demo-app\">")
+            assert wix.contains("Component Id=\"MainComponent\" Guid=\"{${expected_component_guid}}\" Win64=\"yes\"")
+            assert !wix.contains("Component Id=\"MainComponent\" Guid=\"*\"")
+            assert wix.contains("        </Directory>\n      </Directory>\n    </Directory>\n")
+            assert !wix.contains("</LocalAppDataFolder>")
+            assert wix.contains("Win64=\"yes\"")
+            assert wix.contains("Root=\"HKCU\" Key=\"Software\\Auro\\demo-app\"")
+            assert wix.contains("KeyPath=\"yes\"")
+            assert wix.contains("<RemoveFolder Id=\"RemoveInstallFolder\" On=\"uninstall\" />")
+            assert wix.contains("Source=\"C:/stage/demo-app.exe\"")
+            assert wix.contains("Source=\"C:/stage/bundle-manifest.json\"")
+        }
+        .Err(_) => assert false
+    }
+
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/project")?
+        std.sys.Fs.make_dir_all("/out")?
+        std.sys.Fs.make_dir_all("/fx")?
+        std.sys.Fs.write("/out/demo-app-0.1.0-alpha.1-windows-x86_64.msi", [0xdu8, 0x0cu8, 0x0eu8])?
+        let entries: Vec<ZipEntry> = [
+            ZipEntry { name: "demo-app.exe", data: [0x4du8, 0x5au8] },
+            ZipEntry { name: "bundle-manifest.json", data: b"{}" },
+        ]
+        let zip = match build_zip_archive(move entries) {
+            .Ok(v) => v
+            .Err(_) => assert false
+        }
+        std.sys.Fs.write("/fx/demo.zip", zip)?
+        match build_windows_msi("/project", spec, "/out", "/fx/demo.zip") {
+            .Ok(out) => {
+                assert out.msi_path.ends_with("demo-app-0.1.0-alpha.1-windows-x86_64.msi")
+                assert out.checksum_path == "${out.msi_path}.blake3"
+                assert out.archive_blake3.len() == 64u64
+                assert std.sys.Fs.read_text(out.checksum_path)? == "${out.archive_blake3}  demo-app-0.1.0-alpha.1-windows-x86_64.msi\n"
+                assert !std.sys.Fs.exists("/out/.auro-msi-stage-demo-app")?
+            }
+            .Err(_) => assert false
+        }
     }
 }

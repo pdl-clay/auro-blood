@@ -43,7 +43,7 @@ test "REG-003: parse_command covers all valid flags and rejects invalid/empty/ex
 }
 
 test "REG-003b: main returns exit code 2 on unknown argument and 0 on --help/-h" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Stdio.Capture } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Random.Fixed, std.sys.Stdio.Capture } {
         std.sys.Env.Test.clear_args()
         std.sys.Env.Test.push_arg("--bogus")
         assert main() == 2u8
@@ -111,6 +111,9 @@ test "REG-022: parse_command handles bundle flags and rejects missing values or 
         include_rpm: false
         include_arch_pkg: false
         include_installer: false
+        include_appimage: false
+        include_nsis: false
+        include_msi: false
     }
     assert parse_command(["bundle", "demo", "--entry", "log_viewer.main", "--name", "log-viewer", "--out", "/tmp/out", "--wgpu"]) == .Bundle {
         dir: "demo"
@@ -123,6 +126,9 @@ test "REG-022: parse_command handles bundle flags and rejects missing values or 
         include_rpm: false
         include_arch_pkg: false
         include_installer: false
+        include_appimage: false
+        include_nsis: false
+        include_msi: false
     }
     assert parse_command(["bundle", "--entry"]) is .Unknown { .. }
     assert parse_command(["bundle", "--name", ""]) is .Unknown { .. }
@@ -159,6 +165,9 @@ test "REG-024: cached wgpu headers alone do not make doctor or GPU bundling read
             include_rpm: false
             include_arch_pkg: false
             include_installer: false
+            include_appimage: false
+            include_nsis: false
+            include_msi: false
         }
         let code = run_bundle(move req, .Linux)
         assert code == 1u8
@@ -223,6 +232,9 @@ test "REG-038: parse_command accepts --deb and Windows rejects it before output"
             include_rpm: false
             include_arch_pkg: false
             include_installer: false
+            include_appimage: false
+            include_nsis: false
+            include_msi: false
         }
         let code = run_bundle(move req, .Windows)
         assert code == 1u8
@@ -273,6 +285,9 @@ test "REG-046: doctor, GPU setup, and bundle diagnostics escape HOME-derived pat
             include_rpm: false
             include_arch_pkg: false
             include_installer: false
+            include_appimage: false
+            include_nsis: false
+            include_msi: false
         }
         assert run_bundle(req, .Linux) == 1u8
         let bundle_diag = std.sys.Stdio.Capture.stderr_text()?
@@ -326,6 +341,9 @@ test "REG-049: Debian target check rejects non-Linux and non-x86_64 builds" {
             include_rpm: false
             include_arch_pkg: false
             include_installer: false
+            include_appimage: false
+            include_nsis: false
+            include_msi: false
         }
         assert run_bundle(req, .MacOs) == 1u8
         assert !std.sys.Fs.exists("/dist")?
@@ -359,7 +377,7 @@ test "REG-050: scaffold host uses auro_hot GenerationTable staged tokens" {
 
 // REG-051: CLI argument errors escape control, separator, and bidi characters.
 test "REG-051: CLI unknown argument escapes control characters" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Stdio.Capture } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Random.Fixed, std.sys.Stdio.Capture } {
         std.sys.Env.Test.clear_args()
         std.sys.Env.Test.push_arg(env_marked_text("--bad", 0x1bu32, "[2J\nspoof"))
         assert main() == 2u8
@@ -448,6 +466,9 @@ test "REG-060: run_bundle rejects nonexistent project directory before creating 
             include_rpm: false
             include_arch_pkg: false
             include_installer: false
+            include_appimage: false
+            include_nsis: false
+            include_msi: false
         }
         assert run_bundle(move req, .Linux) == 1u8
         let diagnostics = std.sys.Stdio.Capture.stderr_text()?
@@ -732,6 +753,9 @@ test "REG-086: bundle --rpm and --arch-pkg parse flags and are rejected on Windo
             include_rpm: true
             include_arch_pkg: false
             include_installer: false
+            include_appimage: false
+            include_nsis: false
+            include_msi: false
         }
         assert run_bundle(move req, .Windows) == 1u8
         assert !std.sys.Fs.exists("/dist-rpm")?
@@ -748,6 +772,9 @@ test "REG-086: bundle --rpm and --arch-pkg parse flags and are rejected on Windo
             include_rpm: false
             include_arch_pkg: true
             include_installer: false
+            include_appimage: false
+            include_nsis: false
+            include_msi: false
         }
         assert run_bundle(move req2, .Windows) == 1u8
         assert !std.sys.Fs.exists("/dist-arch")?
@@ -780,9 +807,176 @@ test "REG-088: bundle --installer parses the flag and is rejected on Linux" {
             include_rpm: false
             include_arch_pkg: false
             include_installer: true
+            include_appimage: false
+            include_nsis: false
+            include_msi: false
         }
         assert run_bundle(move req, .Linux) == 1u8
         assert !std.sys.Fs.exists("/dist-installer")?
         assert std.sys.Stdio.Capture.stderr_text()?.contains("--installer is Windows-only")
+    }
+}
+
+// REG-093: `auro update keygen`, `sign`, and `verify` round-trip end-to-end.
+test "REG-093: update keygen/sign/verify round-trip under MemFs and Random.Fixed" {
+    assert parse_command(["update", "keygen", "--out", "/fx/seed.hex"]) == .Update { action: .Keygen { out: "/fx/seed.hex", pubkey_out: .None } }
+    assert parse_command(["update", "keygen", "--out", "/fx/seed.hex", "--pubkey-out", "/fx/pub.hex"]) == .Update { action: .Keygen { out: "/fx/seed.hex", pubkey_out: .Some("/fx/pub.hex") } }
+    assert parse_command(["update", "sign", "/fx/m.json", "--key", "/fx/seed.hex", "--out", "/fx/m.sig"]) == .Update { action: .Sign { manifest: "/fx/m.json", key: "/fx/seed.hex", out: "/fx/m.sig" } }
+    assert parse_command(["update", "keygen"]) is .Unknown { .. }
+    assert parse_command(["update", "keygen", "--out"]) is .Unknown { .. }
+    assert parse_command(["update", "keygen", "--out", "/fx/seed.hex", "--pubkey-out"]) is .Unknown { .. }
+    assert parse_command(["update", "keygen", "--out", "/a", "--out", "/b"]) is .Unknown { .. }
+    assert parse_command(["update", "sign", "/fx/m.json", "--key", "/k"]) is .Unknown { .. }
+    assert parse_command(["update", "sign", "--key", "/k", "--out", "/o"]) is .Unknown { .. }
+    assert parse_command(["update", "sign", "/fx/m.json", "--key", "/k", "--out", "/o", "extra"]) is .Unknown { .. }
+
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Random.Fixed, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/fx")?
+
+        std.sys.Env.Test.clear_args()
+        std.sys.Env.Test.push_arg("update")
+        std.sys.Env.Test.push_arg("keygen")
+        std.sys.Env.Test.push_arg("--out")
+        std.sys.Env.Test.push_arg("/fx/seed.hex")
+        std.sys.Env.Test.push_arg("--pubkey-out")
+        std.sys.Env.Test.push_arg("/fx/pub.hex")
+        assert main() == 0u8
+
+        let seed_hex = std.sys.Fs.read_text("/fx/seed.hex")?
+        let pub_hex = std.sys.Fs.read_text("/fx/pub.hex")?
+        assert seed_hex.len() == 64u64
+        assert pub_hex.len() == 64u64
+        assert std.enc.is_lower_hex(seed_hex)
+        assert std.enc.is_lower_hex(pub_hex)
+        assert std.sys.Stdio.Capture.stdout_text()?.contains(pub_hex)
+        let seed = match auro_update.decode_key_hex(seed_hex.trim()) {
+            .Ok(value) => value
+            .Err(_) => [0u8; 32]
+        }
+        assert auro_update.encode_key_hex(auro_update.public_key_from_seed(seed)) == pub_hex.trim()
+
+        let payload: Vec<u8> = b"cli-sign-payload"
+        let manifest = update_test_manifest("demo", "1.0.0", "linux-x86_64", "demo-1.0.0-linux-x86_64.tar.gz", payload.view_of())
+        let raw = match auro_update.render_release_manifest(manifest) {
+            .Ok(text) => text
+            .Err(_) => ""
+        }
+        std.sys.write_text("/fx/demo.json", raw)?
+
+        std.sys.Env.Test.clear_args()
+        std.sys.Env.Test.push_arg("update")
+        std.sys.Env.Test.push_arg("sign")
+        std.sys.Env.Test.push_arg("/fx/demo.json")
+        std.sys.Env.Test.push_arg("--key")
+        std.sys.Env.Test.push_arg("/fx/seed.hex")
+        std.sys.Env.Test.push_arg("--out")
+        std.sys.Env.Test.push_arg("/fx/demo.sig")
+        assert main() == 0u8
+
+        let sig_hex = std.sys.Fs.read_text("/fx/demo.sig")?
+        assert sig_hex.len() == 128u64
+        assert std.enc.is_lower_hex(sig_hex)
+        let raw_bytes = std.bytes.of_str(raw)
+        assert sig_hex == auro_update.sign_release_manifest(raw_bytes.view_of(), seed)
+
+        std.sys.Env.Test.clear_args()
+        std.sys.Env.Test.push_arg("update")
+        std.sys.Env.Test.push_arg("verify")
+        std.sys.Env.Test.push_arg("/fx/demo.json")
+        std.sys.Env.Test.push_arg("--signature")
+        std.sys.Env.Test.push_arg("/fx/demo.sig")
+        std.sys.Env.Test.push_arg("--pubkey")
+        std.sys.Env.Test.push_arg(pub_hex.trim())
+        assert main() == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("verified demo 1.0.0 linux-x86_64")
+
+        std.sys.Env.Test.clear_args()
+        std.sys.Env.Test.push_arg("update")
+        std.sys.Env.Test.push_arg("verify")
+        std.sys.Env.Test.push_arg("/fx/demo.json")
+        std.sys.Env.Test.push_arg("--signature")
+        std.sys.Env.Test.push_arg("/fx/demo.sig")
+        std.sys.Env.Test.push_arg("--pubkey")
+        std.sys.Env.Test.push_arg(std.text.repeat("b", 64u64))
+        assert main() == 1u8
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("error: update failed (invalid manifest signature)")
+    }
+}
+
+// REG-097: bundle --appimage/--nsis/--msi parse and gate by target before output.
+test "REG-097: bundle --appimage/--nsis/--msi flags parse and gate by target" {
+    match parse_command(["bundle", "demo", "--appimage"]) {
+        .Bundle { dir, include_appimage, include_nsis, include_msi, .. } => {
+            assert dir == "demo"
+            assert include_appimage
+            assert !include_nsis
+            assert !include_msi
+        }
+        _ => assert false
+    }
+    match parse_command(["bundle", "demo", "--nsis", "--msi"]) {
+        .Bundle { include_nsis, include_msi, .. } => {
+            assert include_nsis
+            assert include_msi
+        }
+        _ => assert false
+    }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        let appimage_req = BundleCliRequest {
+            dir: "."
+            entry: "demo.main"
+            app_name: "demo"
+            app_version: auro_core.AURO_VERSION
+            out_dir: "/dist-appimage"
+            include_wgpu: false
+            include_deb: false
+            include_rpm: false
+            include_arch_pkg: false
+            include_installer: false
+            include_appimage: true
+            include_nsis: false
+            include_msi: false
+        }
+        assert run_bundle(move appimage_req, .Windows) == 1u8
+        assert !std.sys.Fs.exists("/dist-appimage")?
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--appimage is Linux-only")
+
+        let nsis_req = BundleCliRequest {
+            dir: "."
+            entry: "demo.main"
+            app_name: "demo"
+            app_version: auro_core.AURO_VERSION
+            out_dir: "/dist-nsis"
+            include_wgpu: false
+            include_deb: false
+            include_rpm: false
+            include_arch_pkg: false
+            include_installer: false
+            include_appimage: false
+            include_nsis: true
+            include_msi: false
+        }
+        assert run_bundle(move nsis_req, .Linux) == 1u8
+        assert !std.sys.Fs.exists("/dist-nsis")?
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--nsis is Windows-only")
+
+        let msi_req = BundleCliRequest {
+            dir: "."
+            entry: "demo.main"
+            app_name: "demo"
+            app_version: auro_core.AURO_VERSION
+            out_dir: "/dist-msi"
+            include_wgpu: false
+            include_deb: false
+            include_rpm: false
+            include_arch_pkg: false
+            include_installer: false
+            include_appimage: false
+            include_nsis: false
+            include_msi: true
+        }
+        assert run_bundle(move msi_req, .Linux) == 1u8
+        assert !std.sys.Fs.exists("/dist-msi")?
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--msi is Windows-only")
     }
 }

@@ -1,0 +1,141 @@
+namespace auro_bundle
+
+pub struct AppImageOutput {
+    pub appimage_path: str
+    pub checksum_path: str
+    pub archive_blake3: str
+}
+
+pub fn appimage_filename(spec: BundleSpec) -> Result<str, BundleError> {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    .Ok("${spec.app_name}-${spec.version}-x86_64.AppImage")
+}
+
+fn escape_svg_text(value: str) -> str {
+    let out = std.text.Builder.with_capacity(value.len() + 8u64)
+    for c in value.chars() {
+        let scalar: u32 = c
+        if scalar == 0x26u32 {
+            out.push_str("&amp;")
+        } else if scalar == 0x3cu32 {
+            out.push_str("&lt;")
+        } else if scalar == 0x3eu32 {
+            out.push_str("&gt;")
+        } else if scalar == 0x22u32 {
+            out.push_str("&quot;")
+        } else if scalar == 0x27u32 {
+            out.push_str("&apos;")
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.finish()
+}
+
+pub fn render_default_appimage_svg(app_name: str) -> str {
+    let label = escape_svg_text(app_name)
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" width=\"256\" height=\"256\">\n  <rect width=\"256\" height=\"256\" rx=\"48\" fill=\"#1f2937\"/>\n  <circle cx=\"128\" cy=\"128\" r=\"72\" fill=\"#38bdf8\"/>\n  <text x=\"128\" y=\"140\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"32\" fill=\"#0f172a\">${label}</text>\n</svg>\n"
+}
+
+/// Minimal valid 1x1 PNG used for AppDir icons and `.DirIcon`.
+pub fn default_appimage_png_bytes() -> Vec<u8> {
+    [
+        0x89u8, 0x50u8, 0x4eu8, 0x47u8, 0x0du8, 0x0au8, 0x1au8, 0x0au8,
+        0x00u8, 0x00u8, 0x00u8, 0x0du8, 0x49u8, 0x48u8, 0x44u8, 0x52u8,
+        0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8,
+        0x08u8, 0x04u8, 0x00u8, 0x00u8, 0x00u8, 0xb5u8, 0x1cu8, 0x0cu8,
+        0x02u8, 0x00u8, 0x00u8, 0x00u8, 0x0bu8, 0x49u8, 0x44u8, 0x41u8,
+        0x54u8, 0x78u8, 0xdau8, 0x63u8, 0x64u8, 0xf8u8, 0x0fu8, 0x00u8,
+        0x01u8, 0x05u8, 0x01u8, 0x01u8, 0x27u8, 0x18u8, 0xe3u8, 0x66u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x49u8, 0x45u8, 0x4eu8, 0x44u8,
+        0xaeu8, 0x42u8, 0x60u8, 0x82u8,
+    ]
+}
+
+fn set_appimage_mode(path: str, mode: str) -> Result<(), BundleError> needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        args: [mode.clone(), path.clone()]
+        ..std.sys.command("chmod")
+    }
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+        std.sys.Nonzero { .. } => return .Err(.IoFailed)
+    }
+    .Ok(())
+}
+
+fn ensure_appimage_assets(appdir: str, spec: BundleSpec) -> Result<(), BundleError> needs { std.sys.Fs, std.sys.Process } {
+    let svg = render_default_appimage_svg(spec.app_name)
+    let svg_path = std.path.join(appdir, "${spec.app_name}.svg")
+    std.sys.write_text(svg_path, svg) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    let png_bytes = default_appimage_png_bytes()
+    let png_path = std.path.join(appdir, "${spec.app_name}.png")
+    std.sys.Fs.write(png_path, png_bytes) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    let dir_icon = std.path.join(appdir, ".DirIcon")
+    std.sys.Fs.write(dir_icon, default_appimage_png_bytes()) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    let desktop_src = render_desktop_entry(spec)?
+    let desktop_path = std.path.join(appdir, "${spec.app_name}.desktop")
+    std.sys.write_text(desktop_path, desktop_src) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    set_appimage_mode(std.path.join(appdir, "AppRun"), "0755")?
+    set_appimage_mode(std.path.join(appdir, "usr/bin/${spec.app_name}"), "0755")?
+    set_appimage_mode(desktop_path, "0644")?
+    set_appimage_mode(dir_icon, "0644")?
+    set_appimage_mode(png_path, "0644")?
+    set_appimage_mode(svg_path, "0644")?
+    .Ok(())
+}
+
+/// Builds a Linux x86_64 AppImage via `appimagetool` (or `APPIMAGETOOL`) and writes a BLAKE3 sidecar.
+pub fn build_linux_appimage(out_dir: str, appdir: str, spec: BundleSpec) -> Result<AppImageOutput, BundleError> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let out = std.sys.Fs.resolve(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let appdir_abs = std.sys.Fs.resolve(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    ensure_appimage_assets(appdir_abs, spec)?
+    let name = appimage_filename(spec)?
+    let appimage_path = std.path.join(out, name)
+    let tool = match std.sys.Env.var("APPIMAGETOOL") {
+        .Some(value) => {
+            if value.is_empty() {
+                "appimagetool"
+            } else {
+                value.clone()
+            }
+        }
+        .None => "appimagetool"
+    }
+    let cmd = std.sys.Command {
+        args: ["ARCH=x86_64", tool.clone(), appdir_abs.clone(), appimage_path.clone()]
+        ..std.sys.command("env")
+    }
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed { detail: "appimagetool not found; install appimagetool or set APPIMAGETOOL" })
+        std.sys.Nonzero { output } => return .Err(.ArchiveFailed { detail: output.stderr })
+    }
+    let image_bytes = std.sys.Fs.read(appimage_path) catch {
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed { detail: "appimagetool did not produce the AppImage output" })
+    }
+    if image_bytes.len() == 0u64 {
+        return .Err(.ArchiveFailed { detail: "appimagetool produced an empty AppImage" })
+    }
+    let archive_blake3 = hash_bytes_blake3_hex(image_bytes.view_of())
+    let checksum_path = "${appimage_path}.blake3"
+    std.sys.write_text(checksum_path, "${archive_blake3}  ${name}\n") catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(AppImageOutput { appimage_path, checksum_path, archive_blake3 })
+}

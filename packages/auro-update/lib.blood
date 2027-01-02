@@ -7,6 +7,15 @@ pub const ED25519_ALGORITHM: str = "ed25519"
 pub const MAX_MANIFEST_BYTES: u64 = 65536u64
 pub const MAX_ARTIFACTS: u64 = 16u64
 pub const MAX_ARTIFACT_BYTES: u64 = 268_435_456u64
+pub const UPDATE_FEED_VERSION: u32 = 1u32
+pub const DEFAULT_UPDATE_CHANNEL: str = "stable"
+pub const DEFAULT_KEY_ID: str = "primary"
+pub const MAX_FEED_BYTES: u64 = 262_144u64
+pub const MAX_FEED_PLATFORMS: u64 = 16u64
+pub const MAX_FEED_NOTES_BYTES: u64 = 4096u64
+pub const MAX_FEED_URL_BYTES: u64 = 2048u64
+pub const MAX_KEY_ID_BYTES: u64 = 64u64
+pub const MAX_PUB_DATE_BYTES: u64 = 64u64
 
 /// Failures reported by release-manifest verification and staged installation.
 @derive(Eq)
@@ -28,6 +37,12 @@ pub enum UpdateError {
     ArtifactSizeMismatch { expected_size: u64, actual_size: u64 }
     ArtifactDigestMismatch
     ManifestDigestMismatch
+    InvalidUrl
+    InvalidChannel
+    InvalidKeyId
+    InvalidNotes
+    InvalidFeed
+    UnknownKeyId
     IoFailed
     InvalidPath
     CorruptState
@@ -79,6 +94,33 @@ pub enum UpdateDecision {
 pub enum InstallOutcome {
     Installed { version: str, previous: Option<str>, version_dir: str }
     AlreadyCurrent { version: str }
+}
+
+@derive(std.Json, Eq)
+pub struct PlatformRelease {
+    pub target: str
+    pub url: str
+    pub signature: str
+    pub blake3: str
+    pub size: u64
+}
+
+@derive(std.Json, Eq)
+pub struct UpdateFeed {
+    pub schema_version: u32 = UPDATE_FEED_VERSION
+    pub app_name: str
+    pub version: str
+    pub channel: str = "stable"
+    pub key_id: str = "primary"
+    pub pub_date: str
+    pub notes: str
+    pub platforms: Vec<PlatformRelease>
+}
+
+@derive(Eq)
+pub struct TrustedKey {
+    pub key_id: str
+    pub public_key: [u8; 32]
 }
 
 @derive(Eq)
@@ -731,4 +773,255 @@ pub fn verify_installed_release(root: str, trusted_key: [u8; 32]) -> Result<Inst
     let artifact_bytes = read_file_bounded(join_path(version_dir, state.active_artifact), MAX_ARTIFACT_BYTES)?
     verify_artifact_fields(artifact_size, artifact_digest, artifact_bytes.view_of())?
     .Ok(state)
+}
+
+fn is_valid_update_channel(channel: str) -> bool {
+    channel == "stable" || channel == "beta" || channel == "nightly"
+}
+
+fn is_valid_key_id(key_id: str) -> bool {
+    let n = key_id.len()
+    if n == 0u64 || n > MAX_KEY_ID_BYTES {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b = key_id.byte(i)
+        let ok = (b >= 0x61u8 && b <= 0x7au8)
+            || (b >= 0x41u8 && b <= 0x5au8)
+            || (b >= 0x30u8 && b <= 0x39u8)
+            || b == 0x2eu8
+            || b == 0x5fu8
+            || b == 0x2du8
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn is_valid_https_url(url: str) -> bool {
+    if url.len() <= 8u64 || url.len() > MAX_FEED_URL_BYTES || has_control_bytes(url) {
+        return false
+    }
+    if !url.starts_with("https://") {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < url.len() {
+        if url.byte(i) == 0x20u8 {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn validate_platform_release(release: PlatformRelease) -> Result<(), UpdateError> {
+    if !is_valid_target(release.target) {
+        return .Err(.UnsupportedTarget)
+    }
+    if !is_valid_https_url(release.url) {
+        return .Err(.InvalidUrl)
+    }
+    if release.signature.len() != 128u64 || !std.enc.is_lower_hex(release.signature) {
+        return .Err(.SignatureInvalid)
+    }
+    if !is_lower_hex_digest(release.blake3) {
+        return .Err(.InvalidArtifactDigest)
+    }
+    if release.size == 0u64 || release.size > MAX_ARTIFACT_BYTES {
+        return .Err(.InvalidArtifactSize)
+    }
+    .Ok(())
+}
+
+fn validate_update_feed(feed: UpdateFeed) -> Result<(), UpdateError> {
+    if feed.schema_version != UPDATE_FEED_VERSION {
+        return .Err(.InvalidFeed)
+    }
+    if !is_valid_app_name(feed.app_name) {
+        return .Err(.InvalidAppName)
+    }
+    let _ = semver.Version.parse(feed.version) catch {
+        semver.Error { .. } => return .Err(.InvalidVersion)
+    }
+    if !is_valid_update_channel(feed.channel) {
+        return .Err(.InvalidChannel)
+    }
+    if !is_valid_key_id(feed.key_id) {
+        return .Err(.InvalidKeyId)
+    }
+    if feed.pub_date.is_empty() || feed.pub_date.len() > MAX_PUB_DATE_BYTES || has_control_bytes(feed.pub_date) {
+        return .Err(.InvalidFeed)
+    }
+    if feed.notes.len() > MAX_FEED_NOTES_BYTES {
+        return .Err(.InvalidNotes)
+    }
+    let count = feed.platforms.len()
+    if count == 0u64 || count > MAX_FEED_PLATFORMS {
+        return .Err(.InvalidFeed)
+    }
+    let i: u64 = 0u64
+    while i < count {
+        validate_platform_release(feed.platforms[i])?
+        let j: u64 = 0u64
+        while j < i {
+            if feed.platforms[j].target == feed.platforms[i].target {
+                return .Err(.InvalidFeed)
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    .Ok(())
+}
+
+/// Renders a validated multi-platform update feed as JSON (`latest.json`).
+pub fn render_update_feed(feed: UpdateFeed) -> Result<str, UpdateError> {
+    validate_update_feed(feed)?
+    let encoded = std.json.encode<UpdateFeed>(feed)
+    if encoded.len() > MAX_FEED_BYTES {
+        return .Err(.InvalidFeed)
+    }
+    .Ok(encoded)
+}
+
+/// Parses and strictly validates a multi-platform update feed document.
+pub fn parse_update_feed(raw: str) -> Result<UpdateFeed, UpdateError> {
+    if raw.len() > MAX_FEED_BYTES {
+        return .Err(.InvalidFeed)
+    }
+    let feed = std.json.decode<UpdateFeed>(raw) catch {
+        std.json.Bad { .. } => return .Err(.MalformedManifest)
+    }
+    validate_update_feed(feed)?
+    .Ok(feed)
+}
+
+/// Selects the release descriptor matching `target` from a validated feed.
+pub fn select_platform_release(feed: UpdateFeed, target: str) -> Result<PlatformRelease, UpdateError> {
+    validate_update_feed(feed)?
+    if !is_valid_target(target) {
+        return .Err(.UnsupportedTarget)
+    }
+    let i: u64 = 0u64
+    while i < feed.platforms.len() {
+        let release = feed.platforms[i]
+        if release.target == target {
+            return .Ok(PlatformRelease {
+                target: release.target.clone()
+                url: release.url.clone()
+                signature: release.signature.clone()
+                blake3: release.blake3.clone()
+                size: release.size
+            })
+        }
+        i += 1u64
+    }
+    .Err(.UnsupportedTarget)
+}
+
+/// Resolves whether a feed announces a SemVer update for `current_version` on `current_channel`.
+pub fn resolve_feed_update(current_version: str, current_channel: str, feed: UpdateFeed) -> Result<UpdateDecision, UpdateError> {
+    validate_update_feed(feed)?
+    let current = semver.Version.parse(current_version) catch {
+        semver.Error { .. } => return .Err(.InvalidVersion)
+    }
+    if !is_valid_update_channel(current_channel) {
+        return .Err(.InvalidChannel)
+    }
+    if current_channel != feed.channel {
+        return .Ok(.UpToDate { version: current_version.clone() })
+    }
+    let next = semver.Version.parse(feed.version) catch {
+        semver.Error { .. } => return .Err(.InvalidVersion)
+    }
+    match semver.Version.cmp_precedence(next, current) {
+        .Greater => .Ok(.UpdateAvailable { current: current_version.clone(), next: feed.version.clone() })
+        _ => .Ok(.UpToDate { version: current_version.clone() })
+    }
+}
+
+/// Verifies a signed release manifest using the trusted public key named by `key_id`.
+pub fn verify_release_manifest_with_keyring(
+    manifest_bytes: [u8],
+    sig_hex: str,
+    key_id: str,
+    keyring: [TrustedKey],
+) -> Result<ReleaseManifest, UpdateError> {
+    let found: bool = false
+    let trusted_key: [u8; 32] = [0u8; 32]
+    let i: u64 = 0u64
+    while i < keyring.len() {
+        let entry = keyring[i]
+        if !found && entry.key_id == key_id {
+            trusted_key = entry.public_key
+            found = true
+        }
+        i += 1u64
+    }
+    if !found {
+        return .Err(.UnknownKeyId)
+    }
+    verify_release_manifest(manifest_bytes, sig_hex, trusted_key)
+}
+
+/// Encodes 32 raw key bytes as 64 lowercase hex characters.
+pub fn encode_key_hex(bytes: [u8; 32]) -> str {
+    std.enc.hex_32(bytes)
+}
+
+/// Decodes a 64-character lowercase hex key or seed into 32 raw bytes.
+pub fn decode_key_hex(hex: str) -> Result<[u8; 32], UpdateError> {
+    parse_public_key_hex(hex)
+}
+
+/// Derives the Ed25519 public key for a 32-byte signing seed.
+pub fn public_key_from_seed(seed: [u8; 32]) -> [u8; 32] {
+    std.crypto.ed25519_public(seed)
+}
+
+/// Generates a fresh 32-byte Ed25519 signing seed from the host random source.
+pub fn generate_signing_seed() -> Result<[u8; 32], UpdateError> needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(32u64) catch {
+        std.os.Errno { .. } => return .Err(.IoFailed)
+    }
+    if bytes.len() != 32u64 {
+        return .Err(.IoFailed)
+    }
+    let out: [u8; 32] = [0u8; 32]
+    let i: u64 = 0u64
+    while i < 32u64 {
+        out[i] = bytes[i]
+        i += 1u64
+    }
+    .Ok(out)
+}
+
+/// Reads an artifact from `payload_path` with bounded no-follow I/O, verifies its size and
+/// BLAKE3 digest against the signed manifest, and installs it atomically.
+pub fn install_release_from_path(
+    root: str,
+    manifest_bytes: [u8],
+    sig_hex: str,
+    trusted_key: [u8; 32],
+    artifact_name: str,
+    payload_path: str,
+) -> Result<InstallOutcome, UpdateError> needs { std.sys.Fs } {
+    validate_root(root)?
+    let manifest = verify_release_manifest(manifest_bytes, sig_hex, trusted_key)?
+    if !is_valid_artifact_name(artifact_name) {
+        return .Err(.InvalidArtifactName)
+    }
+    let artifact_index = match find_artifact_index(manifest, artifact_name) {
+        .Some(i) => i
+        .None => return .Err(.ArtifactNotFound)
+    }
+    let artifact_size = manifest.artifacts[artifact_index].size
+    let artifact_digest = manifest.artifacts[artifact_index].blake3.clone()
+    let artifact_bytes = read_file_bounded(payload_path, MAX_ARTIFACT_BYTES)?
+    verify_artifact_fields(artifact_size, artifact_digest, artifact_bytes.view_of())?
+    install_release(root, manifest_bytes, sig_hex, trusted_key, artifact_name, artifact_bytes)
 }

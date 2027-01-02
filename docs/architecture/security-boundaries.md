@@ -60,6 +60,10 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 
 `install_release` stages `<root>/versions/.stage-<version>` (manifest, signature, artifact), renames it to `<root>/versions/<version>`, and commits `<root>/state.json` via `std.sys.Fs.write_atomic`; SemVer precedence blocks downgrades and mismatched app/target state. Failed staging cleans up its directory and leaves prior state untouched. `rollback_release` re-verifies recorded manifest/artifact digests before atomically restoring the previous version. `verify_installed_release` re-verifies the active manifest signature, manifest digest, artifact size/digest, and state consistency. The package performs no network fetch or archive extraction; callers supply local manifest/signature/payload bytes. `REG-077`–`REG-080` and `scripts/test-windows.ps1` (`REG-082`) lock these behaviors. Because Blood `0.0.28` Ed25519/BLAKE3 are unaudited, this is defense-in-depth structure over an unaudited cryptographic foundation.
 
+## Bundle packaging tool boundaries
+
+`auro bundle` treats app names, display names, versions, and entry symbols as validated data and stages only the bundled ZIP's verified executable and manifest for Windows installer formats. Generated NSIS values reject ASCII controls, newlines, `"`, `$`, and `\`; NSIS paths normalize separators before escaping. WiX source applies XML escaping (`&`, `<`, `>`, `"`, `'`) and rejects control bytes, uses strict `Major.Minor.Patch` MSI numeric versions, and derives a deterministic UUIDv5-formatted `UpgradeCode` from BLAKE3. Staging directories are removed after both successful and failed NSIS/MSI/AppImage builds. External packaging tools (`appimagetool`, `makensis`, `candle.exe`/`light.exe`) are trusted builder-host dependencies invoked with fixed argument vectors (no shell); generated `.blake3` sidecars hash the resulting artifact. `REG-094`–`REG-099` lock helper escaping, gating, and Windows E2E lifecycle checks.
+
 ## GPU SDK download
 
 `auro doctor --setup-gpu` downloads the pinned wgpu-native release over HTTPS and verifies its fixed SHA-256 before extracting with `unzip`. The `auro-update` package does not perform network downloads; its verification and rollback flow is described above.
@@ -100,6 +104,15 @@ Limits: this is a Linux reference integration, not a full sandbox security audit
 - `blood test -k REG-079`
 - `blood test -k REG-080`
 - `blood test -k REG-081`
+- `blood test -k REG-090`
+- `blood test -k REG-091`
+- `blood test -k REG-092`
+- `blood test -k REG-093`
+- `blood test -k REG-094`
+- `blood test -k REG-095`
+- `blood test -k REG-096`
+- `blood test -k REG-097`
+- `scripts/test-windows.ps1` (`REG-098`, `REG-099`)
 - `scripts/test-bundle.sh`
 - `scripts/test-windows.ps1` (`REG-082`)
 - `scripts/test-desktop-autostart.sh`

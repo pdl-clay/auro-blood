@@ -219,7 +219,7 @@ pub fn render_desktop_entry(spec: BundleSpec) -> Result<str, BundleError> {
         .Err(err) => return .Err(err)
     }
     let name = escape_desktop_name(spec.display_name)
-    .Ok("[Desktop Entry]\nType=Application\nName=${name}\nExec=${spec.app_name}\nCategories=${spec.category};\nTerminal=false\n")
+    .Ok("[Desktop Entry]\nType=Application\nName=${name}\nExec=${spec.app_name}\nIcon=${spec.app_name}\nCategories=${spec.category};\nTerminal=false\n")
 }
 
 pub fn render_apprun(app_name: str) -> Result<str, BundleError> {

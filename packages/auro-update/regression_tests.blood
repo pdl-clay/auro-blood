@@ -396,3 +396,259 @@ test "REG-080: signed manifests and artifact digests reject tampering across see
         }
     }
 }
+
+fn feed_platform(target: str, url: str) -> PlatformRelease {
+    let payload: Vec<u8> = b"feed-payload"
+    PlatformRelease {
+        target: target.clone()
+        url: url.clone()
+        signature: std.text.repeat("a", 128u64)
+        blake3: hash_artifact_blake3_hex(payload.view_of())
+        size: payload.len()
+    }
+}
+
+fn test_feed(version: str, channel: str) -> UpdateFeed {
+    let platforms: Vec<PlatformRelease> = []
+    platforms.push(feed_platform(LINUX_X64_TARGET, "https://releases.example.com/demo-linux.tar.gz"))
+    platforms.push(feed_platform(WINDOWS_X64_TARGET, "https://releases.example.com/demo-windows.zip"))
+    UpdateFeed {
+        schema_version: 1u32
+        app_name: "demo"
+        version: version.clone()
+        channel: channel.clone()
+        key_id: "primary"
+        pub_date: "2027-01-02T00:00:00Z"
+        notes: "demo release"
+        platforms
+    }
+}
+
+fn test_linux_only_feed(version: str) -> UpdateFeed {
+    let platforms: Vec<PlatformRelease> = []
+    platforms.push(feed_platform(LINUX_X64_TARGET, "https://releases.example.com/demo-linux.tar.gz"))
+    UpdateFeed {
+        schema_version: 1u32
+        app_name: "demo"
+        version: version.clone()
+        channel: "stable"
+        key_id: "primary"
+        pub_date: "2027-01-02T00:00:00Z"
+        notes: "demo release"
+        platforms
+    }
+}
+
+// REG-090: latest.json update feed validation, platform selection, and key rotation.
+test "REG-090: update feed validates latest.json, selects platform, and rotates keyring trust" {
+    let rendered = match render_update_feed(test_feed("2.0.0", "stable")) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    assert rendered.contains("\"platforms\"")
+    match parse_update_feed(rendered) {
+        .Ok(feed) => {
+            assert feed.schema_version == 1u32
+            assert feed.app_name == "demo"
+            assert feed.version == "2.0.0"
+            assert feed.channel == "stable"
+            assert feed.key_id == "primary"
+            assert feed.pub_date == "2027-01-02T00:00:00Z"
+            assert feed.notes == "demo release"
+            assert feed.platforms.len() == 2u64
+            match select_platform_release(feed, LINUX_X64_TARGET) {
+                .Ok(release) => {
+                    assert release.target == LINUX_X64_TARGET
+                    assert release.url == "https://releases.example.com/demo-linux.tar.gz"
+                    assert release.signature.len() == 128u64
+                    assert release.blake3.len() == 64u64
+                    assert release.size == 12u64
+                }
+                .Err(_) => assert false
+            }
+        }
+        .Err(_) => assert false
+    }
+    match parse_update_feed(rendered) {
+        .Ok(feed) => {
+            match select_platform_release(feed, WINDOWS_X64_TARGET) {
+                .Ok(release) => assert release.target == WINDOWS_X64_TARGET
+                .Err(_) => assert false
+            }
+        }
+        .Err(_) => assert false
+    }
+    match parse_update_feed(rendered) {
+        .Ok(feed) => assert select_platform_release(feed, "macos-arm64") is .Err(.UnsupportedTarget)
+        .Err(_) => assert false
+    }
+    assert parse_update_feed("not json") is .Err(.MalformedManifest)
+
+    // Platform and feed validation failures.
+    let bad_url = test_feed("2.0.0", "stable")
+    bad_url.platforms[0].url = "http://releases.example.com/demo-linux.tar.gz"
+    assert render_update_feed(bad_url) is .Err(.InvalidUrl)
+    let bad_url_control = test_feed("2.0.0", "stable")
+    bad_url_control.platforms[0].url = "https://releases.example.com/a\nb"
+    assert render_update_feed(bad_url_control) is .Err(.InvalidUrl)
+    let bad_target = test_feed("2.0.0", "stable")
+    bad_target.platforms[0].target = "linux-aarch64"
+    assert render_update_feed(bad_target) is .Err(.UnsupportedTarget)
+    let bad_sig = test_feed("2.0.0", "stable")
+    bad_sig.platforms[0].signature = std.text.ascii_upper_str(bad_sig.platforms[0].signature.clone())
+    assert render_update_feed(bad_sig) is .Err(.SignatureInvalid)
+    let bad_blake = test_feed("2.0.0", "stable")
+    bad_blake.platforms[0].blake3 = "ABC"
+    assert render_update_feed(bad_blake) is .Err(.InvalidArtifactDigest)
+    let zero_size = test_feed("2.0.0", "stable")
+    zero_size.platforms[0].size = 0u64
+    assert render_update_feed(zero_size) is .Err(.InvalidArtifactSize)
+    let huge_size = test_feed("2.0.0", "stable")
+    huge_size.platforms[0].size = MAX_ARTIFACT_BYTES + 1u64
+    assert render_update_feed(huge_size) is .Err(.InvalidArtifactSize)
+    assert render_update_feed(test_feed("2.0.0", "canary")) is .Err(.InvalidChannel)
+    let bad_key_id = test_feed("2.0.0", "stable")
+    bad_key_id.key_id = "bad key"
+    assert render_update_feed(bad_key_id) is .Err(.InvalidKeyId)
+    let empty_pub_date = test_feed("2.0.0", "stable")
+    empty_pub_date.pub_date = ""
+    assert render_update_feed(empty_pub_date) is .Err(.InvalidFeed)
+    let long_notes = test_feed("2.0.0", "stable")
+    long_notes.notes = std.text.repeat("n", MAX_FEED_NOTES_BYTES + 1u64)
+    assert render_update_feed(long_notes) is .Err(.InvalidNotes)
+    let bad_schema = test_feed("2.0.0", "stable")
+    bad_schema.schema_version = 2u32
+    assert render_update_feed(bad_schema) is .Err(.InvalidFeed)
+    let empty_platforms: Vec<PlatformRelease> = []
+    let no_platforms = UpdateFeed {
+        schema_version: 1u32
+        app_name: "demo"
+        version: "2.0.0"
+        channel: "stable"
+        key_id: "primary"
+        pub_date: "2027-01-02T00:00:00Z"
+        notes: "demo"
+        platforms: empty_platforms
+    }
+    assert render_update_feed(no_platforms) is .Err(.InvalidFeed)
+    let missing_platform = test_linux_only_feed("2.0.0")
+    assert select_platform_release(missing_platform, WINDOWS_X64_TARGET) is .Err(.UnsupportedTarget)
+    assert resolve_feed_update("1.0.0", "canary", test_feed("2.0.0", "stable")) is .Err(.InvalidChannel)
+    assert resolve_feed_update("bad", "stable", test_feed("2.0.0", "stable")) is .Err(.InvalidVersion)
+    assert resolve_feed_update("1.0.0", "stable", test_feed("bad", "stable")) is .Err(.InvalidVersion)
+
+    // Channel match and SemVer precedence.
+    match resolve_feed_update("1.0.0", "stable", test_feed("2.0.0", "stable")) {
+        .Ok(.UpdateAvailable { current, next }) => {
+            assert current == "1.0.0"
+            assert next == "2.0.0"
+        }
+        _ => assert false
+    }
+    match resolve_feed_update("2.0.0", "stable", test_feed("2.0.0", "stable")) {
+        .Ok(.UpToDate { version }) => assert version == "2.0.0"
+        _ => assert false
+    }
+    match resolve_feed_update("1.0.0-alpha.1", "stable", test_feed("1.0.0", "stable")) {
+        .Ok(.UpdateAvailable { .. }) => {}
+        _ => assert false
+    }
+    match resolve_feed_update("1.0.0", "beta", test_feed("2.0.0", "stable")) {
+        .Ok(.UpToDate { version }) => assert version == "1.0.0"
+        _ => assert false
+    }
+
+    // Keyring lookup and rotation.
+    let payload: Vec<u8> = b"keyring-payload"
+    let artifact_name = "demo-1.0.0-linux-x86_64.tar.gz"
+    let manifest = test_manifest("demo", "1.0.0", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    let (bytes, sig) = signed_valid(manifest)
+    let primary_ring: [TrustedKey] = [TrustedKey { key_id: "primary", public_key: test_public_key() }]
+    assert verify_release_manifest_with_keyring(bytes.view_of(), sig, "primary", primary_ring) is .Ok(_)
+    let empty_ring: [TrustedKey] = []
+    assert verify_release_manifest_with_keyring(bytes.view_of(), sig, "primary", empty_ring) is .Err(.UnknownKeyId)
+    let revoked_ring: [TrustedKey] = [TrustedKey { key_id: "revoked", public_key: test_public_key() }]
+    assert verify_release_manifest_with_keyring(bytes.view_of(), sig, "primary", revoked_ring) is .Err(.UnknownKeyId)
+    let wrong_key_ring: [TrustedKey] = [TrustedKey { key_id: "primary", public_key: test_other_key() }]
+    assert verify_release_manifest_with_keyring(bytes.view_of(), sig, "primary", wrong_key_ring) is .Err(.SignatureInvalid)
+
+    let rotated_manifest = test_manifest("demo", "1.0.1", LINUX_X64_TARGET, artifact_name, payload.view_of())
+    let rotated_raw = match render_release_manifest(rotated_manifest) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    let rotated_bytes = std.bytes.of_str(rotated_raw)
+    let rotated_sig = sign_release_manifest(rotated_bytes.view_of(), [8u8; 32])
+    let rotated_ring: [TrustedKey] = [
+        TrustedKey { key_id: "primary", public_key: test_public_key() },
+        TrustedKey { key_id: "secondary", public_key: test_other_key() },
+    ]
+    assert verify_release_manifest_with_keyring(rotated_bytes.view_of(), rotated_sig, "secondary", rotated_ring) is .Ok(_)
+    let old_ring: [TrustedKey] = [TrustedKey { key_id: "primary", public_key: test_public_key() }]
+    assert verify_release_manifest_with_keyring(rotated_bytes.view_of(), rotated_sig, "secondary", old_ring) is .Err(.UnknownKeyId)
+}
+
+// REG-091: path-based install, key hex codecs, and deterministic signing seed round-trip.
+test "REG-091: install_release_from_path verifies bounded artifact and signing seed round-trips" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let seed = match generate_signing_seed() {
+            .Ok(value) => value
+            .Err(_) => [0u8; 32]
+        }
+        let seed_again = match generate_signing_seed() {
+            .Ok(value) => value
+            .Err(_) => [1u8; 32]
+        }
+        assert seed == seed_again
+        let key = public_key_from_seed(seed)
+        assert key == std.crypto.ed25519_public(seed)
+        assert public_key_from_seed(test_seed()) == test_public_key()
+        let seed_hex = encode_key_hex(seed)
+        assert seed_hex.len() == 64u64
+        assert std.enc.is_lower_hex(seed_hex)
+        assert decode_key_hex(seed_hex) == .Ok(seed)
+        assert decode_key_hex(std.text.ascii_upper_str(seed_hex)) is .Err(.InvalidPublicKey)
+        assert decode_key_hex("abcd") is .Err(.InvalidPublicKey)
+
+        let p1: Vec<u8> = b"path-payload-v1"
+        let a1 = "demo-1.0.0-linux-x86_64.tar.gz"
+        let manifest = test_manifest("demo", "1.0.0", LINUX_X64_TARGET, a1, p1.view_of())
+        let raw = match render_release_manifest(manifest) {
+            .Ok(text) => text
+            .Err(_) => ""
+        }
+        let manifest_bytes = std.bytes.of_str(raw)
+        let sig = sign_release_manifest(manifest_bytes.view_of(), seed)
+        assert verify_release_manifest(manifest_bytes.view_of(), sig, key) is .Ok(_)
+        let primary_ring: [TrustedKey] = [TrustedKey { key_id: "primary", public_key: key }]
+        assert verify_release_manifest_with_keyring(manifest_bytes.view_of(), sig, "primary", primary_ring) is .Ok(_)
+
+        std.sys.Fs.make_dir_all("/fx")?
+        std.sys.write_text("/fx/manifest.json", raw)?
+        std.sys.Fs.write("/fx/payload.bin", p1)?
+        let root = "/path-updates"
+        match install_release_from_path(root, manifest_bytes.view_of(), sig, key, a1, "/fx/payload.bin") {
+            .Ok(.Installed { version, previous, version_dir }) => {
+                assert version == "1.0.0"
+                assert previous is .None
+                assert std.sys.Fs.exists(test_join(version_dir, a1))?
+                assert std.sys.Fs.read(test_join(version_dir, a1))? == p1
+            }
+            _ => assert false
+        }
+        assert read_install_state(root)?.active_version == "1.0.0"
+        assert verify_installed_release(root, key) is .Ok(_)
+
+        // Payload digest/size and path failures leave no install state behind.
+        let wrong_payload: Vec<u8> = b"path-payload-vX"
+        std.sys.Fs.write("/fx/wrong.bin", wrong_payload)?
+        let short_payload: Vec<u8> = b"short"
+        std.sys.Fs.write("/fx/short.bin", short_payload)?
+        let bad_root = "/bad-path-root"
+        assert install_release_from_path(bad_root, manifest_bytes.view_of(), sig, key, a1, "/fx/wrong.bin") is .Err(.ArtifactDigestMismatch)
+        assert install_release_from_path(bad_root, manifest_bytes.view_of(), sig, key, a1, "/fx/short.bin") is .Err(.ArtifactSizeMismatch)
+        assert install_release_from_path(bad_root, manifest_bytes.view_of(), sig, key, a1, "/fx/missing.bin") is .Err(.IoFailed)
+        assert !std.sys.Fs.exists(test_join(bad_root, "state.json"))?
+        assert !std.sys.Fs.exists(test_join(bad_root, "versions"))?
+    }
+}

@@ -341,3 +341,33 @@ test "REG-070: keychain key validation rejects leading-dash and whitespace-only 
         assert KeychainHost.lookup_secret("   ", "acct") is .Err(.InvalidArgument)
     }
 }
+
+// REG-092: relaunch_current_process validates exe_path and detaches a spawned child.
+test "REG-092: relaunch_current_process validates exe path and spawns detached" {
+    provide { std.sys.Process.Test } {
+        let empty_args: Vec<str> = []
+        assert relaunch_current_process("", empty_args) is .Err(.InvalidArgument)
+        let flag_args: Vec<str> = []
+        assert relaunch_current_process("-evil", flag_args) is .Err(.InvalidArgument)
+        let control_args: Vec<str> = []
+        assert relaunch_current_process("/opt/app\nbin", control_args) is .Err(.InvalidArgument)
+        assert relaunch_current_process("/opt/app\0bin", []) is .Err(.InvalidArgument)
+        let denied_args: Vec<str> = []
+        assert relaunch_current_process("/opt/app", denied_args) is .Err(.BackendFailed)
+    }
+    provide { std.sys.SystemProcess } {
+        let args: Vec<str> = []
+        let exe = if std.os.target() is .Windows {
+            args.push("/d")
+            args.push("/c")
+            args.push("exit")
+            args.push("0")
+            "cmd.exe"
+        } else {
+            args.push("-c")
+            args.push("exit 0")
+            "/bin/sh"
+        }
+        assert relaunch_current_process(exe, args) is .Ok(())
+    }
+}

@@ -1,0 +1,231 @@
+namespace auro_bundle
+
+pub struct NsisOutput {
+    pub installer_path: str
+    pub checksum_path: str
+    pub archive_blake3: str
+}
+
+fn normalize_nsis_path(path: str) -> str {
+    let out = std.text.Builder.with_capacity(path.len())
+    for c in path.chars() {
+        let scalar: u32 = c
+        if scalar == 0x2fu8 {
+            out.push_byte(0x5cu8)
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.finish()
+}
+
+pub fn nsis_escape(value: str) -> Result<str, BundleError> {
+    let out = std.text.Builder.with_capacity(value.len())
+    for c in value.chars() {
+        let scalar: u32 = c
+        if scalar < 0x20u32 || scalar == 0x7fu32 || scalar == 0x22u32 || scalar == 0x24u32 || scalar == 0x5cu32 {
+            return .Err(.InvalidDisplayName)
+        }
+        out.push_char(c)
+    }
+    .Ok(out.finish())
+}
+
+fn nsis_escape_path(value: str) -> Result<str, BundleError> {
+    let out = std.text.Builder.with_capacity(value.len())
+    for c in value.chars() {
+        let scalar: u32 = c
+        if scalar < 0x20u32 || scalar == 0x7fu32 || scalar == 0x22u32 || scalar == 0x24u32 {
+            return .Err(.InvalidDisplayName)
+        }
+        out.push_char(c)
+    }
+    .Ok(out.finish())
+}
+
+pub fn nsis_filename(spec: BundleSpec) -> Result<str, BundleError> {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    if is_windows_device_name(spec.app_name) {
+        return .Err(.InvalidAppName)
+    }
+    .Ok("${spec.app_name}-${spec.version}-windows-x86_64-nsis-setup.exe")
+}
+
+pub fn render_nsis_script(
+    spec: BundleSpec,
+    out_exe_path: str,
+    app_exe_path: str,
+    manifest_path: str,
+) -> Result<str, BundleError> {
+    match nsis_filename(spec) {
+        .Ok(_) => {}
+        .Err(err) => return .Err(err)
+    }
+    let app_name = match nsis_escape(spec.app_name) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let display_name = match nsis_escape(spec.display_name) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let version = match nsis_escape(spec.version) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let out_file = match nsis_escape_path(normalize_nsis_path(out_exe_path)) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let app_exe = match nsis_escape_path(normalize_nsis_path(app_exe_path)) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let manifest = match nsis_escape_path(normalize_nsis_path(manifest_path)) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let registry = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${app_name}"
+    let script = "Unicode True\nRequestExecutionLevel user\nName \"${display_name}\"\nOutFile \"${out_file}\"\nInstallDir \"$$LOCALAPPDATA\\${app_name}\"\n\nSection \"Install\"\n  SetOutPath \"$$INSTDIR\"\n  File \"${app_exe}\"\n  File \"${manifest}\"\n  WriteUninstaller \"$$INSTDIR\\Uninstall.exe\"\n  WriteRegStr HKCU \"${registry}\" \"DisplayName\" \"${display_name}\"\n  WriteRegStr HKCU \"${registry}\" \"DisplayVersion\" \"${version}\"\n  WriteRegStr HKCU \"${registry}\" \"UninstallString\" '\"$$INSTDIR\\Uninstall.exe\"'\n  WriteRegStr HKCU \"${registry}\" \"InstallLocation\" \"$$INSTDIR\"\n  CreateDirectory \"$$SMPROGRAMS\"\n  CreateShortcut \"$$SMPROGRAMS\\${display_name}.lnk\" \"$$INSTDIR\\${app_name}.exe\"\nSectionEnd\n\nSection \"Uninstall\"\n  Delete \"$$INSTDIR\\${app_name}.exe\"\n  Delete \"$$INSTDIR\\bundle-manifest.json\"\n  Delete \"$$INSTDIR\\Uninstall.exe\"\n  Delete \"$$SMPROGRAMS\\${display_name}.lnk\"\n  RMDir \"$$INSTDIR\"\n  DeleteRegKey HKCU \"${registry}\"\nSectionEnd\n"
+    .Ok(script)
+}
+
+fn zip_entry_data(move entries: Vec<ZipEntry>, name: str) -> Result<Vec<u8>, BundleError> {
+    for entry in move entries {
+        if entry.name == name {
+            return .Ok(entry.data)
+        }
+    }
+    .Err(.ArchiveFailed { detail: "bundle ZIP is missing ${name}" })
+}
+
+struct NsisStagePaths {
+    stage: str
+    script: str
+    app_exe: str
+    manifest: str
+    installer_path: str
+}
+
+fn build_windows_nsis_stage(spec: BundleSpec, paths: NsisStagePaths) -> Result<NsisOutput, BundleError> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let stage = paths.stage.clone()
+    let script_path = paths.script.clone()
+    let app_exe = paths.app_exe.clone()
+    let manifest = paths.manifest.clone()
+    let installer_path = paths.installer_path.clone()
+    let script_src = render_nsis_script(spec, installer_path, app_exe, manifest)?
+    std.sys.write_text(script_path, script_src) catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    let tool = match std.sys.Env.var("MAKENSIS") {
+        .Some(value) => {
+            if value.is_empty() {
+                "makensis"
+            } else {
+                value.clone()
+            }
+        }
+        .None => "makensis"
+    }
+    let cmd = std.sys.Command {
+        args: ["/V2", script_path]
+        cwd: stage
+        ..std.sys.command(tool)
+    }
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed { detail: "makensis not found; install NSIS 3.x or set MAKENSIS" })
+        std.sys.Nonzero { output } => return .Err(.ArchiveFailed { detail: output.stderr })
+    }
+    let installer_bytes = std.sys.Fs.read(installer_path) catch {
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed { detail: "makensis did not produce the NSIS installer output" })
+    }
+    if installer_bytes.len() == 0u64 {
+        return .Err(.ArchiveFailed { detail: "makensis produced an empty installer" })
+    }
+    let archive_blake3 = hash_bytes_blake3_hex(installer_bytes.view_of())
+    let name = match nsis_filename(spec) {
+        .Ok(n) => n
+        .Err(err) => return .Err(err)
+    }
+    let checksum_path = "${installer_path}.blake3"
+    std.sys.write_text(checksum_path, "${archive_blake3}  ${name}\n") catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(NsisOutput { installer_path, checksum_path, archive_blake3 })
+}
+
+/// Extracts the bundled Windows executable and manifest, renders an NSIS script, runs
+/// `makensis` (or `MAKENSIS`), and writes a BLAKE3 sidecar.
+pub fn build_windows_nsis(
+    project_dir: str,
+    spec: BundleSpec,
+    out_dir: str,
+    zip_path: str,
+) -> Result<NsisOutput, BundleError> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    match nsis_filename(spec) {
+        .Ok(_) => {}
+        .Err(err) => return .Err(err)
+    }
+    if spec.include_wgpu {
+        return .Err(.MissingWgpuSdk)
+    }
+    if !is_existing_directory(project_dir) {
+        return .Err(.BuildFailed { detail: "project directory does not exist or is not a directory" })
+    }
+    let name = match nsis_filename(spec) {
+        .Ok(n) => n
+        .Err(err) => return .Err(err)
+    }
+    let zip_bytes = std.sys.Fs.read(zip_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let entries = match extract_zip_entries(zip_bytes.view_of()) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let app_exe_name = "${spec.app_name}.exe"
+    let app_exe_data = match zip_entry_data(move entries, app_exe_name) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let entries2 = match extract_zip_entries(zip_bytes.view_of()) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let manifest_data = match zip_entry_data(move entries2, "bundle-manifest.json") {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let out = std.sys.Fs.resolve(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let stage = std.path.join(out, ".auro-nsis-stage-${spec.app_name}")
+    let stage_exists = std.sys.Fs.exists(stage) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    if stage_exists {
+        std.sys.Fs.remove_tree(stage) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    }
+    std.sys.Fs.create_dir(stage) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let app_exe_path = std.path.join(stage, app_exe_name)
+    let manifest_path = std.path.join(stage, "bundle-manifest.json")
+    std.sys.Fs.write(app_exe_path, app_exe_data) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.Fs.write(manifest_path, manifest_data) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let script_path = std.path.join(stage, "installer.nsi")
+    let installer_path = std.path.join(out, name)
+    let paths = NsisStagePaths {
+        stage: stage.clone()
+        script: script_path
+        app_exe: app_exe_path.clone()
+        manifest: manifest_path.clone()
+        installer_path
+    }
+    let result = build_windows_nsis_stage(spec, paths)
+    std.sys.Fs.remove_tree(stage) catch { std.sys.IoError { .. } => {
+        if result is .Ok(_) {
+            return .Err(.IoFailed)
+        }
+    } }
+    match result {
+        .Ok(v) => .Ok(v)
+        .Err(err) => .Err(err)
+    }
+}

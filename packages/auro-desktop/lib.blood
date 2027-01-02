@@ -251,6 +251,40 @@ pub fn release_single_instance(move lock: std.sys.Fs.Lock) needs { std.sys.Fs } 
     std.sys.Fs.Lock.release(move lock)
 }
 
+/// Spawns `exe_path` with `args` as a detached child process so the caller can exit cleanly.
+pub fn relaunch_current_process(exe_path: str, args: Vec<str>) -> Result<(), DesktopError> needs { std.sys.Process } {
+    match validate_safe_path(exe_path) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    let cmd = std.sys.Command {
+        args: args.clone(),
+        stdout: .Null,
+        stderr: .Null,
+        ..std.sys.command(exe_path)
+    }
+    let options = std.sys.SpawnOptions {
+        stdin: .Null,
+        stdout: .Null,
+        stderr: .Null,
+        own_group: true,
+        reset_sigpipe: false,
+        detached: true,
+    }
+    let child = std.sys.spawn_io(cmd, options) catch {
+        std.sys.IoError { .. } => return .Err(.BackendFailed)
+    }
+    let detached = std.sys.IoChild.detach(move child)
+    match detached {
+        .Ok(_) => .Ok(())
+        .Err(std.sys.IoDetachError { child, error }) => {
+            let _ = error
+            std.sys.IoChild.abort(move child)
+            .Err(.BackendFailed)
+        }
+    }
+}
+
 /// Capability-scoped desktop platform service.
 ///
 /// Swap between `DesktopHost.LinuxFreedesktop` in production and `DesktopHost.Memory`

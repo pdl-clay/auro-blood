@@ -4,5 +4,5 @@ Package {
     deps: [
         Dep { name: "auro_core" }
     ]
-    caps: [.Fs, .Process]
+    caps: [.Env, .Fs, .Process]
 }

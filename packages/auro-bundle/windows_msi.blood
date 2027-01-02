@@ -1,0 +1,313 @@
+namespace auro_bundle
+
+pub struct MsiOutput {
+    pub msi_path: str
+    pub checksum_path: str
+    pub archive_blake3: str
+}
+
+pub fn msi_filename(spec: BundleSpec) -> Result<str, BundleError> {
+    match validate_spec(spec) {
+        .Ok(()) => {}
+        .Err(err) => return .Err(err)
+    }
+    if is_windows_device_name(spec.app_name) {
+        return .Err(.InvalidAppName)
+    }
+    .Ok("${spec.app_name}-${spec.version}-windows-x86_64.msi")
+}
+
+pub fn msi_numeric_version(version: str) -> Result<str, BundleError> {
+    let n = version.len()
+    if n == 0u64 || n > 48u64 {
+        return .Err(.InvalidVersion)
+    }
+    let core_end: u64 = n
+    let end_found: bool = false
+    let scan: u64 = 0u64
+    while scan < n {
+        let b = version.byte(scan)
+        if b == 0x2du8 || b == 0x2bu8 {
+            core_end = scan
+            end_found = true
+            break
+        }
+        scan += 1u64
+    }
+    if core_end == 0u64 {
+        return .Err(.InvalidVersion)
+    }
+    if end_found && core_end + 1u64 >= n {
+        return .Err(.InvalidVersion)
+    }
+    let major: u64 = 0u64
+    let minor: u64 = 0u64
+    let patch: u64 = 0u64
+    let component: u64 = 0u64
+    let value: u64 = 0u64
+    let digits: u64 = 0u64
+    let i: u64 = 0u64
+    while i < core_end {
+        let b = version.byte(i)
+        if b == 0x2eu8 {
+            if digits == 0u64 || component >= 3u64 {
+                return .Err(.InvalidVersion)
+            }
+            if component == 0u64 {
+                major = value
+            } else if component == 1u64 {
+                minor = value
+            } else {
+                patch = value
+            }
+            component += 1u64
+            value = 0u64
+            digits = 0u64
+        } else if b >= 0x30u8 && b <= 0x39u8 {
+            if digits == 1u64 && value == 0u64 {
+                return .Err(.InvalidVersion)
+            }
+            value = value * 10u64 + (b - 0x30u8).to_u64()
+            if value > 65535u64 {
+                return .Err(.InvalidVersion)
+            }
+            digits += 1u64
+        } else {
+            return .Err(.InvalidVersion)
+        }
+        i += 1u64
+    }
+    if component != 2u64 || digits == 0u64 {
+        return .Err(.InvalidVersion)
+    }
+    patch = value
+    if major > 255u64 || minor > 255u64 || patch > 65535u64 {
+        return .Err(.InvalidVersion)
+    }
+    .Ok("${major}.${minor}.${patch}")
+}
+
+fn msi_push_hex_byte(mut out: std.text.Builder, b: u8) {
+    out.push_byte(hex_nibble(b >> 4u8))
+    out.push_byte(hex_nibble(b & 0x0fu8))
+}
+
+pub fn deterministic_msi_guid(seed: str) -> str {
+    let seed_bytes = std.bytes.of_str(seed)
+    let digest = std.hash.blake3(seed_bytes.view_of())
+    let out = std.text.Builder.with_capacity(36u64)
+    let i: u64 = 0u64
+    while i < 16u64 {
+        let raw = digest[i]
+        let b = if i == 6u64 {
+            (raw & 0x0fu8) | 0x50u8
+        } else if i == 8u64 {
+            (raw & 0x3fu8) | 0x80u8
+        } else {
+            raw
+        }
+        msi_push_hex_byte(mut out, b)
+        if i == 3u64 || i == 5u64 || i == 7u64 || i == 9u64 {
+            out.push_byte(0x2du8)
+        }
+        i += 1u64
+    }
+    out.finish()
+}
+
+pub fn xml_escape(value: str) -> Result<str, BundleError> {
+    let out = std.text.Builder.with_capacity(value.len() + 8u64)
+    for c in value.chars() {
+        let scalar: u32 = c
+        if scalar < 0x20u32 || scalar == 0x7fu32 {
+            return .Err(.InvalidDisplayName)
+        }
+        if scalar == 0x26u32 {
+            out.push_str("&amp;")
+        } else if scalar == 0x3cu32 {
+            out.push_str("&lt;")
+        } else if scalar == 0x3eu32 {
+            out.push_str("&gt;")
+        } else if scalar == 0x22u32 {
+            out.push_str("&quot;")
+        } else if scalar == 0x27u32 {
+            out.push_str("&apos;")
+        } else {
+            out.push_char(c)
+        }
+    }
+    .Ok(out.finish())
+}
+
+pub fn render_wix_source(
+    spec: BundleSpec,
+    app_exe_path: str,
+    manifest_path: str,
+) -> Result<str, BundleError> {
+    match msi_filename(spec) {
+        .Ok(_) => {}
+        .Err(err) => return .Err(err)
+    }
+    let numeric_version = match msi_numeric_version(spec.version) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let display = match xml_escape(spec.display_name) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let app_name = match xml_escape(spec.app_name) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let version = match xml_escape(numeric_version) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let app_exe = match xml_escape(app_exe_path) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let manifest = match xml_escape(manifest_path) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let upgrade_code = deterministic_msi_guid(spec.app_name)
+    let component_guid = deterministic_msi_guid("auro:msi:component:${spec.app_name}")
+    let wix = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Wix xmlns=\"http://schemas.microsoft.com/wix/2006/wi\">\n  <Product Id=\"*\" Name=\"${display}\" Language=\"1033\" Version=\"${version}\" Manufacturer=\"Auro-Blood\" UpgradeCode=\"{${upgrade_code}}\">\n    <Package InstallerVersion=\"500\" Compressed=\"yes\" InstallScope=\"perUser\" Platform=\"x64\" />\n    <MajorUpgrade DowngradeErrorMessage=\"A newer version of ${display} is already installed.\" />\n    <MediaTemplate EmbedCab=\"yes\" />\n    <Directory Id=\"TARGETDIR\" Name=\"SourceDir\">\n      <Directory Id=\"LocalAppDataFolder\">\n        <Directory Id=\"INSTALLFOLDER\" Name=\"${app_name}\">\n          <Component Id=\"MainComponent\" Guid=\"{${component_guid}}\" Win64=\"yes\">\n            <RegistryValue Root=\"HKCU\" Key=\"Software\\Auro\\${app_name}\" Name=\"installed\" Type=\"integer\" Value=\"1\" KeyPath=\"yes\" />\n            <RemoveFolder Id=\"RemoveInstallFolder\" On=\"uninstall\" />\n            <File Id=\"AppExe\" Source=\"${app_exe}\" />\n            <File Id=\"BundleManifest\" Source=\"${manifest}\" />\n          </Component>\n        </Directory>\n      </Directory>\n    </Directory>\n    <Feature Id=\"MainFeature\" Title=\"${display}\" Level=\"1\">\n      <ComponentRef Id=\"MainComponent\" />\n    </Feature>\n  </Product>\n</Wix>\n"
+    .Ok(wix)
+}
+
+struct MsiStagePaths {
+    stage: str
+    app_exe: str
+    manifest: str
+    wxs: str
+    wixobj: str
+    msi_path: str
+}
+
+fn build_windows_msi_stage(
+    spec: BundleSpec,
+    paths: MsiStagePaths,
+    app_exe_data: Vec<u8>,
+    manifest_data: Vec<u8>,
+) -> Result<MsiOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
+    let stage = paths.stage.clone()
+    let app_exe = paths.app_exe.clone()
+    let manifest = paths.manifest.clone()
+    let wxs_path = paths.wxs.clone()
+    let wixobj_path = paths.wixobj.clone()
+    let msi_path = paths.msi_path.clone()
+    std.sys.Fs.write(app_exe, app_exe_data) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.Fs.write(manifest, manifest_data) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let source = render_wix_source(spec, app_exe, manifest)?
+    std.sys.write_text(wxs_path, source) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let candle_cmd = std.sys.Command {
+        args: ["-nologo", "-arch", "x64", "-out", wixobj_path.clone(), wxs_path]
+        cwd: stage.clone()
+        ..std.sys.command("candle.exe")
+    }
+    let _ = std.sys.Process.run(candle_cmd) catch {
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed { detail: "candle.exe not found; install WiX Toolset v3 and add its bin directory to PATH" })
+        std.sys.Nonzero { output } => return .Err(.ArchiveFailed { detail: output.stderr })
+    }
+    let light_cmd = std.sys.Command {
+        args: ["-nologo", "-sval", "-out", msi_path.clone(), wixobj_path]
+        cwd: stage
+        ..std.sys.command("light.exe")
+    }
+    let _ = std.sys.Process.run(light_cmd) catch {
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed { detail: "light.exe not found; install WiX Toolset v3 and add its bin directory to PATH" })
+        std.sys.Nonzero { output } => return .Err(.ArchiveFailed { detail: output.stderr })
+    }
+    let msi_bytes = std.sys.Fs.read(msi_path) catch {
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed { detail: "WiX Toolset did not produce the MSI output" })
+    }
+    if msi_bytes.len() == 0u64 {
+        return .Err(.ArchiveFailed { detail: "WiX Toolset produced an empty MSI" })
+    }
+    let name = match msi_filename(spec) {
+        .Ok(n) => n
+        .Err(err) => return .Err(err)
+    }
+    let archive_blake3 = hash_bytes_blake3_hex(msi_bytes.view_of())
+    let checksum_path = "${msi_path}.blake3"
+    std.sys.write_text(checksum_path, "${archive_blake3}  ${name}\n") catch {
+        std.sys.IoError { .. } => return .Err(.IoFailed)
+    }
+    .Ok(MsiOutput { msi_path, checksum_path, archive_blake3 })
+}
+
+/// Extracts the bundled Windows executable and manifest, renders WiX v3 source, runs
+/// `candle.exe`/`light.exe`, and writes a BLAKE3 sidecar.
+pub fn build_windows_msi(
+    project_dir: str,
+    spec: BundleSpec,
+    out_dir: str,
+    zip_path: str,
+) -> Result<MsiOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
+    match msi_filename(spec) {
+        .Ok(_) => {}
+        .Err(err) => return .Err(err)
+    }
+    if spec.include_wgpu {
+        return .Err(.MissingWgpuSdk)
+    }
+    if !is_existing_directory(project_dir) {
+        return .Err(.BuildFailed { detail: "project directory does not exist or is not a directory" })
+    }
+    let name = match msi_filename(spec) {
+        .Ok(n) => n
+        .Err(err) => return .Err(err)
+    }
+    let zip_bytes = std.sys.Fs.read(zip_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let entries = match extract_zip_entries(zip_bytes.view_of()) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let app_exe_name = "${spec.app_name}.exe"
+    let app_exe_data = match zip_entry_data(move entries, app_exe_name) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let entries2 = match extract_zip_entries(zip_bytes.view_of()) {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    let manifest_data = match zip_entry_data(move entries2, "bundle-manifest.json") {
+        .Ok(v) => v
+        .Err(err) => return .Err(err)
+    }
+    std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let out = std.sys.Fs.resolve(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let stage = std.path.join(out, ".auro-msi-stage-${spec.app_name}")
+    let stage_exists = std.sys.Fs.exists(stage) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    if stage_exists {
+        std.sys.Fs.remove_tree(stage) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    }
+    std.sys.Fs.create_dir(stage) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    let app_exe_path = std.path.join(stage, app_exe_name)
+    let manifest_path = std.path.join(stage, "bundle-manifest.json")
+    let wxs_path = std.path.join(stage, "product.wxs")
+    let wixobj_path = std.path.join(stage, "product.wixobj")
+    let msi_path = std.path.join(out, name)
+    let paths = MsiStagePaths {
+        stage: stage.clone()
+        app_exe: app_exe_path
+        manifest: manifest_path
+        wxs: wxs_path
+        wixobj: wixobj_path
+        msi_path
+    }
+    let result = build_windows_msi_stage(spec, paths, app_exe_data, manifest_data)
+    std.sys.Fs.remove_tree(stage) catch { std.sys.IoError { .. } => {
+        if result is .Ok(_) {
+            return .Err(.IoFailed)
+        }
+    } }
+    match result {
+        .Ok(v) => .Ok(v)
+        .Err(err) => .Err(err)
+    }
+}

@@ -17,6 +17,8 @@ const RPM_SIG_SHA256: u32 = 273u32
 const RPM_SIG_SIZE: u32 = 1000u32
 const RPM_SIG_PAYLOADSIZE: u32 = 1007u32
 const RPM_TAG_FILEDIGESTALGO: u32 = 5011u32
+const RPM_TAG_PAYLOADDIGEST: u32 = 5092u32
+const RPM_TAG_PAYLOADDIGESTALGO: u32 = 5093u32
 const RPM_DIGEST_SHA256: u32 = 8u32
 
 fn is_valid_rpm_package_name(name: str) -> bool {
@@ -97,7 +99,6 @@ struct RpmHeaderBuilder {
 
 fn rpm_header_new(region_tag: u32) -> RpmHeaderBuilder {
     let data = std.bytes.Bytes.new()
-    data.resize(16u64, 0u8)
     RpmHeaderBuilder {
         region_tag
         entries: Vec.new<RpmIndexEntry>()
@@ -167,20 +168,21 @@ fn rpm_add_string_array(mut h: RpmHeaderBuilder, tag: u32, values: Vec<str>) {
 fn rpm_header_finish(mut h: RpmHeaderBuilder) -> Vec<u8> {
     let nindex = h.entries.len() + 1u64
     let neg_region_len: u32 = 0u32 - (nindex * 16u64).to_u32()
-    h.data.put_u32_be(0u64, h.region_tag)
-    h.data.put_u32_be(4u64, RPM_TYPE_BIN)
-    h.data.put_u32_be(8u64, neg_region_len)
-    h.data.put_u32_be(12u64, 16u32)
+    let trailer_offset = h.data.len().to_u32()
+    h.data.push_u32_be(h.region_tag)
+    h.data.push_u32_be(RPM_TYPE_BIN)
+    h.data.push_u32_be(neg_region_len)
+    h.data.push_u32_be(16u32)
 
     let out = std.bytes.Bytes.new()
     out.push_bytes([0x8eu8, 0xadu8, 0xe8u8, 0x01u8])
     out.push_u32_be(0u32)
     out.push_u32_be(nindex.to_u32())
     out.push_u32_be(h.data.len().to_u32())
-    // Region entry (first index entry) points at the region trailer at data offset 0.
+    // Region entry (first index entry) points at the region trailer at data offset dl - 16.
     out.push_u32_be(h.region_tag)
     out.push_u32_be(RPM_TYPE_BIN)
-    out.push_u32_be(0u32)
+    out.push_u32_be(trailer_offset)
     out.push_u32_be(16u32)
     for e in h.entries {
         out.push_u32_be(e.tag)
@@ -336,7 +338,6 @@ fn build_rpm_bytes(move files: Vec<PackageFile>, spec: BundleSpec) -> Result<Vec
     rpm_add_u32_array(mut main, 1037u32, flags)
     rpm_add_string_array(mut main, 1039u32, usernames)
     rpm_add_string_array(mut main, 1040u32, groupnames)
-    rpm_add_u32(mut main, 1046u32, cpio_len.to_u32())
     rpm_add_u32_array(mut main, 1095u32, devices)
     rpm_add_u32_array(mut main, 1096u32, inodes)
     rpm_add_string_array(mut main, 1097u32, langs)
@@ -347,6 +348,10 @@ fn build_rpm_bytes(move files: Vec<PackageFile>, spec: BundleSpec) -> Result<Vec
     rpm_add_string(mut main, 1125u32, "gzip")
     rpm_add_string(mut main, 1126u32, "9")
     rpm_add_u32(mut main, RPM_TAG_FILEDIGESTALGO, RPM_DIGEST_SHA256)
+    let payload_sha_hex = std.enc.hex_32(std.crypto.sha256(gz.view_of()))
+    let payload_digests: Vec<str> = [payload_sha_hex]
+    rpm_add_string_array(mut main, RPM_TAG_PAYLOADDIGEST, payload_digests)
+    rpm_add_u32(mut main, RPM_TAG_PAYLOADDIGESTALGO, RPM_DIGEST_SHA256)
     let main_header = rpm_header_finish(mut main)
 
     let header_plus_payload = main_header.len() + gz.len()
@@ -405,9 +410,15 @@ pub fn build_linux_rpm(out_dir: str, appdir: str, spec: BundleSpec) -> Result<Rp
     std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     let out = std.sys.Fs.resolve(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     let appdir_abs = std.sys.Fs.resolve(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
-    let files = match collect_linux_package_files(appdir_abs, spec) {
+    let collected = match collect_linux_package_files(appdir_abs, spec) {
         .Ok(f) => f
         .Err(err) => return .Err(err)
+    }
+    let files: Vec<PackageFile> = []
+    for file in move collected {
+        if !file.is_dir {
+            files.push(file)
+        }
     }
     let rpm_vec = match build_rpm_bytes(move files, spec) {
         .Ok(v) => v

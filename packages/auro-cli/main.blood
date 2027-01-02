@@ -15,6 +15,9 @@ pub enum Command {
         include_rpm: bool,
         include_arch_pkg: bool,
         include_installer: bool,
+        include_appimage: bool,
+        include_nsis: bool,
+        include_msi: bool,
     },
     Update { action: UpdateAction },
     Doctor { setup_gpu: bool },
@@ -85,6 +88,9 @@ fn parse_bundle_args(args: [str]) -> Command {
     let include_rpm: bool = false
     let include_arch_pkg: bool = false
     let include_installer: bool = false
+    let include_appimage: bool = false
+    let include_nsis: bool = false
+    let include_msi: bool = false
 
     let i: u64 = 1u64
     while i < args.len() {
@@ -103,6 +109,15 @@ fn parse_bundle_args(args: [str]) -> Command {
             i += 1u64
         } else if arg == "--installer" {
             include_installer = true
+            i += 1u64
+        } else if arg == "--appimage" {
+            include_appimage = true
+            i += 1u64
+        } else if arg == "--nsis" {
+            include_nsis = true
+            i += 1u64
+        } else if arg == "--msi" {
+            include_msi = true
             i += 1u64
         } else if arg == "--entry" {
             if i + 1u64 >= args.len() || args[i + 1u64].is_empty() || args[i + 1u64].starts_with("-") {
@@ -138,7 +153,7 @@ fn parse_bundle_args(args: [str]) -> Command {
             return .Unknown { arg: arg.clone() }
         }
     }
-    .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer }
+    .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_nsis, include_msi }
 }
 
 @derive(Eq)
@@ -147,6 +162,8 @@ pub enum UpdateAction {
     Install { root: str, manifest: str, signature: str, pubkey: str, artifact: str, payload: str }
     Rollback { root: str }
     Status { root: str, pubkey: Option<str> }
+    Keygen { out: str, pubkey_out: Option<str> }
+    Sign { manifest: str, key: str, out: str }
 }
 
 fn update_flag_value_valid(args: [str], i: u64) -> bool {
@@ -294,9 +311,79 @@ fn parse_update_status_args(args: [str]) -> Command {
     .Update { action: .Status { root: r, pubkey: pubkey } }
 }
 
+fn parse_update_keygen_args(args: [str]) -> Command {
+    let out: Option<str> = .None
+    let pubkey_out: Option<str> = .None
+    let i: u64 = 2u64
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--out" {
+            if !update_flag_value_valid(args, i) || out is .Some(_) {
+                return .Unknown { arg: "update keygen --out (expected value)" }
+            }
+            out = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--pubkey-out" {
+            if !update_flag_value_valid(args, i) || pubkey_out is .Some(_) {
+                return .Unknown { arg: "update keygen --pubkey-out (expected value)" }
+            }
+            pubkey_out = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else {
+            return .Unknown { arg: arg.clone() }
+        }
+    }
+    let o = match out {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update keygen (expected: update keygen --out <seed-path> [--pubkey-out <path>])" }
+    }
+    .Update { action: .Keygen { out: o, pubkey_out } }
+}
+
+fn parse_update_sign_args(args: [str]) -> Command {
+    let manifest: Option<str> = .None
+    let key: Option<str> = .None
+    let out: Option<str> = .None
+    let i: u64 = 2u64
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--key" {
+            if !update_flag_value_valid(args, i) || key is .Some(_) {
+                return .Unknown { arg: "update sign --key (expected value)" }
+            }
+            key = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg == "--out" {
+            if !update_flag_value_valid(args, i) || out is .Some(_) {
+                return .Unknown { arg: "update sign --out (expected value)" }
+            }
+            out = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if arg.is_empty() || arg.starts_with("-") || manifest is .Some(_) {
+            return .Unknown { arg: arg.clone() }
+        } else {
+            manifest = .Some(arg.clone())
+            i += 1u64
+        }
+    }
+    let m = match manifest {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update sign (expected: update sign <manifest> --key <seed-path> --out <sig-path>)" }
+    }
+    let k = match key {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update sign --key (expected value)" }
+    }
+    let o = match out {
+        .Some(v) => v
+        .None => return .Unknown { arg: "update sign --out (expected value)" }
+    }
+    .Update { action: .Sign { manifest: m, key: k, out: o } }
+}
+
 fn parse_update_args(args: [str]) -> Command {
     if args.len() < 2u64 {
-        return .Unknown { arg: "update (expected: update verify|install|rollback|status)" }
+        return .Unknown { arg: "update (expected: update verify|install|rollback|status|keygen|sign)" }
     }
     match args[1] {
         "verify" => parse_update_verify_args(args)
@@ -309,6 +396,8 @@ fn parse_update_args(args: [str]) -> Command {
             }
         }
         "status" => parse_update_status_args(args)
+        "keygen" => parse_update_keygen_args(args)
+        "sign" => parse_update_sign_args(args)
         other => .Unknown { arg: other.clone() }
     }
 }
@@ -1067,6 +1156,9 @@ struct BundleCliRequest {
     include_rpm: bool
     include_arch_pkg: bool
     include_installer: bool
+    include_appimage: bool
+    include_nsis: bool
+    include_msi: bool
 }
 
 fn deb_target_supported(platform: std.os.Os, arch: Option<std.os.CpuArch>) -> bool {
@@ -1148,6 +1240,36 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
         }
         if !(std.os.host_arch_raw() is .Some(.X86_64)) {
             std.sys.Stdio.eprintln("error: --installer requires an x86_64 host")
+            return 1u8
+        }
+    }
+    if req.include_appimage {
+        if !(platform is .Linux) {
+            std.sys.Stdio.eprintln("error: --appimage is Linux-only; build AppImages on Linux")
+            return 1u8
+        }
+        if !deb_target_supported(platform, std.os.host_arch_raw()) {
+            std.sys.Stdio.eprintln("error: --appimage requires an x86_64 host")
+            return 1u8
+        }
+    }
+    if req.include_nsis {
+        if !(platform is .Windows) {
+            std.sys.Stdio.eprintln("error: --nsis is Windows-only; build NSIS installers on Windows")
+            return 1u8
+        }
+        if !(std.os.host_arch_raw() is .Some(.X86_64)) {
+            std.sys.Stdio.eprintln("error: --nsis requires an x86_64 host")
+            return 1u8
+        }
+    }
+    if req.include_msi {
+        if !(platform is .Windows) {
+            std.sys.Stdio.eprintln("error: --msi is Windows-only; build MSI installers on Windows")
+            return 1u8
+        }
+        if !(std.os.host_arch_raw() is .Some(.X86_64)) {
+            std.sys.Stdio.eprintln("error: --msi requires an x86_64 host")
             return 1u8
         }
     }
@@ -1258,6 +1380,42 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
     } else {
         .None
     }
+    let appimage_spec: Option<auro_bundle.BundleSpec> = if req.include_appimage {
+        .Some(auro_bundle.BundleSpec {
+            display_name: req.app_name.clone()
+            app_name: req.app_name.clone()
+            version: req.app_version.clone()
+            entry: req.entry.clone()
+            category: "Utility"
+            include_wgpu: req.include_wgpu
+        })
+    } else {
+        .None
+    }
+    let nsis_spec: Option<auro_bundle.BundleSpec> = if req.include_nsis {
+        .Some(auro_bundle.BundleSpec {
+            display_name: req.app_name.clone()
+            app_name: req.app_name.clone()
+            version: req.app_version.clone()
+            entry: req.entry.clone()
+            category: "Utility"
+            include_wgpu: req.include_wgpu
+        })
+    } else {
+        .None
+    }
+    let msi_spec: Option<auro_bundle.BundleSpec> = if req.include_msi {
+        .Some(auro_bundle.BundleSpec {
+            display_name: req.app_name.clone()
+            app_name: req.app_name.clone()
+            version: req.app_version.clone()
+            entry: req.entry.clone()
+            category: "Utility"
+            include_wgpu: req.include_wgpu
+        })
+    } else {
+        .None
+    }
     let bundle_dir = req.dir.clone()
     let dir_info = std.sys.Fs.stat(req.dir) catch { std.sys.IoError { .. } => {
         std.sys.Stdio.eprintln(escape_env_value("error: project directory '${req.dir}' does not exist"))
@@ -1315,6 +1473,42 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
                 .Some(ispec) => {
                     match auro_bundle.build_windows_installer(bundle_dir, ispec, deb_out_dir, out.archive_path) {
                         .Ok(i) => .Some(i)
+                        .Err(err) => {
+                            report_bundle_error(err, windows)
+                            return 1u8
+                        }
+                    }
+                }
+                .None => .None
+            }
+            let appimage: Option<auro_bundle.AppImageOutput> = match appimage_spec {
+                .Some(aispec) => {
+                    match auro_bundle.build_linux_appimage(deb_out_dir, out.appdir_path, aispec) {
+                        .Ok(a) => .Some(a)
+                        .Err(err) => {
+                            report_bundle_error(err, false)
+                            return 1u8
+                        }
+                    }
+                }
+                .None => .None
+            }
+            let nsis: Option<auro_bundle.NsisOutput> = match nsis_spec {
+                .Some(nspec) => {
+                    match auro_bundle.build_windows_nsis(bundle_dir, nspec, deb_out_dir, out.archive_path) {
+                        .Ok(n) => .Some(n)
+                        .Err(err) => {
+                            report_bundle_error(err, windows)
+                            return 1u8
+                        }
+                    }
+                }
+                .None => .None
+            }
+            let msi: Option<auro_bundle.MsiOutput> = match msi_spec {
+                .Some(mspec) => {
+                    match auro_bundle.build_windows_msi(bundle_dir, mspec, deb_out_dir, out.archive_path) {
+                        .Ok(m) => .Some(m)
                         .Err(err) => {
                             report_bundle_error(err, windows)
                             return 1u8
@@ -1397,6 +1591,45 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
                 }
                 .None => {}
             }
+            match appimage {
+                .Some(a) => {
+                    std.sys.Stdio.write_out("  appimage: ${escape_env_value(a.appimage_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                    std.sys.Stdio.write_out("  appimage-sum: ${escape_env_value(a.checksum_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                }
+                .None => {}
+            }
+            match nsis {
+                .Some(n) => {
+                    std.sys.Stdio.write_out("  nsis: ${escape_env_value(n.installer_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                    std.sys.Stdio.write_out("  nsis-sum: ${escape_env_value(n.checksum_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                }
+                .None => {}
+            }
+            match msi {
+                .Some(m) => {
+                    std.sys.Stdio.write_out("  msi: ${escape_env_value(m.msi_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                    std.sys.Stdio.write_out("  msi-sum: ${escape_env_value(m.checksum_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                }
+                .None => {}
+            }
             0u8
         }
         .Err(err) => {
@@ -1425,6 +1658,12 @@ fn update_error_label(err: auro_update.UpdateError) -> str {
         .ArtifactSizeMismatch { .. } => "artifact size mismatch"
         .ArtifactDigestMismatch => "artifact digest mismatch"
         .ManifestDigestMismatch => "manifest digest mismatch"
+        .InvalidUrl => "invalid release URL"
+        .InvalidChannel => "invalid update channel"
+        .InvalidKeyId => "invalid signing key id"
+        .InvalidNotes => "release notes too large"
+        .InvalidFeed => "invalid update feed"
+        .UnknownKeyId => "unknown signing key id"
         .IoFailed => "file I/O failed"
         .InvalidPath => "invalid install path"
         .CorruptState => "corrupt install state"
@@ -1617,12 +1856,85 @@ fn run_update_status(root: str, pubkey: Option<str>) -> u8 needs { std.sys.Fs, s
     0u8
 }
 
-fn run_update(move action: UpdateAction) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+fn read_update_key_seed(key_path: str) -> Result<[u8; 32], auro_update.UpdateError> needs { std.sys.Fs } {
+    let bytes = read_update_file(key_path, 4096u64)?
+    let text = std.text.from_utf8_slice(bytes.view_of()) catch {
+        std.Malformed { .. } => return .Err(.InvalidPublicKey)
+    }
+    auro_update.decode_key_hex(text.trim())
+}
+
+fn run_update_keygen(out_path: str, pubkey_out: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let seed = match auro_update.generate_signing_seed() {
+        .Ok(v) => v
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    let seed_hex = auro_update.encode_key_hex(seed)
+    let pubkey_hex = auro_update.encode_key_hex(auro_update.public_key_from_seed(seed))
+    std.sys.write_text(out_path, seed_hex) catch {
+        std.sys.IoError { .. } => {
+            report_update_error(.IoFailed)
+            return 1u8
+        }
+    }
+    match pubkey_out {
+        .Some(path) => {
+            std.sys.write_text(path, pubkey_hex) catch {
+                std.sys.IoError { .. } => {
+                    report_update_error(.IoFailed)
+                    return 1u8
+                }
+            }
+        }
+        .None => {}
+    }
+    std.sys.Stdio.write_out("${pubkey_hex}\n") catch { err => {
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to write update output: ${err}"))
+        return 1u8
+    } }
+    0u8
+}
+
+fn run_update_sign(manifest_path: str, key_path: str, out_path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let seed = match read_update_key_seed(key_path) {
+        .Ok(v) => v
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    let manifest_bytes = match read_update_file(manifest_path, auro_update.MAX_MANIFEST_BYTES) {
+        .Ok(b) => b
+        .Err(err) => {
+            report_update_error(err)
+            return 1u8
+        }
+    }
+    let sig_hex = auro_update.sign_release_manifest(manifest_bytes.view_of(), seed)
+    std.sys.write_text(out_path, sig_hex) catch {
+        std.sys.IoError { .. } => {
+            report_update_error(.IoFailed)
+            return 1u8
+        }
+    }
+    std.sys.Stdio.write_out("signed\n") catch { err => {
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to write update output: ${err}"))
+        return 1u8
+    } }
+    0u8
+}
+
+fn run_update(move action: UpdateAction) -> u8 needs { std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     match action {
         .Verify { manifest, signature, pubkey } => run_update_verify(manifest, signature, pubkey)
         .Install { root, manifest, signature, pubkey, artifact, payload } => run_update_install(UpdateInstallRequest { root, manifest, signature, pubkey, artifact, payload })
         .Rollback { root } => run_update_rollback(root)
         .Status { root, pubkey } => run_update_status(root, pubkey)
+        .Keygen { out, pubkey_out } => run_update_keygen(out, pubkey_out)
+        .Sign { manifest, key, out } => run_update_sign(manifest, key, out)
     }
 }
 
@@ -1633,14 +1945,14 @@ fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("Commands:\n")?
     std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/hot/host)\n")?
     std.sys.Stdio.write_out("  dev [dir] [--watch]    Reload the native view on Linux; rebuild and restart on Windows\n")?
-    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz/.deb/.rpm/.pkg.tar.zst or Windows x86_64 .zip/setup.exe and .blake3 (--entry, --name, --app-version, --out, --wgpu, --deb, --rpm, --arch-pkg [Linux only], --installer [Windows only])\n")?
-    std.sys.Stdio.write_out("  update <action>        Verify, install, inspect, or roll back signed release manifests (verify|install|rollback|status)\n")?
+    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz/.deb/.rpm/.pkg.tar.zst/AppImage or Windows x86_64 .zip/setup.exe/NSIS/MSI and .blake3 (--entry, --name, --app-version, --out, --wgpu, --deb, --rpm, --arch-pkg [Linux only], --appimage [Linux only], --installer [Windows only], --nsis [Windows only], --msi [Windows only])\n")?
+    std.sys.Stdio.write_out("  update <action>        Verify, install, roll back, inspect, keygen, or sign release manifests (verify|install|rollback|status|keygen|sign)\n")?
     std.sys.Stdio.write_out("  doctor [--setup-gpu]   Inspect environment or install Linux wgpu-native v29 + wgpu-clang\n")?
     std.sys.Stdio.write_out("  version                Print Auro-Blood and pinned Blood versions\n")?
     std.sys.Stdio.write_out("  help                   Show this help message\n")?
 }
 
-pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
     let args = std.os.args()
     match parse_command(args.view_of()) {
         .New { dir } => {
@@ -1671,8 +1983,8 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
                 run_dev(dir)
             }
         }
-        .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer } => {
-            let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer }
+        .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_nsis, include_msi } => {
+            let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb, include_rpm, include_arch_pkg, include_installer, include_appimage, include_nsis, include_msi }
             run_bundle(move req, std.os.target())
         }
         .Update { action } => run_update(move action),

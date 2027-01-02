@@ -2,5 +2,5 @@ Package {
     name: "auro_update"
     version: "0.1.0"
     deps: [Dep { name: "semver", source: .Blood }]
-    caps: [.Fs]
+    caps: [.Fs, .Random]
 }
