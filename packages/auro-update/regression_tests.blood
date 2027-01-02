@@ -652,3 +652,499 @@ test "REG-091: install_release_from_path verifies bounded artifact and signing s
         assert !std.sys.Fs.exists(test_join(bad_root, "versions"))?
     }
 }
+
+fn test_query(current: str, target: str, channel: str) -> UpdateQuery {
+    UpdateQuery {
+        current_version: current.clone()
+        target: target.clone()
+        channel: channel.clone()
+    }
+}
+
+fn remote_feed_json(version: str, target: str, url: str, signature: str, blake3: str, size: u64) -> str {
+    let platforms: Vec<PlatformRelease> = []
+    platforms.push(PlatformRelease {
+        target: target.clone()
+        url: url.clone()
+        signature: signature.clone()
+        blake3: blake3.clone()
+        size
+    })
+    let feed = UpdateFeed {
+        schema_version: 1u32
+        app_name: "demo"
+        version: version.clone()
+        channel: "stable"
+        key_id: "primary"
+        pub_date: "2027-01-02T00:00:00Z"
+        notes: "remote release"
+        platforms
+    }
+    match render_update_feed(feed) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+}
+
+// REG-110: pure transport seam and end-to-end verified download flow.
+test "REG-110: update transport fetches feed and verifies signed artifact before returning path" {
+    let seed = test_seed()
+    let payload: Vec<u8> = b"remote-artifact-payload-v2"
+    let payload_blake3 = hash_artifact_blake3_hex(payload.view_of())
+    let signature = sign_artifact_bytes(payload.view_of(), seed)
+    let feed = remote_feed_json("2.0.0", LINUX_X64_TARGET, MEMORY_ARTIFACT_URL, signature, payload_blake3, payload.len())
+    let keyring: [TrustedKey] = [TrustedKey { key_id: "primary", public_key: test_public_key() }]
+    let wrong_ring: [TrustedKey] = [TrustedKey { key_id: "primary", public_key: test_other_key() }]
+    let other_id_ring: [TrustedKey] = [TrustedKey { key_id: "secondary", public_key: test_public_key() }]
+
+    provide { std.sys.MemFs, UpdateTransport.Memory(move feed.clone(), move payload.clone()) } {
+        std.sys.Fs.make_dir_all("/dl")?
+        assert UpdateTransport.fetch_text("http://memory.auro.invalid/latest.json", MAX_FEED_BYTES) is .Err(.InvalidUrl)
+        assert UpdateTransport.fetch_text(MEMORY_FEED_URL, 4u64) is .Err(.InvalidFeed)
+        match UpdateTransport.fetch_text(MEMORY_FEED_URL, MAX_FEED_BYTES) {
+            .Ok(text) => assert text == feed
+            .Err(_) => assert false
+        }
+        let direct = match UpdateTransport.download_to_path(MEMORY_ARTIFACT_URL, "/dl/direct.bin", MAX_ARTIFACT_BYTES) {
+            .Ok(result) => result
+            .Err(_) => DownloadResult { bytes_written: 0u64, blake3: "" }
+        }
+        assert direct.bytes_written == payload.len()
+        assert direct.blake3 == payload_blake3
+        assert std.sys.Fs.read("/dl/direct.bin")? == payload
+        assert UpdateTransport.download_to_path(MEMORY_ARTIFACT_URL, "/dl/too-small.bin", 4u64) is .Err(.InvalidArtifactSize)
+        assert UpdateTransport.download_to_path("http://memory.auro.invalid/artifact.bin", "/dl/bad.bin", MAX_ARTIFACT_BYTES) is .Err(.InvalidUrl)
+
+        match check_remote_update(MEMORY_FEED_URL, test_query("1.0.0", LINUX_X64_TARGET, "stable")) {
+            .Ok(info) => {
+                assert info.decision == .UpdateAvailable { current: "1.0.0", next: "2.0.0" }
+                assert info.feed.version == "2.0.0"
+                assert info.release.target == LINUX_X64_TARGET
+                assert info.release.url == MEMORY_ARTIFACT_URL
+                assert info.feed.key_id == "primary"
+            }
+            .Err(_) => assert false
+        }
+        match check_remote_update(MEMORY_FEED_URL, test_query("2.0.0", LINUX_X64_TARGET, "stable")) {
+            .Ok(info) => assert info.decision == .UpToDate { version: "2.0.0" }
+            .Err(_) => assert false
+        }
+        assert check_remote_update(MEMORY_FEED_URL, test_query("1.0.0", WINDOWS_X64_TARGET, "stable")) is .Err(.UnsupportedTarget)
+        assert check_remote_update(MEMORY_FEED_URL, test_query("1.0.0", LINUX_X64_TARGET, "beta")) is .Ok(_)
+        assert check_remote_update("http://memory.auro.invalid/latest.json", test_query("1.0.0", LINUX_X64_TARGET, "stable")) is .Err(.InvalidUrl)
+
+        match download_and_verify_update(MEMORY_FEED_URL, test_query("1.0.0", LINUX_X64_TARGET, "stable"), "/dl/out", keyring) {
+            .Ok(.Verified { artifact_path, version, target, size, blake3 }) => {
+                assert version == "2.0.0"
+                assert target == LINUX_X64_TARGET
+                assert size == payload.len()
+                assert blake3 == payload_blake3
+                assert artifact_path == "/dl/out/artifact.bin"
+                assert std.sys.Fs.exists(artifact_path)?
+                assert std.sys.Fs.read(artifact_path)? == payload
+                assert !std.sys.Fs.exists("/dl/out/.auro-download-linux-x86_64.tmp")?
+            }
+            _ => assert false
+        }
+        match download_and_verify_update(MEMORY_FEED_URL, test_query("2.0.0", LINUX_X64_TARGET, "stable"), "/dl/current", keyring) {
+            .Ok(.UpToDate { version }) => assert version == "2.0.0"
+            _ => assert false
+        }
+        assert download_and_verify_update(MEMORY_FEED_URL, test_query("1.0.0", LINUX_X64_TARGET, "stable"), "/dl/wrong-key", wrong_ring) is .Err(.SignatureInvalid)
+        assert download_and_verify_update(MEMORY_FEED_URL, test_query("1.0.0", LINUX_X64_TARGET, "stable"), "/dl/unknown-key", other_id_ring) is .Err(.UnknownKeyId)
+        assert !std.sys.Fs.exists("/dl/wrong-key/artifact.bin")?
+        assert !std.sys.Fs.exists("/dl/unknown-key/artifact.bin")?
+        assert !std.sys.Fs.exists("/dl/wrong-key/.auro-download-linux-x86_64.tmp")?
+    }
+
+    // Bad digest, wrong size, and oversized feeds fail closed.
+    let bad_digest_feed = remote_feed_json("2.0.0", LINUX_X64_TARGET, MEMORY_ARTIFACT_URL, signature, test_hex64(), payload.len())
+    provide { std.sys.MemFs, UpdateTransport.Memory(move bad_digest_feed.clone(), move payload.clone()) } {
+        assert download_and_verify_update(MEMORY_FEED_URL, test_query("1.0.0", LINUX_X64_TARGET, "stable"), "/dl/bad-digest", keyring) is .Err(.ArtifactDigestMismatch)
+        assert !std.sys.Fs.exists("/dl/bad-digest/artifact.bin")?
+    }
+    let bad_size_feed = remote_feed_json("2.0.0", LINUX_X64_TARGET, MEMORY_ARTIFACT_URL, signature, payload_blake3, payload.len() + 1u64)
+    provide { std.sys.MemFs, UpdateTransport.Memory(move bad_size_feed.clone(), move payload.clone()) } {
+        assert download_and_verify_update(MEMORY_FEED_URL, test_query("1.0.0", LINUX_X64_TARGET, "stable"), "/dl/bad-size", keyring) is .Err(.ArtifactSizeMismatch { .. })
+    }
+    let oversized_feed = std.text.repeat(" ", MAX_FEED_BYTES + 1u64)
+    provide { std.sys.MemFs, UpdateTransport.Memory(move oversized_feed.clone(), move payload.clone()) } {
+        assert check_remote_update(MEMORY_FEED_URL, test_query("1.0.0", LINUX_X64_TARGET, "stable")) is .Err(.InvalidFeed)
+        assert check_feed_text(std.text.repeat(" ", MAX_FEED_BYTES + 1u64), test_query("1.0.0", LINUX_X64_TARGET, "stable")) is .Err(.InvalidFeed)
+    }
+}
+
+struct TestZipEntry {
+    name_bytes: Vec<u8>
+    data: Vec<u8>
+    method: u16 = 0u16
+    flags: u16 = 0u16
+    external_attrs: u32 = 0u32
+    claimed_uncompressed: Option<u64> = .None
+}
+
+fn test_zip_entry(name: str, data: [u8], method: u16, external_attrs: u32) -> TestZipEntry {
+    TestZipEntry {
+        name_bytes: std.bytes.of_str(name)
+        data: copy_test_bytes(data)
+        method
+        flags: 0u16
+        external_attrs
+        claimed_uncompressed: .None
+    }
+}
+
+fn copy_test_bytes(bytes: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(bytes.len())
+    for b in bytes {
+        out.push(b)
+    }
+    out
+}
+
+fn build_test_zip(entries: Vec<TestZipEntry>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let central = std.bytes.Bytes.new()
+    let written: u64 = 0u64
+    for entry in entries {
+        let item = entry.clone()
+        let data_view = item.data.view_of()
+        let crc: u32 = std.hash.crc32(data_view)
+        let compressed: Vec<u8> = if item.method == 8u16 {
+            std.compress.deflate.deflate(data_view)
+        } else {
+            item.data.clone()
+        }
+        let uncomp_size = match item.claimed_uncompressed {
+            .Some(value) => value
+            .None => item.data.len()
+        }
+        let offset = out.len()
+        out.push_u32_le(0x04034b50u32)
+        out.push_u16_le(20u16)
+        out.push_u16_le(item.flags)
+        out.push_u16_le(item.method)
+        out.push_u16_le(0u16)
+        out.push_u16_le(0x0021u16)
+        out.push_u32_le(crc)
+        out.push_u32_le(compressed.len().to_u32())
+        out.push_u32_le(uncomp_size.to_u32())
+        out.push_u16_le(item.name_bytes.len().to_u16())
+        out.push_u16_le(0u16)
+        out.push_bytes(item.name_bytes.view_of())
+        out.push_bytes(compressed.view_of())
+
+        central.push_u32_le(0x02014b50u32)
+        central.push_u16_le(0x031eu16)
+        central.push_u16_le(20u16)
+        central.push_u16_le(item.flags)
+        central.push_u16_le(item.method)
+        central.push_u16_le(0u16)
+        central.push_u16_le(0x0021u16)
+        central.push_u32_le(crc)
+        central.push_u32_le(compressed.len().to_u32())
+        central.push_u32_le(uncomp_size.to_u32())
+        central.push_u16_le(item.name_bytes.len().to_u16())
+        central.push_u16_le(0u16)
+        central.push_u16_le(0u16)
+        central.push_u16_le(0u16)
+        central.push_u16_le(0u16)
+        central.push_u32_le(item.external_attrs)
+        central.push_u32_le(offset.to_u32())
+        central.push_bytes(item.name_bytes.view_of())
+        written += 1u64
+    }
+    let cd_offset = out.len().to_u32()
+    let cd_size = central.len().to_u32()
+    out.push_bytes(central.view_of())
+    out.push_u32_le(0x06054b50u32)
+    out.push_u16_le(0u16)
+    out.push_u16_le(0u16)
+    out.push_u16_le(written.to_u16())
+    out.push_u16_le(written.to_u16())
+    out.push_u32_le(cd_size)
+    out.push_u32_le(cd_offset)
+    out.push_u16_le(0u16)
+    out.into_vec()
+}
+
+fn patch_zip_entry_count(zip: Vec<u8>, count: u16) -> Vec<u8> {
+    let out = copy_test_bytes(zip.view_of())
+    if out.len() < 22u64 {
+        return out
+    }
+    let eocd = out.len() - 22u64
+    out[eocd + 8u64] = (count & 0xFFu16).to_u8()
+    out[eocd + 9u64] = (count >> 8u16).to_u8()
+    out[eocd + 10u64] = (count & 0xFFu16).to_u8()
+    out[eocd + 11u64] = (count >> 8u16).to_u8()
+    out
+}
+
+// REG-111: safe archive path validation and pure-Blood ZIP extraction.
+test "REG-111: extract_zip_safe rejects traversal and extracts stored and deflated entries" {
+    assert validate_archive_entry_path("app/readme.txt") is .Ok(())
+    assert validate_archive_entry_path("app/") is .Ok(())
+    assert validate_archive_entry_path("") is .Err(.UnsafeArchivePath)
+    assert validate_archive_entry_path("../evil.txt") is .Err(.UnsafeArchivePath)
+    assert validate_archive_entry_path("app/../../evil.txt") is .Err(.UnsafeArchivePath)
+    assert validate_archive_entry_path("/abs/path.txt") is .Err(.UnsafeArchivePath)
+    assert validate_archive_entry_path("C:\\Windows\\evil.txt") is .Err(.UnsafeArchivePath)
+    assert validate_archive_entry_path("app\\..\\evil.txt") is .Err(.UnsafeArchivePath)
+    assert validate_archive_entry_path("app/./file.txt") is .Err(.UnsafeArchivePath)
+    assert validate_archive_entry_path("app//file.txt") is .Err(.UnsafeArchivePath)
+    assert validate_archive_entry_path("app/file.txt:stream") is .Err(.UnsafeArchivePath)
+    let nul_name = std.bytes.of_str("a")
+    nul_name.push_byte(0u8)
+    nul_name.push_byte(0x62u8)
+    match try std.text.from_utf8_slice(nul_name.view_of()) {
+        .Ok(nul_text) => assert validate_archive_entry_path(nul_text) is .Err(.UnsafeArchivePath)
+        .Err(_) => assert false
+    }
+
+    let stored: Vec<u8> = b"stored-payload"
+    let nested: Vec<u8> = b"nested-deflated-payload-that-compresses"
+    let entries: Vec<TestZipEntry> = [
+        test_zip_entry("app/", [], 0u16, 0u32),
+        test_zip_entry("app/readme.txt", stored.view_of(), 0u16, 0u32),
+        test_zip_entry("app/sub/data.txt", nested.view_of(), 8u16, 0u32),
+    ]
+    let zip = build_test_zip(entries)
+    provide { std.sys.MemFs } {
+        match extract_zip_safe(zip.view_of(), "/extract") {
+            .Ok(result) => {
+                assert result.files_written == 2u64
+                assert result.directories_created >= 1u64
+                assert result.bytes_written == stored.len() + nested.len()
+            }
+            .Err(_) => assert false
+        }
+        assert std.sys.Fs.read("/extract/app/readme.txt")? == stored
+        assert std.sys.Fs.read("/extract/app/sub/data.txt")? == nested
+        assert !std.sys.Fs.exists("/evil.txt")?
+    }
+
+    // Zip-slip traversal, absolute paths, Windows drive paths, symlinks, and NULs.
+    let evil_names: Vec<str> = ["../evil.txt", "/abs.txt", "C:\\evil.txt", "app\\..\\evil.txt", "app/../../evil.txt"]
+    for name in evil_names {
+        let bad_zip = build_test_zip([test_zip_entry(name, stored.view_of(), 0u16, 0u32)])
+        provide { std.sys.MemFs } {
+            assert extract_zip_safe(bad_zip.view_of(), "/evil") is .Err(.UnsafeArchivePath)
+            assert !std.sys.Fs.exists("/evil/evil.txt")?
+        }
+    }
+    let symlink = build_test_zip([test_zip_entry("link", [], 0u16, 0xA1FF0000u32)])
+    provide { std.sys.MemFs } {
+        assert extract_zip_safe(symlink.view_of(), "/symlink") is .Err(.UnsafeArchivePath)
+    }
+
+    // Zip bombs, unsupported methods, encryption, CRC tampering, and truncation.
+    let huge_entry = TestZipEntry {
+        name_bytes: std.bytes.of_str("big.bin")
+        data: std.bytes.of_str("x")
+        method: 0u16
+        flags: 0u16
+        external_attrs: 0u32
+        claimed_uncompressed: .Some(MAX_ARCHIVE_UNCOMPRESSED_BYTES + 1u64)
+    }
+    let huge_zip = build_test_zip([huge_entry])
+    provide { std.sys.MemFs } {
+        assert extract_zip_safe(huge_zip.view_of(), "/huge") is .Err(.ArchiveTooLarge)
+    }
+    let many = patch_zip_entry_count(build_test_zip([test_zip_entry("a.txt", stored.view_of(), 0u16, 0u32)]), (MAX_ARCHIVE_ENTRIES + 1u64).to_u16())
+    provide { std.sys.MemFs } {
+        assert extract_zip_safe(many.view_of(), "/many") is .Err(.TooManyArchiveEntries)
+    }
+    let unsupported = build_test_zip([test_zip_entry("a.txt", stored.view_of(), 99u16, 0u32)])
+    provide { std.sys.MemFs } {
+        assert extract_zip_safe(unsupported.view_of(), "/unsupported") is .Err(.UnsupportedArchiveCompression)
+    }
+    let encrypted_entry = TestZipEntry {
+        name_bytes: std.bytes.of_str("a.txt")
+        data: std.bytes.of_str("secret")
+        method: 0u16
+        flags: 1u16
+        external_attrs: 0u32
+        claimed_uncompressed: .None
+    }
+    let encrypted = build_test_zip([encrypted_entry])
+    provide { std.sys.MemFs } {
+        assert extract_zip_safe(encrypted.view_of(), "/encrypted") is .Err(.InvalidArchive)
+    }
+    let crc_bad = build_test_zip([test_zip_entry("a.txt", stored.view_of(), 0u16, 0u32)])
+    if crc_bad.len() > 35u64 {
+        crc_bad[35u64] = crc_bad[35u64] ^ 0xFFu8
+    }
+    provide { std.sys.MemFs } {
+        assert extract_zip_safe(crc_bad.view_of(), "/crc") is .Err(.InvalidArchive)
+        assert extract_zip_safe(crc_bad.view_of()[0..10u64], "/truncated") is .Err(.InvalidArchive)
+    }
+}
+
+fn test_base_meta() -> FeedMetadata {
+    FeedMetadata {
+        version: "2.0.0"
+        channel: "stable"
+        key_id: "primary"
+        pub_date: "2027-01-02T00:00:00Z"
+        notes: "release notes"
+    }
+}
+
+fn test_base_release() -> PlatformUpdateInput {
+    let payload: Vec<u8> = b"feed-artifact"
+    PlatformUpdateInput {
+        target: LINUX_X64_TARGET.clone()
+        url: "https://releases.example.com/demo-2.0.0-linux-x86_64.tar.gz"
+        signature: std.text.repeat("a", 128u64)
+        blake3: hash_artifact_blake3_hex(payload.view_of())
+        size: payload.len()
+    }
+}
+
+// REG-112: latest.json feed builder and multi-platform merge.
+test "REG-112: upsert_feed_platform builds and merges multi-platform feeds with strict validation" {
+    let windows_url = "https://releases.example.com/demo-2.0.0-windows-x86_64.zip"
+    let linux_json = match upsert_feed_platform(.None, test_base_meta(), test_base_release()) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    match parse_update_feed(linux_json) {
+        .Ok(feed) => {
+            assert feed.app_name == DEFAULT_FEED_APP_NAME
+            assert feed.version == "2.0.0"
+            assert feed.channel == "stable"
+            assert feed.key_id == "primary"
+            assert feed.notes == "release notes"
+            assert feed.platforms.len() == 1u64
+            assert feed.platforms[0].target == LINUX_X64_TARGET
+        }
+        .Err(_) => assert false
+    }
+    let merge_meta = FeedMetadata {
+        pub_date: "2027-01-02T00:00:01Z"
+        notes: "release notes v2"
+        ..test_base_meta()
+    }
+    let merge_release = PlatformUpdateInput {
+        target: WINDOWS_X64_TARGET.clone()
+        url: windows_url.clone()
+        ..test_base_release()
+    }
+    let merged_json = match upsert_feed_platform(.Some(linux_json.clone()), merge_meta, merge_release) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    match parse_update_feed(merged_json) {
+        .Ok(feed) => {
+            assert feed.platforms.len() == 2u64
+            assert feed.pub_date == "2027-01-02T00:00:01Z"
+            assert feed.notes == "release notes v2"
+            assert select_platform_release(feed, LINUX_X64_TARGET) is .Ok(_)
+            assert select_platform_release(feed, WINDOWS_X64_TARGET) is .Ok(_)
+        }
+        .Err(_) => assert false
+    }
+    let replaced_url = "https://releases.example.com/demo-2.0.0-linux-x86_64.tar.gz.asc"
+    let replace_meta = FeedMetadata {
+        pub_date: "2027-01-02T00:00:02Z"
+        notes: "updated"
+        ..test_base_meta()
+    }
+    let replace_release = PlatformUpdateInput {
+        url: replaced_url.clone()
+        ..test_base_release()
+    }
+    let replaced_json = match upsert_feed_platform(.Some(merged_json), replace_meta, replace_release) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    match parse_update_feed(replaced_json) {
+        .Ok(feed) => {
+            assert feed.platforms.len() == 2u64
+            match select_platform_release(feed, LINUX_X64_TARGET) {
+                .Ok(release) => assert release.url == replaced_url
+                .Err(_) => assert false
+            }
+        }
+        .Err(_) => assert false
+    }
+    let bump_meta = FeedMetadata {
+        version: "3.0.0"
+        channel: "beta"
+        key_id: "secondary"
+        pub_date: "2027-01-03T00:00:00Z"
+        notes: "next"
+        ..test_base_meta()
+    }
+    let bump_release = PlatformUpdateInput {
+        target: WINDOWS_X64_TARGET.clone()
+        url: "https://releases.example.com/demo-3.0.0-windows-x86_64.zip"
+        ..test_base_release()
+    }
+    let bumped_json = match upsert_feed_platform(.Some(linux_json.clone()), bump_meta, bump_release) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    match parse_update_feed(bumped_json) {
+        .Ok(feed) => {
+            assert feed.version == "3.0.0"
+            assert feed.channel == "beta"
+            assert feed.key_id == "secondary"
+            assert feed.platforms.len() == 1u64
+            assert feed.platforms[0].target == WINDOWS_X64_TARGET
+        }
+        .Err(_) => assert false
+    }
+
+    // Named merge preserves app identity and rejects cross-app merges.
+    let named_meta = FeedMetadata { notes: "named", ..test_base_meta() }
+    let named = match upsert_feed_platform_for_app("log-viewer", .None, named_meta, test_base_release()) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    match parse_update_feed(named) {
+        .Ok(feed) => assert feed.app_name == "log-viewer"
+        .Err(_) => assert false
+    }
+    let named_merged = match upsert_feed_platform_for_app("log-viewer", .Some(named.clone()), named_meta, merge_release) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    match parse_update_feed(named_merged) {
+        .Ok(feed) => assert feed.platforms.len() == 2u64
+        .Err(_) => assert false
+    }
+    assert upsert_feed_platform_for_app("other-app", .Some(named.clone()), named_meta, test_base_release()) is .Err(.AppMismatch)
+    let generic_merge = upsert_feed_platform(.Some(named), named_meta, merge_release)
+    assert generic_merge is .Ok(_)
+
+    // Validation failures propagate from feed and platform validation.
+    let bad_url_release = PlatformUpdateInput {
+        url: "http://releases.example.com/a.tar.gz"
+        ..test_base_release()
+    }
+    assert upsert_feed_platform(.None, test_base_meta(), bad_url_release) is .Err(.InvalidUrl)
+    let bad_version_meta = FeedMetadata { version: "1.0", ..test_base_meta() }
+    assert upsert_feed_platform(.None, bad_version_meta, test_base_release()) is .Err(.InvalidVersion)
+    let bad_channel_meta = FeedMetadata { channel: "canary", ..test_base_meta() }
+    assert upsert_feed_platform(.None, bad_channel_meta, test_base_release()) is .Err(.InvalidChannel)
+    let bad_key_meta = FeedMetadata { key_id: "bad key", ..test_base_meta() }
+    assert upsert_feed_platform(.None, bad_key_meta, test_base_release()) is .Err(.InvalidKeyId)
+    let bad_target_release = PlatformUpdateInput { target: "macos-arm64", ..test_base_release() }
+    assert upsert_feed_platform(.None, test_base_meta(), bad_target_release) is .Err(.UnsupportedTarget)
+    let bad_sig_release = PlatformUpdateInput { signature: "bad", ..test_base_release() }
+    assert upsert_feed_platform(.None, test_base_meta(), bad_sig_release) is .Err(.SignatureInvalid)
+    let bad_digest_release = PlatformUpdateInput { blake3: "ABC", ..test_base_release() }
+    assert upsert_feed_platform(.None, test_base_meta(), bad_digest_release) is .Err(.InvalidArtifactDigest)
+    let zero_size_release = PlatformUpdateInput { size: 0u64, ..test_base_release() }
+    assert upsert_feed_platform(.None, test_base_meta(), zero_size_release) is .Err(.InvalidArtifactSize)
+    let huge_size_release = PlatformUpdateInput { size: MAX_ARTIFACT_BYTES + 1u64, ..test_base_release() }
+    assert upsert_feed_platform(.None, test_base_meta(), huge_size_release) is .Err(.InvalidArtifactSize)
+    let empty_date_meta = FeedMetadata { pub_date: "", ..test_base_meta() }
+    assert upsert_feed_platform(.None, empty_date_meta, test_base_release()) is .Err(.InvalidFeed)
+    let long_notes_meta = FeedMetadata { notes: std.text.repeat("n", MAX_FEED_NOTES_BYTES + 1u64), ..test_base_meta() }
+    assert upsert_feed_platform(.None, long_notes_meta, test_base_release()) is .Err(.InvalidNotes)
+    assert upsert_feed_platform(.Some("not json"), test_base_meta(), test_base_release()) is .Err(.MalformedManifest)
+    let _ = windows_url
+}
