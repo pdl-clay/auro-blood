@@ -115,6 +115,15 @@ DOC_SPECS: list[DocSpec] = [
         summary_pt="Troca em duas fases (stage_load -> ABI probe -> commit_active) e segurança de .rodata.",
     ),
     DocSpec(
+        slug="security-boundaries",
+        source="docs/architecture/security-boundaries.md",
+        title="Security Boundaries",
+        summary="Initial Phase 5 review of hot-reload, plugin RPC, native plugin, and webview trust boundaries.",
+        group="arch",
+        title_pt="Fronteiras de Segurança",
+        summary_pt="Revisão inicial da Fase 5 das fronteiras de hot reload, plugins e webview.",
+    ),
+    DocSpec(
         slug="platform-support",
         source="docs/reference/platform-support.md",
         title="Platform Support",

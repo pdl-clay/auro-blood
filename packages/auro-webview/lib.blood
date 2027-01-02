@@ -1,0 +1,28 @@
+namespace auro_webview
+
+const MAX_DOCUMENT_BYTES: u64 = 262144
+
+@derive(Copy)
+pub enum Error { InvalidDocument, InvalidHelperPath, ViewerFailed, UnsupportedPlatform }
+
+/// Show one bundled HTML document and return after the viewer closes.
+/// The helper is a trusted executable supplied by the app, not by a plugin or the document.
+pub fn show_docs(helper: str, html: str) needs { std.sys.Process } fails { Error, std.sys.IoError } {
+    if !(std.os.target() is .Linux) { fail .UnsupportedPlatform }
+    if !helper.starts_with("/") { fail .InvalidHelperPath }
+    if html.is_empty() || html.len() > MAX_DOCUMENT_BYTES { fail .InvalidDocument }
+    let cmd = std.sys.command(helper)
+    let options = std.sys.SpawnOptions.piped()
+    options.stdout = .Null
+    options.stderr = .Inherit
+    let child = std.sys.spawn_io(cmd, options)?
+    child.write_all(html) catch {
+        std.sys.IoError { kind, path } => {
+            child.abort()
+            fail std.sys.IoError { kind, path }
+        },
+    }
+    child.close_stdin()
+    let exit = child.wait()?
+    if !(exit is .Code { code: 0 }) { fail .ViewerFailed }
+}

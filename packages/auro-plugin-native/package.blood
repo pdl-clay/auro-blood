@@ -1,0 +1,10 @@
+Package {
+    name: "auro_plugin_native"
+    entry: "auro_plugin_native.main"
+    caps: [.Env, .Stdio]
+    ffi: Ffi {
+        symbols: ["auro_native_format"]
+        common: Link { c_sources: ["native_loader.c"] }
+        linux: Link { libs: ["dl"] }
+    }
+}

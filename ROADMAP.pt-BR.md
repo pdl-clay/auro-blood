@@ -65,19 +65,24 @@ O Blood lança versões com breaking changes muito rápido durante o `0.0.x`. Pa
 
 #### Trabalho de distribuição adiado
 
-- Formatos nativos: AppImage/DEB/RPM para Linux, `.app`/`.dmg` para macOS e MSI/NSIS para Windows.
+- Formatos nativos: pacotes `.deb` para Linux estão disponíveis via `auro bundle --deb`; AppImage/RPM para Linux, `.app`/`.dmg` para macOS e MSI/NSIS para Windows continuam adiados.
 - Validação em instalação limpa do Windows e hot reload no mesmo processo quando o Blood suportar a ligação da DLL convidada ao runtime do host.
 - `auro-update`: manifestos de release assinados e rollback atômico, condicionados a uma base de cripto/TLS auditada.
 
-### Fase 4 — Extensible
+### Fase 4 — Extensible *(concluída)*
 
-- Host de plugins com capabilities aproveitando `caps`/`grants` do Blood e fronteiras `--emit cdylib`/`dylib`.
-- Ponte RPC fora de processo para extensões não confiáveis.
-- Escape hatch opcional e isolado de webview (apenas OAuth / documentação embutida).
-- **Critério de saída:** um plugin externo executa sob capabilities restritas sem acesso a serviços de host não concedidos.
+- **Fronteiras de plugins:** o `auro-plugin` executa um plugin externo explícito sob Bubblewrap, com namespaces privados, ambiente limpo, descritores herdados do host cercados e RPC JSON versionado e limitado sobre stdio. Apenas o método concedido `log.input` retorna dados; métodos não concedidos são negados. Veja [examples/log-format-plugin](examples/log-format-plugin/README.md).
+- **Plugins nativos confiáveis:** o `auro-plugin-native` carrega um `cdylib` Blood selecionado por caminho absoluto através de uma ABI C versionada. Código nativo executa com os privilégios do host e permanece mapeado até o fim do processo; use o caminho RPC isolado para extensões não confiáveis. Veja [examples/native-log-format-plugin](examples/native-log-format-plugin/README.md).
+- **[Webview opcional no Linux](examples/offline-docs/README.md):** exibe documentação offline empacotada em um helper separado GTK 4 + WebKitGTK 6 sem adicionar dependência de webview ao build do app. O helper usa sessão efêmera, CSP restritiva, política de navegação fail-closed e nenhum script ou ponte com o host; OAuth fica no navegador do sistema.
+- **Critério de saída atingido:** `scripts/test-plugin-rpc.sh` executa um plugin externo sob capabilities restritas sem acesso a serviços de host não concedidos, incluindo negação de RPC, sistema de arquivos, descritores cercados, ambiente e rede loopback. `scripts/test-plugin-native.sh` e `scripts/test-webview-docs.sh` verificam as outras fronteiras.
+
+#### Trabalho de extensibilidade adiado
+
+- Hosts de plugins multiplataforma, instaladores e UI de permissões. A referência RPC no Linux não é uma auditoria de segurança de sandbox nem limite rígido de CPU/memória.
+- Assinatura, revogação e descoberta de plugins; plugins nativos atualmente exigem um caminho absoluto confiável explícito.
 
 ### Fase 5 — 1.0
 
 - Congelamento de API alinhado ao marco de estabilidade do Blood.
-- Auditoria de segurança das fronteiras de hot reload, plugins e updater.
-- Gates de regressão de performance no CI (cold start, RAM PSS idle, payload binário, latência de reload warm).
+- Auditoria de segurança das fronteiras de hot reload, plugins e updater; a revisão inicial e os endurecimentos de plugin/hot reload/desktop/CLI/manifesto de bundle estão em [docs/architecture/security-boundaries.md](docs/architecture/security-boundaries.md), com o updater adiado.
+- Gates de regressão de performance no CI: orçamentos Tier-2 para o primeiro ciclo de `auro dev` (`dev_reload_ms`), cold start do pacote (`cold_start_ms`), payload binário (`binary_payload_bytes`) e RAM PSS idle (`idle_pss_kb`) via `scripts/check-perf.py`.

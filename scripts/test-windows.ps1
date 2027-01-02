@@ -30,8 +30,11 @@ try {
     }
     Wait-ForOutput $stdout 'count=1 label=v1'
     $valid = Get-Content -LiteralPath $view -Raw
-    Set-Content -LiteralPath $view -Encoding Ascii 'this cannot compile'
+    $invalid = [string][char]27 + '[31m this cannot compile'
+    Set-Content -LiteralPath $view -Encoding Ascii $invalid
     Wait-ForOutput $stderr 'Windows app build failed'
+    if (Select-String -LiteralPath $stderr -SimpleMatch ([string][char]27) -Quiet) { throw 'Windows build error leaked a raw ESC byte' }
+    if (-not (Select-String -LiteralPath $stderr -SimpleMatch '\u001b' -Quiet)) { throw 'Windows build error did not escape ESC' }
     Set-Content -LiteralPath $view -Encoding Ascii $valid.Replace('"v1"', '"v2"')
     Wait-ForOutput $stdout 'count=1 label=v2'
     Wait-ForOutput $stderr 'restarted \(Windows rebuild; in-memory state reset\)'
@@ -39,6 +42,15 @@ try {
     $watcher.WaitForExit()
     $watcher = $null
     Write-Host 'PASS: REG-034 Windows dev rebuilds after edits and recovers from a failed edit'
+
+    Set-Content -LiteralPath $view -Encoding Ascii $invalid
+    $badOut = Join-Path $work 'bad-bundle.out'
+    $badErr = Join-Path $work 'bad-bundle.err'
+    $bad = Start-Process -FilePath $Auro -ArgumentList 'bundle', 'demo', '--name', 'demo', '--out', 'dist-bad' -WorkingDirectory $work -Wait -PassThru -RedirectStandardOutput $badOut -RedirectStandardError $badErr
+    if ($bad.ExitCode -eq 0) { throw 'Expected the invalid source bundle to fail' }
+    if (Select-String -LiteralPath $badErr -SimpleMatch ([string][char]27) -Quiet) { throw 'Windows bundle error leaked a raw ESC byte' }
+    if (-not (Select-String -LiteralPath $badErr -SimpleMatch '\u001b' -Quiet)) { throw 'Windows bundle error did not escape ESC' }
+    Set-Content -LiteralPath $view -Encoding Ascii $valid.Replace('"v1"', '"v2"')
 
     & $Auro bundle demo --name demo --app-version 2.4.1 --out dist
     if ($LASTEXITCODE -ne 0) { throw 'Windows bundle failed' }

@@ -9,6 +9,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ## [Unreleased]
 
 ### Added
+- Tier-2 performance budgets: `scripts/check-perf.py` enforces the first `auro dev` cycle latency (`dev_reload_ms`), bundled reference-app cold start (`cold_start_ms`), binary payload (`binary_payload_bytes`), and idle PSS RAM (`idle_pss_kb`) limits from `scripts/perf-budgets.json`, with a standalone checker regression test.
+- Linux Debian packages: `auro bundle --deb` writes an amd64 `.deb` and BLAKE3 sidecar from the staged AppDir without requiring `dpkg-deb`; `--deb` requires Linux x86_64.
+- Optional offline help on Linux: display bundled documentation in a separate WebKitGTK window without adding a webview dependency to the native app build.
+- Trusted native plugins on glibc Linux: explicitly load a standalone Blood `cdylib` through a versioned C ABI, without sharing the host runtime.
+- Linux plugin RPC reference: run a standalone log formatter under Bubblewrap, with only the selected log line available through the host and no fallback outside the sandbox.
 - Windows x86_64: `auro dev --watch` rebuilds and restarts a normal executable without in-process hot reload. `auro bundle` creates a portable `.zip` and BLAKE3 sidecar.
 - `auro bundle --app-version <version>` sets the app version in the Linux archive name, checksum sidecar, and bundle manifest. Omitting the flag keeps the existing Auro-Blood version default.
 - Experimental Windows x86_64 keychain adapter: opt-in lookup and deletion of application-scoped generic credentials in Windows Credential Manager.
@@ -53,6 +58,25 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   - `.github/dependabot.yml`, `.github/CODEOWNERS`, YAML issue forms, and PR template.
 
 ### Fixed
+- `auro new` now refuses existing non-empty directories before creating or overwriting any files, while existing empty and nonexistent directories still scaffold; `new` and `dev` reject dash-prefixed option-like directory arguments; `REG-057`, `REG-058`.
+- Linux bundle staging removes any pre-existing `<app>.AppDir` before staging so stale files cannot enter new archives; `auro bundle` rejects missing/non-directory projects before creating `--out`, and Linux/Windows build process I/O failures now report actionable detail; `REG-059`, `REG-060`.
+- `auro doctor` resolves the managed wgpu-native cache from non-empty `XDG_CACHE_HOME` before `$HOME`, warns separately when `BLOOD_CC` is not a regular file without changing the escaped `BLOOD_CC:` line, and `doctor --setup-gpu` rejects Windows with a Linux-only error; `REG-061`, `REG-062`, `REG-063`.
+- `scripts/test-gpu-bundle.sh` preflights `blood`, `xvfb-run`, `xauth`, `xdotool`, and system wgpu headers with actionable diagnostics, and prints unexpected `--wgpu` bundle errors instead of exiting silently when the missing-link assertion fails.
+- CLI diagnostics for the managed GPU SDK now use fixed `~/.cache/auro/wgpu-native` text and a copyable `$HOME`-relative export command, and escape untrusted tool/error output across doctor, GPU setup, bundle compiler/inspect/archive diagnostics, Linux and Windows dev build failures, watcher errors, and user-supplied path/argument diagnostics; `REG-042`, `REG-046`, `REG-051`, `REG-052`, `REG-056`, `scripts/test-bundle.sh`, `scripts/test-gpu-bundle.sh`, `scripts/test-hot-reload.sh`, and `scripts/test-windows.ps1` lock the escaping.
+- GPU Debian packages now install the executable and renderer under app-private `/usr/lib/<app>/bin` and `/usr/lib/<app>/lib` with a `/usr/bin/<app>` launcher, so multiple packages do not conflict over `libwgpu_native.so`; package directories are normalized to `0755` and non-x86_64 ELF payloads are rejected.
+- `--deb` rejects non-Linux and non-x86_64 hosts before creating output, and Debian metadata rejects empty version revisions and names outside the shared bundle-name rules.
+- `scripts/test-hot-reload.sh` now resolves the repository root from its own path, so the regression gate works from any working directory.
+- Linux bundles now remove `.auro-bundle-stage` after both successful and failed builds, avoiding leftover build artifacts in the output directory; `REG-055` locks the cleanup.
+- Bundle option parsing now rejects option-like values for `--entry`, `--name`, `--out`, and `--app-version` instead of silently consuming another flag; `REG-054` locks the behavior.
+- Bundle version validation now accepts `~` pre-release markers, matching Debian package rules and the documented `--deb` version format; `REG-053` locks the behavior.
+- Generated Linux bundle desktop entries now escape literal backslashes in `Name` values per the Desktop Entry specification.
+- Desktop path validation now rejects paths starting with `-`, preventing `reveal_path` from passing launcher options such as `--help` or `--version` to `xdg-open`.
+- `auro_bundle.decode_manifest` now requires the exact manifest schema version, valid target/rpath/binary path layout, and a lowercase 64-character BLAKE3 digest, rejecting malformed or path-traversing manifests.
+- `auro doctor` now escapes control characters, terminal escape sequences, Unicode separators, and bidi controls in environment values, preventing forged diagnostic lines or terminal manipulation.
+- XDG autostart `.desktop` entries now apply both Desktop Entry escaping layers to `Exec` paths (string-value escaping before quoting, so literal backslashes become four on disk), reject `%` in executable paths (GLib resolves the path before field-code expansion), and escape literal backslashes in `Name`, preventing argument splitting, field-code expansion, or value corruption from crafted paths.
+- Hot-reload `GenerationTable` now requires the exact staged generation/handle token and refuses stale or regressing commits, preventing forged or replayed tokens from changing the active generation.
+- Generated Linux `auro dev` scaffold hosts and the standalone `examples/hot-ui` host now vendor `auro_hot` and route every loaded guest handle through `GenerationTable.stage_load`, committing with `commit_active` only after the ABI probe succeeds; `REG-050` and `scripts/test-hot-reload.sh` lock the wiring.
+- Linux plugin RPC results now reject Unicode line and paragraph separators (`U+2028`, `U+2029`) in addition to control and bidi characters, preventing forged output lines.
 - Linux GPU bundles now use matching wgpu-native headers from system include paths and report missing SDK pieces before building. Compiler errors remain visible, and `--wgpu` rejects binaries that do not link the renderer.
 - `auro doctor --setup-gpu` verifies the wgpu-native SDK's pinned SHA-256 before extracting the archive.
 - Fixed `auro dev <relative-dir>` double-prefixing `-o` paths under `cwd: dir` (now uses workspace-relative `.auro-dev/host` and `.auro-dev/libview_gen1.so`).
@@ -64,6 +88,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Updated `auro_cli.main` to exit with status `2` on unknown subcommands or extra arguments.
 
 ### Docs
+- Document the initial Phase 5 security boundary review for hot reload, plugin RPC, trusted native plugins, optional webview, and the deferred updater.
+- Close Phase 4 for the Linux plugin boundaries and optional offline documentation viewer, with deferred cross-platform extensibility work listed in the roadmap.
 - Link to the official website and online documentation from both READMEs.
 - Close Phase 3 for portable Linux and Windows x86_64 distribution, with separate validation notes and the remaining distribution work listed in the roadmap.
 - Added `docs/README.md`, `docs/architecture/hot-reload.md` (covering composite `State`/`Msg` ABI guarding and `AbiMismatch` vs `SnapshotRestoreOutcome`), and `docs/reference/platform-support.md`.

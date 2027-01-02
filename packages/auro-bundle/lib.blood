@@ -4,21 +4,22 @@ pub const BUNDLE_MANIFEST_VERSION: u32 = 1u32
 pub const LINUX_X64_TARGET: str = "linux-x86_64"
 pub const RELOCATABLE_RPATH: str = "$$ORIGIN/../lib"
 
-@derive(Copy, Eq)
+@derive(Eq)
 pub enum BundleError {
     InvalidAppName,
     InvalidDisplayName,
     InvalidVersion,
     InvalidEntry,
     InvalidCategory,
+    UnsupportedTarget,
     UnsafePrefixPath,
     EmptyBinary,
     MalformedManifest,
-    BuildFailed,
+    BuildFailed { detail: str },
     MissingWgpuSdk,
-    InspectFailed,
+    InspectFailed { detail: str },
     MissingWgpuLink,
-    ArchiveFailed,
+    ArchiveFailed { detail: str },
     IoFailed,
 }
 
@@ -104,6 +105,7 @@ fn is_valid_version(version: str) -> bool {
             || b == 0x2du8
             || b == 0x2bu8
             || b == 0x5fu8
+            || b == 0x7eu8
         if !ok {
             return false
         }
@@ -192,12 +194,27 @@ pub fn hash_bytes_blake3_hex(data: [u8]) -> str {
     }
 }
 
+fn escape_desktop_name(value: str) -> str {
+    let out = std.text.Builder.with_capacity(value.len() + 8u64)
+    for c in value.chars() {
+        let scalar: u32 = c
+        if scalar == 92u32 {
+            out.push_byte(92u8)
+            out.push_byte(92u8)
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.finish()
+}
+
 pub fn render_desktop_entry(spec: BundleSpec) -> Result<str, BundleError> {
     match validate_spec(spec) {
         .Ok(()) => {}
         .Err(err) => return .Err(err)
     }
-    .Ok("[Desktop Entry]\nType=Application\nName=${spec.display_name}\nExec=${spec.app_name}\nCategories=${spec.category};\nTerminal=false\n")
+    let name = escape_desktop_name(spec.display_name)
+    .Ok("[Desktop Entry]\nType=Application\nName=${name}\nExec=${spec.app_name}\nCategories=${spec.category};\nTerminal=false\n")
 }
 
 pub fn render_apprun(app_name: str) -> Result<str, BundleError> {
@@ -239,11 +256,42 @@ pub fn encode_manifest(manifest: BundleManifest) -> str {
     std.json.encode<BundleManifest>(manifest)
 }
 
+fn is_lower_hex_digest(text: str) -> bool {
+    if text.len() != 64u64 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < 64u64 {
+        let b = text.byte(i)
+        let ok = (b >= 0x30u8 && b <= 0x39u8) || (b >= 0x61u8 && b <= 0x66u8)
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
 pub fn decode_manifest(raw: str) -> Result<BundleManifest, BundleError> {
     let manifest = std.json.decode<BundleManifest>(raw) catch {
         std.json.Bad { .. } => return .Err(.MalformedManifest)
     }
-    if manifest.schema_version == 0u32 || !is_valid_app_name(manifest.app_name) || !is_valid_version(manifest.version) || !is_valid_entry(manifest.entry) {
+    if manifest.schema_version != BUNDLE_MANIFEST_VERSION
+        || !is_valid_app_name(manifest.app_name)
+        || !is_valid_version(manifest.version)
+        || !is_valid_entry(manifest.entry)
+        || !is_lower_hex_digest(manifest.binary_blake3) {
+        return .Err(.MalformedManifest)
+    }
+    if manifest.target == LINUX_X64_TARGET {
+        if manifest.rpath != RELOCATABLE_RPATH || manifest.binary_rel != "usr/bin/${manifest.app_name}" {
+            return .Err(.MalformedManifest)
+        }
+    } else if manifest.target == WINDOWS_X64_TARGET {
+        if manifest.includes_wgpu || !manifest.rpath.is_empty() || manifest.binary_rel != "${manifest.app_name}.exe" {
+            return .Err(.MalformedManifest)
+        }
+    } else {
         return .Err(.MalformedManifest)
     }
     .Ok(manifest)
@@ -275,6 +323,15 @@ pub fn stage_appdir(
     }
 
     let appdir = std.path.join(out_dir, "${spec.app_name}.AppDir")
+    let appdir_exists = std.sys.Fs.exists(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    if appdir_exists {
+        let info = std.sys.Fs.stat(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+        if info.kind is .Dir {
+            std.sys.Fs.remove_tree(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+        } else {
+            std.sys.Fs.remove(appdir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+        }
+    }
     let bin_dir = std.path.join(appdir, "usr/bin")
     std.sys.Fs.make_dir_all(bin_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
 
@@ -355,6 +412,23 @@ pub fn build_linux_bundle(
 
     std.sys.Fs.make_dir_all(out_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     let stage_dir = std.path.join(out_dir, ".auro-bundle-stage")
+    let result = build_linux_bundle_stage(project_dir, out_dir, spec, effective_prefix, cc_src, stage_dir)
+    std.sys.Fs.remove_tree(stage_dir) catch { std.sys.IoError { .. } => {
+        if result is .Ok(_) {
+            return .Err(.IoFailed)
+        }
+    } }
+    result
+}
+
+fn build_linux_bundle_stage(
+    project_dir: str,
+    out_dir: str,
+    spec: BundleSpec,
+    effective_prefix: Option<str>,
+    cc_src: str,
+    stage_dir: str,
+) -> Result<BundleOutput, BundleError> needs { std.sys.Fs, std.sys.Process } {
     std.sys.Fs.make_dir_all(stage_dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
 
     let cc_path = std.path.join(stage_dir, "bundle-cc")
@@ -380,25 +454,22 @@ pub fn build_linux_bundle(
     let build_cmd = std.sys.Command {
         args: ["BLOOD_CC=${cc_abs}", "blood", "build", "--release", spec.entry.clone(), "-o", raw_bin_abs.clone()]
         cwd: project_dir.clone()
-        stdout: .Inherit
-        stderr: .Inherit
         ..std.sys.command("env")
     }
     let _ = std.sys.Process.run(build_cmd) catch {
-        std.sys.IoError { .. } => return .Err(.BuildFailed)
-        std.sys.Nonzero { .. } => return .Err(.BuildFailed)
+        std.sys.IoError { .. } => return .Err(.BuildFailed { detail: "could not start blood build; check that the project directory exists and blood is on PATH" })
+        std.sys.Nonzero { output } => return .Err(.BuildFailed { detail: output.stderr })
     }
 
     let wgpu_bytes: Option<Vec<u8>> = match effective_prefix {
         .Some(prefix) => {
             let inspection = std.sys.Command {
                 args: ["LC_ALL=C", "readelf", "--dynamic", "--wide", raw_bin_abs]
-                stderr: .Inherit
                 ..std.sys.command("env")
             }
             let elf = std.sys.Process.run(inspection) catch {
-                std.sys.IoError { .. } => return .Err(.InspectFailed)
-                std.sys.Nonzero { .. } => return .Err(.InspectFailed)
+                std.sys.IoError { .. } => return .Err(.InspectFailed { detail: "" })
+                std.sys.Nonzero { output } => return .Err(.InspectFailed { detail: output.stderr })
             }
             let linked = for line in elf.stdout.lines() {
                 if line.contains("(NEEDED)") && line.trim().ends_with("[libwgpu_native.so]") {
@@ -444,8 +515,8 @@ pub fn build_linux_bundle(
         ..std.sys.command("tar")
     }
     let _ = std.sys.Process.run(tar_cmd) catch {
-        std.sys.IoError { .. } => return .Err(.ArchiveFailed)
-        std.sys.Nonzero { .. } => return .Err(.ArchiveFailed)
+        std.sys.IoError { .. } => return .Err(.ArchiveFailed { detail: "" })
+        std.sys.Nonzero { output } => return .Err(.ArchiveFailed { detail: output.stderr })
     }
 
     let archive_bytes = std.sys.Fs.read(archive_path) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }

@@ -44,11 +44,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
             }
             std.hot.box_drop<shared.Session>(session_h)
         }
-        let retained = Vec.new<u64>()
-        let gen: u64 = 0
+        let table = auro_hot.GenerationTable.new()
+        let attempt: u64 = 0u64
         for i in start_idx..args.len() {
             let raw_path = args[i]
-            gen += 1
+            attempt += 1u64
             provide { std.mem.Arena } {
                 let cpath = std.ffi.CStr.from_str(raw_path) catch { _ => {
                     std.sys.Stdio.eprintln("error: invalid path")
@@ -56,10 +56,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                 } }
                 let lib = Dl.dlopen(cpath, 2i32)
                 if lib == 0 {
-                    std.sys.Stdio.eprintln("gen=${gen} outcome=load_failed path=${raw_path}")
+                    std.sys.Stdio.eprintln("gen=${attempt} outcome=load_failed path=${raw_path}")
                     return 1u8
                 }
-                retained.push(lib)
+                let staged = match table.stage_load(lib) {
+                    .Ok(value) => value
+                    .Err(_) => {
+                        std.sys.Stdio.eprintln("gen=${attempt} outcome=load_failed stage_failed")
+                        return 1u8
+                    }
+                }
+                let gen = staged.generation
                 let sym = Dl.dlsym(lib, c"draw_step")
                 if sym == 0 {
                     std.sys.Stdio.eprintln("gen=${gen} outcome=load_failed missing_symbol=draw_step")
@@ -67,20 +74,34 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                 }
                 let ok = DrawStepFn.call(sym, session_h)
                 let count = std.hot.with_box<shared.Session, u64>(session_h) { s => s.state.count }
-                if ok == 0 {
-                    std.sys.Stdio.write_out("gen=${gen} outcome=abi_mismatch count=${count} gpu=${gpu_open}\n") catch { err => {
-                        std.sys.Stdio.eprintln("io error: ${err}")
+                match auro_hot.classify_probe(gen, ok != 0u64) {
+                    .Applied { .. } => {}
+                    .AbiMismatch { .. } => {
+                        std.sys.Stdio.write_out("gen=${gen} outcome=abi_mismatch count=${count} gpu=${gpu_open}\n") catch { err => {
+                            std.sys.Stdio.eprintln("io error: ${err}")
+                            return 1u8
+                        } }
+                        return 3u8
+                    }
+                    .LoadFailed => {
+                        std.sys.Stdio.eprintln("gen=${gen} outcome=load_failed probe_failed")
                         return 1u8
-                    } }
-                    return 3u8
+                    }
                 }
-                std.sys.Stdio.write_out("gen=${gen} outcome=applied count=${count} gpu=${gpu_open}\n") catch { err => {
-                    std.sys.Stdio.eprintln("io error: ${err}")
-                    return 1u8
-                } }
+                match table.commit_active(staged) {
+                    .Applied { generation } => {
+                        std.sys.Stdio.write_out("gen=${generation} outcome=applied count=${count} gpu=${gpu_open}\n") catch { err => {
+                            std.sys.Stdio.eprintln("io error: ${err}")
+                            return 1u8
+                        } }
+                    }
+                    _ => {
+                        std.sys.Stdio.eprintln("gen=${gen} outcome=load_failed commit_rejected")
+                        return 1u8
+                    }
+                }
             }
         }
-        let _ = retained.len()
     }
     0u8
 }

@@ -158,3 +158,162 @@ test "REG-033: Windows bundle rejects reserved filenames and Linux SDK flags bef
         assert !std.sys.Fs.exists("/dist")?
     }
 }
+
+// REG-037: Debian packages validate Debian names/versions and render control metadata.
+test "REG-037: Debian package metadata validates names, versions, and renders control" {
+    let spec = base_spec()
+    let control = render_deb_control(spec, 24u64)
+    assert control is .Ok(_)
+    match control {
+        .Ok(text) => {
+            assert text.contains("Package: demo-app\n")
+            assert text.contains("Version: 0.1.0-alpha.1\n")
+            assert text.contains("Section: utils\n")
+            assert text.contains("Priority: optional\n")
+            assert text.contains("Architecture: amd64\n")
+            assert text.contains("Installed-Size: 24\n")
+            assert text.contains("Maintainer: Auro-Blood <noreply@auro.bloodpkgs.org>\n")
+            assert text.contains("Description: Demo App\n")
+            assert text.ends_with("\n")
+        }
+        .Err(_) => assert false
+    }
+    assert deb_archive_filename(spec) == .Ok("demo-app_0.1.0-alpha.1_amd64.deb")
+    assert validate_deb_spec(BundleSpec { app_name: "Demo_App", ..base_spec() }) is .Err(.InvalidAppName)
+    assert validate_deb_spec(BundleSpec { app_name: "a", ..base_spec() }) is .Err(.InvalidAppName)
+    assert validate_deb_spec(BundleSpec { version: "v1.0", ..base_spec() }) is .Err(.InvalidVersion)
+    assert validate_deb_spec(BundleSpec { version: "1.0_beta", ..base_spec() }) is .Err(.InvalidVersion)
+    assert validate_deb_spec(BundleSpec { display_name: "Bad\nDesc", ..base_spec() }) is .Err(.InvalidDisplayName)
+}
+
+fn valid_bundle_manifest() -> BundleManifest {
+    BundleManifest {
+        schema_version: BUNDLE_MANIFEST_VERSION
+        app_name: "demo-app"
+        version: "1.0.0"
+        target: LINUX_X64_TARGET
+        entry: "demo.main"
+        rpath: RELOCATABLE_RPATH
+        binary_rel: "usr/bin/demo-app"
+        includes_wgpu: false
+        binary_blake3: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+}
+
+// REG-043: decode_manifest accepts only complete, consistent bundle manifests.
+test "REG-043: decode_manifest rejects wrong schema, target, rpath, binary path, and digest" {
+    let valid = valid_bundle_manifest()
+    assert decode_manifest(encode_manifest(valid)) == .Ok(valid)
+    assert decode_manifest(encode_manifest(BundleManifest { schema_version: BUNDLE_MANIFEST_VERSION + 1u32, ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+    assert decode_manifest(encode_manifest(BundleManifest { target: "linux-aarch64", ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+    assert decode_manifest(encode_manifest(BundleManifest { rpath: "/tmp/evil", ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+    assert decode_manifest(encode_manifest(BundleManifest { binary_rel: "usr/bin/../../escape", ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+    assert decode_manifest(encode_manifest(BundleManifest { binary_blake3: "deadbeef", ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+    assert decode_manifest(encode_manifest(BundleManifest { binary_blake3: "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef", ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+    let win = BundleManifest {
+        target: "windows-x86_64"
+        rpath: ""
+        binary_rel: "demo-app.exe"
+        ..valid_bundle_manifest()
+    }
+    assert decode_manifest(encode_manifest(win)) == .Ok(win)
+    assert decode_manifest(encode_manifest(BundleManifest { target: "windows-x86_64", rpath: "", binary_rel: "usr/bin/demo-app", ..valid_bundle_manifest() })) is .Err(.MalformedManifest)
+}
+
+// REG-045: bundle desktop entry escapes literal backslashes in Name values.
+test "REG-045: render_desktop_entry escapes backslashes in display names" {
+    let escaped = match render_desktop_entry(BundleSpec { display_name: "Auro\\Demo", ..base_spec() }) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    assert escaped.contains("Name=Auro\\\\Demo\n")
+    let plain = match render_desktop_entry(base_spec()) {
+        .Ok(text) => text
+        .Err(_) => ""
+    }
+    assert plain.contains("Name=Demo App\n")
+}
+
+// REG-048: Debian validation rejects empty revisions and non-supported package-name
+// characters, while documented names with + or . stay rejected by the shared validator.
+test "REG-048: Debian validation rejects empty revisions and dot/plus names" {
+    assert validate_deb_spec(BundleSpec { version: "1.2-", ..base_spec() }) is .Err(.InvalidVersion)
+    assert validate_deb_spec(BundleSpec { app_name: "demo.app", ..base_spec() }) is .Err(.InvalidAppName)
+    assert validate_deb_spec(BundleSpec { app_name: "demo+app", ..base_spec() }) is .Err(.InvalidAppName)
+    assert validate_deb_spec(BundleSpec { app_name: "demo-app", ..base_spec() }) is .Ok(())
+}
+
+// REG-048b: GPU Debian packages install the renderer in an app-private directory with a launcher.
+test "REG-048b: Debian GPU layout is app-private and avoids shared renderer paths" {
+    assert deb_binary_rel("gpu-a", true) == "usr/lib/gpu-a/bin/gpu-a"
+    assert deb_binary_rel("gpu-a", false) == "usr/bin/gpu-a"
+    assert deb_library_rel("gpu-a") == "usr/lib/gpu-a/lib/libwgpu_native.so"
+    assert deb_library_rel("gpu-a") != deb_library_rel("gpu-b")
+    assert render_deb_launcher("gpu-a").contains("exec /usr/lib/gpu-a/bin/gpu-a \"$$@\"\n")
+}
+
+// REG-048c: Debian packaging rejects staged binaries that are not x86_64 ELF.
+test "REG-048c: build_linux_deb rejects non-x86_64 ELF payloads" {
+    let x86: Vec<u8> = [
+        0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8, 0x01u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x02u8, 0x00u8, 0x3eu8, 0x00u8,
+    ]
+    let arm: Vec<u8> = [
+        0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8, 0x01u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x02u8, 0x00u8, 0xb7u8, 0x00u8,
+    ]
+    let short: Vec<u8> = [0x7fu8, 0x45u8, 0x4cu8, 0x46u8]
+    assert is_x86_64_elf(x86.view_of())
+    assert !is_x86_64_elf(arm.view_of())
+    assert !is_x86_64_elf(short.view_of())
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/app/usr/bin")?
+        std.sys.Fs.write("/app/usr/bin/demo-app", arm)?
+        std.sys.write_text("/app/demo-app.desktop", "[Desktop Entry]\n")?
+        let res = build_linux_deb("/out", "/app", base_spec())
+        assert res is .Err(.UnsupportedTarget)
+        assert !std.sys.Fs.exists("/out/demo-app_0.1.0-alpha.1_amd64.deb")?
+    }
+}
+
+// REG-053: Debian pre-release versions may use '~', as documented and validated by deb.blood.
+test "REG-053: Debian and bundle versions accept tilde pre-release markers" {
+    let spec = BundleSpec { version: "1.0~rc1", ..base_spec() }
+    assert validate_spec(spec) is .Ok(())
+    assert validate_deb_spec(spec) is .Ok(())
+    assert validate_deb_spec(BundleSpec { version: "1.0~", ..base_spec() }) is .Ok(())
+    assert validate_deb_spec(BundleSpec { version: "1..0~rc1", ..base_spec() }) is .Err(.InvalidVersion)
+    assert deb_archive_filename(spec) == .Ok("demo-app_1.0~rc1_amd64.deb")
+    match render_deb_control(spec, 16u64) {
+        .Ok(text) => assert text.contains("Version: 1.0~rc1\n")
+        .Err(_) => assert false
+    }
+}
+
+// REG-055: Linux bundle staging directory is cleaned up after a failed build.
+test "REG-055: build_linux_bundle removes its staging directory on failure" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let result = build_linux_bundle(".", "/dist", base_spec(), .None)
+        assert result is .Err(.IoFailed)
+        assert !std.sys.Fs.exists("/dist/.auro-bundle-stage")?
+    }
+}
+
+// REG-059: stage_appdir removes stale files from a pre-existing AppDir before staging.
+test "REG-059: stage_appdir removes stale files from an existing AppDir" {
+    provide { std.sys.MemFs } {
+        let spec = base_spec()
+        std.sys.Fs.make_dir_all("/dist/demo-app.AppDir/usr/lib")?
+        std.sys.write_text("/dist/demo-app.AppDir/usr/lib/stale.txt", "stale\n")?
+        std.sys.write_text("/dist/demo-app.AppDir/old.desktop", "stale\n")?
+        let fake_bin: Vec<u8> = [0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8]
+        let res = stage_appdir(spec, "/dist", fake_bin, .None)
+        assert res is .Ok(_)
+        assert !std.sys.Fs.exists("/dist/demo-app.AppDir/usr/lib/stale.txt")?
+        assert !std.sys.Fs.exists("/dist/demo-app.AppDir/old.desktop")?
+        assert std.sys.Fs.exists("/dist/demo-app.AppDir/AppRun")?
+        assert std.sys.Fs.exists("/dist/demo-app.AppDir/usr/bin/demo-app")?
+    }
+}

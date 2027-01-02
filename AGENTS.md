@@ -19,16 +19,27 @@ Canonical instructions for AI coding agents and human contributors working in `p
 | `packages/auro-hot/` | Hot-reload runtime contracts: `GenerationTable` (`stage_load` / `commit_active`), `ReloadOutcome`, `outcome_label`, ABI-probe classification | `[]` (pure) |
 | `packages/auro-desktop/` | Capability-scoped `DesktopHost` (`open_file`, `save_file`, `notify`, `open_url`, `reveal_path`), `KeychainHost` (`LinuxSecretService` + `Memory`), XDG `AutostartEntry`, strict URL guard, linear `SingleInstance` lock | `[.Fs, .Process]` |
 |`packages/auro-desktop-windows/`|Optional Windows x86_64 `WindowsKeychain` layer for app-scoped Credential Manager read/delete|`[.Fs, .Process]` to import `auro-desktop`; native FFI provided by the host|
-| `packages/auro-bundle/` | Relocatable Linux AppDir + `.tar.gz` (`build_linux_bundle`) and portable Windows x86_64 `.zip` (`build_windows_bundle`), both with BLAKE3 sidecars | `[.Fs, .Process]` |
+| `packages/auro-bundle/` | Relocatable Linux AppDir + `.tar.gz` (`build_linux_bundle`), opt-in Debian `.deb` (`build_linux_deb`), and portable Windows x86_64 `.zip` (`build_windows_bundle`), all with BLAKE3 sidecars | `[.Fs, .Process]` |
 | `examples/log-viewer/` | Phase 2 two-window reference app (Main Log Viewer + Settings) wired into root workspace & CI with headless `ui.FakeShell` + `DesktopHost.Memory` + `MemFs` tests | `[.Fs, .Process, .Stdio]` + `ui` |
-| `packages/auro-cli/` | CLI entry (`auro_cli.main` -> `u8`): `new <dir>`, `dev [dir] [--watch]`, `bundle [dir] [--entry --name --app-version --out --wgpu]`, `doctor [--setup-gpu]`, `version`, `help` (uses `pkg/watch`) | `[.Clock, .Env, .Fs, .Process, .Stdio]` + `Ffi {}` |
-| `examples/hot-ui/` | Standalone `pkg/ui` hot-reload example with composite `Session { state, scene }` guarding `State` + `Msg` | — |
+| `packages/auro-cli/` | CLI entry (`auro_cli.main` -> `u8`): `new <dir>`, `dev [dir] [--watch]`, `bundle [dir] [--entry --name --app-version --out --wgpu --deb]`, `doctor [--setup-gpu]`, `version`, `help` (uses `pkg/watch`) | `[.Clock, .Env, .Fs, .Process, .Stdio]` + `Ffi {}` |
+| `examples/hot-ui/` | Standalone `pkg/ui` hot-reload example with composite `Session { state, scene }` guarding `State` + `Msg` and staged `GenerationTable` tokens | — |
+| `packages/auro-plugin/` | Linux Bubblewrap launcher and bounded stdio RPC; grants only `log.input` | `[.Env, .Process, .Stdio]` + FFI descriptor fence |
+| `examples/log-format-plugin/` | Standalone external log formatter for the Linux RPC host | `[.Stdio]` |
+| `scripts/test-plugin-rpc.sh` | Linux E2E checks for plugin RPC authorization, sandbox isolation, and invalid sessions | — |
+| `packages/auro-plugin-native/` | glibc Linux loader for explicitly trusted `cdylib` plugins with a versioned C ABI | `[.Env, .Stdio]` + FFI loader |
+| `examples/native-log-format-plugin/` | Standalone Blood `cdylib` log formatter for the trusted loader | `[]` + FFI exports |
+| `scripts/test-plugin-native.sh` | Linux E2E checks for the native formatter and rejection of incompatible libraries and results | — |
+| `packages/auro-webview/` | Opt-in Linux launcher for offline documentation; no GTK/WebKit link | `[.Process]` |
+| `examples/offline-docs/` | Offline help reference app and separately built WebKitGTK 6 helper | `[.Env, .Process, .Stdio]` in Blood |
+| `scripts/test-webview-docs.sh` | Real WebKit checks for rendering and enforced offline document policy | — |
 | `scripts/check-policy.py` | Tier-0 CI policy, 3-way pin, AI-index integrity, and append-only `regression_tests.blood` tamper guard | — |
 | `scripts/test-hot-reload.sh` | Tier-2a CI integration test (`REG-001`: relative `auro new`/`dev` + 4-gen `.so` swap + 60B `.rodata` + `abi_mismatch`) | — |
+| `scripts/check-perf.py` | Performance budget checker using `scripts/perf-budgets.json` (first `auro dev` cycle, bundled cold start, binary payload, idle PSS) | — |
 | `scripts/test-bundle.sh` | Tier-2b CI integration test (`REG-023`: `auro bundle` `$ORIGIN/../lib` `RUNPATH`, `.tar.gz` + `.blake3`, clean `env -i PATH=/usr/bin:/bin` execution) | — |
-| `scripts/test-gpu-bundle.sh` | Tier-2c CI integration test (`REG-026`: rejects rendererless bundles, opens extracted Vulkan window under Xvfb, verifies the loaded `libwgpu_native.so` path) | — |
+| `scripts/test-desktop-autostart.sh` | Linux E2E: `desktop-file-validate` + GLib parser/launch check for autostart `Exec` escaping and `%` rejection | — |
+| `scripts/test-gpu-bundle.sh` | Tier-2c CI integration test (`REG-026`: rejects rendererless bundles, opens extracted Vulkan window under Xvfb, verifies the loaded `libwgpu_native.so` path, enforces idle PSS budget) | — |
 | `.agents/skills/auro-blood-regression-testing/` | Project-local Agent Skill encoding the `RED -> GREEN -> LOCK` regression workflow and Blood `0.0.28` test patterns | — |
-| `docs/architecture/` | Technical specs & invariants (`hot-reload.md`) — canonical English | — |
+| `docs/architecture/` | Technical specs & invariants (`hot-reload.md`, `security-boundaries.md`) — canonical English | — |
 | `docs/reference/` | Honest platform support matrix (`platform-support.md`) — canonical English | — |
 | `llms.txt` | Compact navigation index for AI agents | — |
 | `context7.json` | Context7 MCP indexing config (excludes `.pt-BR.md`, enforces Blood/hot-reload rules) | — |
@@ -47,6 +58,7 @@ Generic code indexers (`prowl`, `spannercg`) do not index `.blood` files yet. **
 
 ## Hard Engineering Invariants
 
+0. **Linux and Windows have equal first-class priority.** Stabilize both Linux (`x86_64`) and Windows (`x86_64`) equally before prioritizing other platforms. Never treat Windows as a secondary or best-effort target: every feature, bugfix, CLI behavior, path/filesystem/process change, and release gate must be designed and verified for both Linux and Windows (including running `blood test --guard` and `scripts/test-windows.ps1` on Windows / WinBoat VM when available).
 1. **Never fork `pkg/ui` or `std`.** Keep the adapter boundary thin so `0.0.x` Blood upgrades stay cheap.
 2. **Never `dlclose` old guest `.so`/`.dylib` generations during a dev session.** Unloading unmaps `.rodata` and invalidates static `str` slices stored in host-owned state. `auro_hot.GenerationTable` retains all loaded handles until host exit.
 3. **Decouple staging from promotion (`stage_load` → ABI probe → `commit_active`).** Never promote a newly `dlopen`'d handle to `active_handle` before `std.hot.try_with_box_mut` succeeds.
@@ -102,3 +114,14 @@ blood test --asan
 ```
 
 For Linux GPU bundle changes, also run `./scripts/test-gpu-bundle.sh` with the [builder SDK and system headers](docs/reference/platform-support.md#bundle-a-linux-gpu-app), Xvfb, xauth, xdotool, and a Vulkan driver. Run the target-side check on a clean Linux guest before publishing a Linux preview.
+
+**Windows parity gate (equal priority with Linux):** on Windows (or the local WinBoat Windows 11 VM), run:
+
+```powershell
+blood check
+blood lint
+blood test --guard
+blood test --release --guard --seeds 0:64
+blood build auro_cli.main -o auro.exe
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows.ps1 -Auro .\auro.exe
+```

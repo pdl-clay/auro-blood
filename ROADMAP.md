@@ -65,19 +65,24 @@ Blood ships breaking releases rapidly during `0.0.x`. To keep development predic
 
 #### Deferred distribution work
 
-- Native package formats: AppImage/DEB/RPM for Linux, `.app`/`.dmg` for macOS, and MSI/NSIS for Windows.
+- Native package formats: Linux `.deb` packages are available via `auro bundle --deb`; AppImage/RPM for Linux, `.app`/`.dmg` for macOS, and MSI/NSIS for Windows remain deferred.
 - Clean-install Windows validation, and true Windows hot reload once the Blood toolchain supports the host/guest DLL link.
 - `auro-update`: signed release manifests and atomic rollback, pending an audited crypto/TLS foundation.
 
-### Phase 4 — Extensible
+### Phase 4 — Extensible *(complete)*
 
-- Capability-scoped plugin host leveraging Blood's `caps`/`grants` and `--emit cdylib`/`dylib` boundaries.
-- Out-of-process RPC plugin bridge for untrusted extensions.
-- Optional scoped webview escape hatch (OAuth / embedded docs only).
-- **Exit criterion:** one external plugin runs under restricted capabilities without access to ungranted host services.
+- **Plugin boundaries:** `auro-plugin` runs an explicit standalone plugin under Bubblewrap with private namespaces, a clean environment, fenced host descriptors, and bounded versioned JSON RPC over stdio. Only the granted `log.input` method returns data; ungranted methods are denied. See [examples/log-format-plugin](examples/log-format-plugin/README.md).
+- **Trusted native plugins:** `auro-plugin-native` loads a Blood `cdylib` selected by absolute path through a versioned C ABI. Native code runs with the host's privileges and remains mapped until process exit; use the isolated RPC path for untrusted extensions. See [examples/native-log-format-plugin](examples/native-log-format-plugin/README.md).
+- **[Optional Linux webview](examples/offline-docs/README.md):** displays bundled offline documentation in a separate GTK 4 + WebKitGTK 6 helper without adding a webview dependency to the app build. The helper uses an ephemeral session, restrictive CSP, fail-closed navigation policy, and no scripting or host bridge; OAuth stays in the system browser.
+- **Exit criterion met:** `scripts/test-plugin-rpc.sh` runs one external plugin under restricted capabilities with no access to ungranted host services, including RPC denial, filesystem, fenced descriptors, environment, and loopback network checks. `scripts/test-plugin-native.sh` and `scripts/test-webview-docs.sh` verify the other boundaries.
+
+#### Deferred extensibility work
+
+- Cross-platform plugin hosts, installers, and permission UI. The Linux RPC reference is not a sandbox security audit or hard CPU/memory confinement.
+- Plugin signing, revocation, and discovery; native plugins currently require an explicit trusted absolute path.
 
 ### Phase 5 — 1.0
 
 - API freeze aligned with Blood's stability milestone.
-- Security audit of hot-reload/plugin/updater boundaries.
-- CI performance regression gates (cold start, idle PSS RAM, binary payload, warm reload latency).
+- Security audit of hot-reload/plugin/updater boundaries; the initial review and plugin/hot-reload/desktop/CLI/bundle-manifest hardening are recorded in [docs/architecture/security-boundaries.md](docs/architecture/security-boundaries.md), with the updater deferred.
+- CI performance regression gates: Tier-2 budgets for the first `auro dev` cycle (`dev_reload_ms`), bundled cold start (`cold_start_ms`), binary payload (`binary_payload_bytes`), and idle PSS RAM (`idle_pss_kb`) run through `scripts/check-perf.py`.

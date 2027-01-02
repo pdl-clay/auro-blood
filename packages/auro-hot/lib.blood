@@ -19,16 +19,17 @@ pub struct StagedGen {
 /// Tracks loaded guest library handles during a dev session.
 ///
 /// Safety invariants (docs/architecture/hot-reload.md):
-/// 1. Prior generations stay mapped (`retained_handles`) for the lifetime of the dev
+/// 1. Prior generations stay mapped (`retained`) for the lifetime of the dev
 ///    session so static `str` slices in `.rodata` stored inside host-owned state never
 ///    become dangling pointers after a swap.
 /// 2. Handle staging (`stage_load`) is decoupled from promotion (`commit_active`):
 ///    an incompatible generation stays retained without replacing `active_handle`.
+/// 3. Active generation only advances; exact staged tokens cannot be forged or replayed.
 pub struct GenerationTable {
     pub active_gen: u64 = 0
     next_gen: u64 = 0
     active_slot: Option<u64> = .None
-    retained_handles: Vec<u64> = Vec.new<u64>()
+    retained: Vec<StagedGen> = Vec.new<StagedGen>()
 }
 
 pub fn GenerationTable.new() -> GenerationTable {
@@ -36,28 +37,33 @@ pub fn GenerationTable.new() -> GenerationTable {
         active_gen: 0
         next_gen: 0
         active_slot: .None
-        retained_handles: Vec.new<u64>()
+        retained: Vec.new<StagedGen>()
     }
 }
 
-/// Stages a newly `dlopen`'d handle into `retained_handles` without promoting it to active.
+/// Stages a newly `dlopen`'d handle into `retained` without promoting it to active.
 /// Call `commit_active` with the returned `StagedGen` only after the ABI probe succeeds.
 pub fn GenerationTable.stage_load(mut t: GenerationTable, handle: u64) -> Result<StagedGen, ReloadOutcome> {
     if handle == 0 {
         return .Err(.LoadFailed)
     }
     t.next_gen += 1
-    t.retained_handles.push(handle)
-    .Ok(StagedGen { generation: t.next_gen, handle })
+    let staged = StagedGen { generation: t.next_gen, handle }
+    t.retained.push(staged)
+    .Ok(staged)
 }
 
 /// Promotes a previously staged handle to active after its ABI probe succeeds.
-/// Refuses zero, unstaged, or stale generation tokens.
+/// Requires the exact staged generation/handle pair and refuses zero, unstaged,
+/// forged, stale, or regressing generation tokens.
 pub fn GenerationTable.commit_active(mut t: GenerationTable, staged: StagedGen) -> ReloadOutcome {
     if staged.handle == 0 || staged.generation == 0 || staged.generation > t.next_gen {
         return .LoadFailed
     }
-    if !t.retained_handles.contains(staged.handle) {
+    if staged.generation <= t.active_gen {
+        return .LoadFailed
+    }
+    if !t.retained.contains(staged) {
         return .LoadFailed
     }
     t.active_gen = staged.generation
@@ -70,7 +76,7 @@ pub fn GenerationTable.active_handle(t: GenerationTable) -> Option<u64> {
 }
 
 pub fn GenerationTable.retained_count(t: GenerationTable) -> u64 {
-    t.retained_handles.len()
+    t.retained.len()
 }
 
 /// Classifies a non-trapping `std.hot.try_with_box_mut` probe result.

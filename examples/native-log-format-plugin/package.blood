@@ -1,0 +1,6 @@
+Package {
+    name: "native_log_format_plugin"
+    toolchain: "0.0.28"
+    caps: []
+    ffi: Ffi { symbols: ["auro_plugin_abi_version", "auro_plugin_format_v1"] }
+}

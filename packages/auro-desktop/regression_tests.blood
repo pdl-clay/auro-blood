@@ -149,3 +149,142 @@ test "REG-017: KeychainHost.Memory enforces key validation and deterministic loo
         assert KeychainHost.delete_secret("auro-app", "bad\nacc") is .Err(.InvalidArgument)
     }
 }
+
+// REG-041: XDG autostart desktop entries quote and escape Exec paths and Name values.
+test "REG-041: format_linux_desktop_entry quotes and escapes Exec and Name values" {
+    match format_linux_desktop_entry(AutostartEntry {
+        app_id: "com.auro.demo"
+        name: "Auro Demo"
+        exec_path: "/opt/My App/run"
+    }) {
+        .Ok(text) => {
+            assert text.contains("Name=Auro Demo\n")
+            assert text.contains("Exec=\"/opt/My App/run\"\n")
+        }
+        .Err(_) => assert false
+    }
+    match format_linux_desktop_entry(AutostartEntry {
+        app_id: "com.auro.demo"
+        name: "Auro\\Demo"
+        exec_path: "/opt/a\"b$$c/run"
+    }) {
+        .Ok(text) => {
+            assert text.contains("Name=Auro\\\\Demo\n")
+            assert text.contains("Exec=\"/opt/a\\\\\"b\\\\$$c/run\"\n")
+        }
+        .Err(_) => assert false
+    }
+    assert format_linux_desktop_entry(AutostartEntry {
+        app_id: "com.auro.demo"
+        name: "Auro Demo"
+        exec_path: "/opt/run%"
+    }) is .Err(.InvalidArgument)
+}
+
+// REG-044: reveal_path rejects dash-prefixed paths so launchers cannot parse options from them.
+test "REG-044: reveal_path rejects dash-prefixed paths before invoking the launcher" {
+    provide { DesktopHost.Memory } {
+        assert DesktopHost.reveal_path("-h") is .Err(.InvalidArgument)
+        assert DesktopHost.reveal_path("--help") is .Err(.InvalidArgument)
+        assert DesktopHost.reveal_path("--version") is .Err(.InvalidArgument)
+        assert DesktopHost.reveal_path("/var/log/app.log") is .Ok(())
+    }
+}
+
+test "REG-044b: Linux reveal_path rejects dash-prefixed paths before xdg-open" {
+    provide { std.sys.Process.Test, DesktopHost.LinuxFreedesktop } {
+        assert DesktopHost.reveal_path("-h") is .Err(.InvalidArgument)
+        assert DesktopHost.reveal_path("--help") is .Err(.InvalidArgument)
+    }
+}
+
+fn decode_desktop_exec(desktop: str) -> str {
+    let raw_builder = std.text.Builder.new()
+    for line in desktop.lines() {
+        let parts = std.text.split(line, "=")
+        if parts.len() == 2u64 && parts[0] == "Exec" {
+            raw_builder.push_str(parts[1])
+        }
+    }
+    let encoded = raw_builder.finish()
+    let unescaped = std.text.Builder.new()
+    let in_escape = false
+    for c in encoded.chars() {
+        let scalar: u32 = c
+        if in_escape {
+            if scalar == 92u32 { unescaped.push_byte(92u8) }
+            else if scalar == 115u32 { unescaped.push_byte(32u8) }
+            else if scalar == 110u32 { unescaped.push_byte(10u8) }
+            else if scalar == 116u32 { unescaped.push_byte(9u8) }
+            else if scalar == 114u32 { unescaped.push_byte(13u8) }
+            else { unescaped.push_char(c) }
+            in_escape = false
+        } else if scalar == 92u32 {
+            in_escape = true
+        } else {
+            unescaped.push_char(c)
+        }
+    }
+    let value = unescaped.finish()
+    let quoted = value.starts_with("\"") && value.ends_with("\"")
+    let total = 0u64
+    for _ in value.chars() { total += 1u64 }
+    let unquoted = std.text.Builder.new()
+    let pos = 0u64
+    let quoted_escape = false
+    for c in value.chars() {
+        let scalar: u32 = c
+        let outer = quoted && (pos == 0u64 || pos + 1u64 == total)
+        if quoted_escape {
+            unquoted.push_char(c)
+            quoted_escape = false
+        } else if !outer && quoted && scalar == 92u32 {
+            quoted_escape = true
+        } else if !outer {
+            unquoted.push_char(c)
+        }
+        pos += 1u64
+    }
+    let text = unquoted.finish()
+    let decoded = std.text.Builder.new()
+    let pending_percent = false
+    for c in text.chars() {
+        let scalar: u32 = c
+        if scalar == 37u32 {
+            if pending_percent {
+                decoded.push_byte(37u8)
+                pending_percent = false
+            } else {
+                pending_percent = true
+            }
+        } else {
+            if pending_percent {
+                decoded.push_byte(37u8)
+                pending_percent = false
+            }
+            decoded.push_char(c)
+        }
+    }
+    if pending_percent { decoded.push_byte(37u8) }
+    decoded.finish()
+}
+
+// REG-047: desktop Exec encoding applies both string-value and argument-quoting escapes.
+test "REG-047: format_linux_desktop_entry encodes Exec with both escaping layers" {
+    let path = "/opt/a\"b$$c\\e`f g/run"
+    let text = match format_linux_desktop_entry(AutostartEntry {
+        app_id: "com.auro.demo"
+        name: "Auro Demo"
+        exec_path: path.clone()
+    }) {
+        .Ok(value) => value
+        .Err(_) => ""
+    }
+    assert decode_desktop_exec(text) == path
+    assert text.contains("Exec=\"/opt/a\\\\\"b\\\\$$c\\\\\\\\e\\\\`f g/run\"\n")
+    assert format_linux_desktop_entry(AutostartEntry {
+        app_id: "com.auro.demo"
+        name: "Auro Demo"
+        exec_path: "/opt/run%"
+    }) is .Err(.InvalidArgument)
+}

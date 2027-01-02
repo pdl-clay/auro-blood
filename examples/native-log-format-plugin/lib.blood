@@ -1,0 +1,15 @@
+namespace native_log_format_plugin
+
+@export("auro_plugin_abi_version")
+pub fn abi_version() -> u32 { 1 }
+
+@export("auro_plugin_format_v1")
+pub fn format(input: [u8], mut out: [u8]) -> i32 {
+    let prefix = "[NATIVE] "
+    if out.len() < prefix.len() || input.len() > out.len() - prefix.len() {
+        return 0
+    }
+    for i in 0..prefix.len() { out[i] = prefix.byte(i) }
+    for i in 0..input.len() { out[prefix.len() + i] = input[i] }
+    (prefix.len() + input.len()).to_i32()
+}

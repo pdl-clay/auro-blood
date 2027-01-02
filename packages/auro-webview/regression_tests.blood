@@ -1,0 +1,50 @@
+namespace auro_webview
+
+// APPEND-ONLY REGRESSION SUITE (enforced by scripts/check-policy.py).
+// Never delete, rename, @skip, or weaken assertions here without the
+// `allow-regression-edit` PR label.
+
+fn show_outcome(helper: str, html: str) -> u64 needs { std.sys.Process } {
+    try {
+        show_docs(helper, html)?
+        0u64
+    } catch {
+        Error.InvalidDocument => 1u64,
+        Error.InvalidHelperPath => 2u64,
+        Error.ViewerFailed => 3u64,
+        Error.UnsupportedPlatform => 4u64,
+        std.sys.IoError { .. } => 5u64,
+    }
+}
+
+// REG-036: show_docs validates the trusted helper path and the document
+// (nonempty, at most 256 KiB of UTF-8 bytes) before attempting to spawn.
+@target(os: "linux")
+test "REG-036: show_docs rejects relative helpers and empty or oversized documents before spawning" {
+    provide { std.sys.Process.Test } {
+        assert show_outcome("viewer", "<p>help</p>") == 2u64
+        assert show_outcome("", "<p>help</p>") == 2u64
+        assert show_outcome("/bin/true", "") == 1u64
+        assert show_outcome("/bin/true", std.text.repeat("x", MAX_DOCUMENT_BYTES + 1)) == 1u64
+
+        // The limit is inclusive and counts UTF-8 bytes, not scalar count.
+        let exact = std.text.repeat("é", MAX_DOCUMENT_BYTES / 2)
+        assert exact.len() == MAX_DOCUMENT_BYTES
+        let over = std.text.repeat("é", MAX_DOCUMENT_BYTES / 2 + 1)
+        assert over.len() == MAX_DOCUMENT_BYTES + 2
+        assert show_outcome("/bin/true", over) == 1u64
+
+        // A document at the boundary passes input validation and reaches spawn,
+        // which the deterministic test process layer denies as IoError.
+        assert show_outcome("/bin/true", exact) == 5u64
+    }
+}
+
+// REG-036b: the optional offline documentation viewer is Linux-only.
+@target(os: "windows")
+test "REG-036b: show_docs reports UnsupportedPlatform on Windows" {
+    provide { std.sys.Process.Test } {
+        assert show_outcome("/bin/true", "<p>help</p>") == 4u64
+        assert show_outcome("relative", "") == 4u64
+    }
+}

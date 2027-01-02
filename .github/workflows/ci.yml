@@ -32,6 +32,9 @@ jobs:
       - name: Build static docs & AI index (PR smoke gate)
         run: python3 scripts/build-docs.py
 
+      - name: Verify performance budget checker
+        run: ./scripts/test-perf.sh
+
   check-test-e2e:
     name: Tier 1–2 — Blood Check, Sanitized Tests & Hot-Reload E2E
     runs-on: ubuntu-24.04
@@ -40,10 +43,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Clang and sanitizer runtime
+      - name: Install Clang, sanitizer runtime, and desktop parser test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libclang-rt-dev
+          sudo apt-get install -y clang libclang-rt-dev desktop-file-utils python3-gi
 
       - name: Read pinned Blood version from workspace.blood
         id: pin
@@ -101,6 +104,9 @@ jobs:
 
       - name: Tier 2b — REG-023 relocatable Linux bundle E2E ($ORIGIN rpath + clean PATH)
         run: ./scripts/test-bundle.sh
+
+      - name: Tier 2b2 — Autostart desktop entry real-parser E2E
+        run: ./scripts/test-desktop-autostart.sh
 
       - name: Provision Linux GPU build and test dependencies
         run: |

@@ -1,0 +1,66 @@
+namespace offline_docs
+
+const HELP: str = """
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auro-Blood Help</title>
+<style>
+:root { color-scheme: light dark; font: 16px/1.6 system-ui, sans-serif; color: #1a2623; background: #f6f8f6; }
+body { margin: 0; }
+main { box-sizing: content-box; max-inline-size: 65ch; margin-inline: auto; padding: 2.75rem clamp(1.25rem, 7vw, 3.25rem) 3rem; }
+h1 { margin: 0; font-size: 2rem; line-height: 1.15; letter-spacing: -.025em; }
+h2 { margin: 0 0 .4rem; font-size: 1.125rem; line-height: 1.35; }
+p { margin: 0; }
+.intro { color: #3e534b; margin-block-start: .8rem; }
+section { margin-block-start: 1.55rem; padding-block-start: 1.15rem; border-block-start: 1px solid #cbd7d1; }
+@media (prefers-color-scheme: dark) {
+  :root { color: #e6efeb; background: #18231f; }
+  .intro { color: #b5c7bd; }
+  section { border-color: #465a50; }
+}
+</style>
+<main>
+<h1>Choose a plugin mode</h1>
+<p class="intro">Start with where the extension comes from. The two modes make different trust assumptions.</p>
+<section>
+<h2>Isolated RPC</h2>
+<p>Use this for extensions you do not trust. On Linux, Bubblewrap runs the plugin in a separate process. The host only responds to operations it has granted.</p>
+</section>
+<section>
+<h2>Trusted native plugin</h2>
+<p>Use this for a library and dependencies you trust. The loader checks the C ABI, but native code runs with the app’s privileges. Loading the library can run code before the ABI check.</p>
+</section>
+<section>
+<h2>Signing in to a service</h2>
+<p>Continue in your system browser. This help window is offline and does not handle sign-in.</p>
+</section>
+</main>
+</html>
+"""
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("Usage: auro-offline-docs <absolute-viewer-path>")
+            return 1
+        }
+        let shown = try {
+            auro_webview.show_docs(args[0], HELP)?
+            true
+        } catch {
+            auro_webview.Error.InvalidHelperPath => false,
+            auro_webview.Error.InvalidDocument => false,
+            auro_webview.Error.ViewerFailed => false,
+            auro_webview.Error.UnsupportedPlatform => false,
+            std.sys.IoError { .. } => false,
+        }
+        if !shown {
+            std.sys.Stdio.eprintln("Could not open the offline help viewer. Check the helper path and graphical session.")
+            return 1
+        }
+        0
+    }
+}

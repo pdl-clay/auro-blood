@@ -39,15 +39,18 @@ PUBLISHED_MD = [
     "SECURITY.md",
     "docs/README.md",
     "docs/architecture/hot-reload.md",
+    "docs/architecture/security-boundaries.md",
     "docs/reference/platform-support.md",
     "examples/hot-ui/README.md",
     "examples/log-viewer/README.md",
+    "examples/offline-docs/README.md",
 ]
 
 LLMS_FULL_SOURCES = [
     ("README", "README.md"),
     ("Roadmap", "ROADMAP.md"),
     ("Hot Reload Architecture", "docs/architecture/hot-reload.md"),
+    ("Security Boundaries", "docs/architecture/security-boundaries.md"),
     ("Platform Support Matrix", "docs/reference/platform-support.md"),
     ("Hot UI Example", "examples/hot-ui/README.md"),
     ("Log Viewer Example", "examples/log-viewer/README.md"),
@@ -787,7 +790,7 @@ def build_index_html() -> str:
       <div class="hero-meta">
         <span>Blood 0.0.28</span>
         <span>MIT OR Apache-2.0</span>
-        <span data-i18n="meta_status">Phases 0&ndash;3 complete</span>
+        <span data-i18n="meta_status">Phases 0&ndash;4 complete</span>
         <span data-i18n="meta_origin">Made in Brazil</span>
       </div>
 
@@ -993,7 +996,7 @@ blood run auro_cli.main -- dev demo --watch</pre>
           hero_h1: "Native desktop apps. Zero webview.",
           hero_sub: "Build fast GPU desktop apps in Blood with instant view-level hot reload and relocatable Linux bundles.",
           cta_start: "Start in 30 seconds", cta_roadmap: "Open Docs",
-          meta_status: "Phases 0\u20133 complete", meta_origin: "Made in Brazil",
+          meta_status: "Phases 0\u20134 complete", meta_origin: "Made in Brazil",
           seg_g1: "Gen 1", seg_g2: "Gen 2 (Hot Edit)", stage_win: "Hot UI Window",
           btn_inc: "Increment", btn_boost: "+10 Boost",
           stage_hint: "Click Increment, then switch to Gen 2: the layout updates without losing state.",
@@ -1022,7 +1025,7 @@ blood run auro_cli.main -- dev demo --watch</pre>
           hero_h1: "Apps desktop nativos. Zero webview.",
           hero_sub: "Crie apps desktop em GPU com Blood, hot reload real na view e pacotes Linux realoc\u00e1veis.",
           cta_start: "Come\u00e7ar em 30 segundos", cta_roadmap: "Abrir Docs",
-          meta_status: "Fases 0\u20133 conclu\u00eddas", meta_origin: "Feito no Brasil",
+          meta_status: "Fases 0\u20134 conclu\u00eddas", meta_origin: "Feito no Brasil",
           seg_g1: "Gen 1", seg_g2: "Gen 2 (Hot Edit)", stage_win: "Janela Hot UI",
           btn_inc: "Incrementar", btn_boost: "+10 Boost",
           stage_hint: "Clique em Incrementar e mude para Gen 2: o layout atualiza sem perder o estado.",
@@ -1051,7 +1054,7 @@ blood run auro_cli.main -- dev demo --watch</pre>
           hero_h1: "Apps de escritorio nativas. Cero webview.",
           hero_sub: "Crea apps de escritorio en GPU con Blood, hot reload real en la vista y paquetes Linux reubicables.",
           cta_start: "Empezar en 30 segundos", cta_roadmap: "Abrir Docs",
-          meta_status: "Fases 0\u20133 completadas", meta_origin: "Hecho en Brasil",
+          meta_status: "Fases 0\u20134 completadas", meta_origin: "Hecho en Brasil",
           seg_g1: "Gen 1", seg_g2: "Gen 2 (Hot Edit)", stage_win: "Ventana Hot UI",
           btn_inc: "Incrementar", btn_boost: "+10 Boost",
           stage_hint: "Haz clic en Incrementar y cambia a Gen 2: el dise\u00f1o se actualiza sin perder el estado.",
@@ -1080,7 +1083,7 @@ blood run auro_cli.main -- dev demo --watch</pre>
           hero_h1: "\u539f\u751f\u684c\u9762\u5e94\u7528\uff0c\u96f6 WebView\u3002",
           hero_sub: "\u4f7f\u7528 Blood \u539f\u751f GPU UI \u6784\u5efa\u9ad8\u6027\u80fd\u684c\u9762\u5e94\u7528\uff0c\u652f\u6301\u89c6\u56fe\u7ea7\u70ed\u91cd\u8f7d\u4e0e\u53ef\u91cd\u5b9a\u4f4d Linux \u6253\u5305\u3002",
           cta_start: "30 \u79d2\u5feb\u901f\u4e0a\u624b", cta_roadmap: "\u67e5\u770b\u6587\u6863",
-          meta_status: "\u9636\u6bb5 0\u20133 \u5df2\u5b8c\u6210", meta_origin: "\u5df4\u897f\u5f00\u6e90\u9879\u76ee",
+          meta_status: "\u9636\u6bb5 0\u20134 \u5df2\u5b8c\u6210", meta_origin: "\u5df4\u897f\u5f00\u6e90\u9879\u76ee",
           seg_g1: "\u7b2c 1 \u4ee3", seg_g2: "\u7b2c 2 \u4ee3 (\u70ed\u66f4\u65b0)", stage_win: "Hot UI \u7a97\u53e3",
           btn_inc: "\u9012\u589e", btn_boost: "+10 \u52a0\u901f",
           stage_hint: "\u70b9\u51fb\u9012\u589e\uff0c\u7136\u540e\u5207\u6362\u5230\u7b2c 2 \u4ee3\uff1a\u5e03\u5c40\u5373\u65f6\u66f4\u65b0\u4e14\u72b6\u6001\u4e0d\u4e22\u5931\u3002",
@@ -1109,7 +1112,7 @@ blood run auro_cli.main -- dev demo --watch</pre>
           hero_h1: "\u30cd\u30a4\u30c6\u30a3\u30d6\u30c7\u30b9\u30af\u30c8\u30c3\u30d7\u3002WebView \u30bc\u30ed\u3002",
           hero_sub: "Blood \u306e GPU UI \u3067\u9ad8\u901f\u306a\u30c7\u30b9\u30af\u30c8\u30c3\u30d7\u30a2\u30d7\u30ea\u3092\u69cb\u7bc9\u3002\u30d3\u30e5\u30fc\u5358\u4f4d\u306e\u30db\u30c3\u30c8\u30ea\u30ed\u30fc\u30c9\u3068 Linux \u30d0\u30f3\u30c9\u30eb\u5bfe\u5fdc\u3002",
           cta_start: "30\u79d2\u3067\u59cb\u3081\u308b", cta_roadmap: "\u30c9\u30ad\u30e5\u30e1\u30f3\u30c8\u3092\u898b\u308b",
-          meta_status: "Phase 0\u20133 \u5b8c\u4e86", meta_origin: "\u30d6\u30e9\u30b8\u30eb\u767a OSS",
+          meta_status: "Phase 0\u20134 \u5b8c\u4e86", meta_origin: "\u30d6\u30e9\u30b8\u30eb\u767a OSS",
           seg_g1: "Gen 1", seg_g2: "Gen 2 (\u30db\u30c3\u30c8\u7de8\u96c6)", stage_win: "Hot UI \u30a6\u30a3\u30f3\u30c9\u30a6",
           btn_inc: "\u30ab\u30a6\u30f3\u30c8+1", btn_boost: "+10 \u30d6\u30fc\u30b9\u30c8",
           stage_hint: "\u30ab\u30a6\u30f3\u30c8\u3092\u5897\u3084\u3057\u3066 Gen 2 \u3078\u5207\u308a\u66ff\u3048\u308b\u3068\u3001\u72b6\u614b\u3092\u4fdd\u3063\u305f\u307e\u307e UI \u304c\u66f4\u65b0\u3055\u308c\u307e\u3059\u3002",
@@ -1138,7 +1141,7 @@ blood run auro_cli.main -- dev demo --watch</pre>
           hero_h1: "Apps desktop natives. Z\u00e9ro webview.",
           hero_sub: "Cr\u00e9ez des apps GPU rapides en Blood avec hot reload de vue et paquets Linux relocalisables.",
           cta_start: "D\u00e9marrer en 30 s", cta_roadmap: "Ouvrir la doc",
-          meta_status: "Phases 0\u20133 termin\u00e9es", meta_origin: "Fait au Br\u00e9sil",
+          meta_status: "Phases 0\u20134 termin\u00e9es", meta_origin: "Fait au Br\u00e9sil",
           seg_g1: "Gen 1", seg_g2: "Gen 2 (Hot Edit)", stage_win: "Fen\u00eatre Hot UI",
           btn_inc: "Incr\u00e9menter", btn_boost: "+10 Boost",
           stage_hint: "Cliquez sur Incr\u00e9menter puis passez en Gen 2 : la vue change sans perdre l'\u00e9tat.",
@@ -1167,7 +1170,7 @@ blood run auro_cli.main -- dev demo --watch</pre>
           hero_h1: "Native Desktop-Apps. Kein Webview.",
           hero_sub: "Schnelle GPU-Desktop-Apps in Blood mit echtem View-Hot-Reload und relokierbaren Linux-Bundles.",
           cta_start: "In 30 Sekunden starten", cta_roadmap: "Doku \u00f6ffnen",
-          meta_status: "Phasen 0\u20133 abgeschlossen", meta_origin: "Aus Brasilien",
+          meta_status: "Phasen 0\u20134 abgeschlossen", meta_origin: "Aus Brasilien",
           seg_g1: "Gen 1", seg_g2: "Gen 2 (Hot Edit)", stage_win: "Hot-UI-Fenster",
           btn_inc: "Erh\u00f6hen", btn_boost: "+10 Boost",
           stage_hint: "Klicke auf Erh\u00f6hen und wechsle zu Gen 2: das Layout aktualisiert sich ohne Zustandsverlust.",

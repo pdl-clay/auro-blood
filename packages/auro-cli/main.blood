@@ -11,6 +11,7 @@ pub enum Command {
         app_version: str,
         out_dir: str,
         include_wgpu: bool,
+        include_deb: bool,
     },
     Doctor { setup_gpu: bool },
     Version,
@@ -24,7 +25,7 @@ pub fn parse_command(args: [str]) -> Command {
     }
     match args[0] {
         "new" => {
-            if args.len() == 2 && !args[1].is_empty() {
+            if args.len() == 2 && !args[1].is_empty() && !args[1].starts_with("-") {
                 .New { dir: args[1].clone() }
             } else {
                 .Unknown { arg: "new (expected: new <dir>)" }
@@ -36,12 +37,12 @@ pub fn parse_command(args: [str]) -> Command {
             } else if args.len() == 2 {
                 if args[1] == "--watch" || args[1] == "-w" {
                     .Dev { dir: ".", watch_mode: true }
-                } else if !args[1].is_empty() {
+                } else if !args[1].is_empty() && !args[1].starts_with("-") {
                     .Dev { dir: args[1].clone(), watch_mode: false }
                 } else {
                     .Unknown { arg: "dev (expected: dev [dir] [--watch])" }
                 }
-            } else if args.len() == 3 && !args[1].is_empty() && (args[2] == "--watch" || args[2] == "-w") {
+            } else if args.len() == 3 && !args[1].is_empty() && !args[1].starts_with("-") && (args[2] == "--watch" || args[2] == "-w") {
                 .Dev { dir: args[1].clone(), watch_mode: true }
             } else {
                 .Unknown { arg: "dev (expected: dev [dir] [--watch])" }
@@ -75,6 +76,7 @@ fn parse_bundle_args(args: [str]) -> Command {
     let app_version: str = auro_core.AURO_VERSION
     let out_dir: str = "dist"
     let include_wgpu: bool = false
+    let include_deb: bool = false
 
     let i: u64 = 1u64
     while i < args.len() {
@@ -82,14 +84,17 @@ fn parse_bundle_args(args: [str]) -> Command {
         if arg == "--wgpu" {
             include_wgpu = true
             i += 1u64
+        } else if arg == "--deb" {
+            include_deb = true
+            i += 1u64
         } else if arg == "--entry" {
-            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() {
+            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() || args[i + 1u64].starts_with("-") {
                 return .Unknown { arg: "bundle --entry (expected value)" }
             }
             entry = args[i + 1u64].clone()
             i += 2u64
         } else if arg == "--name" {
-            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() {
+            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() || args[i + 1u64].starts_with("-") {
                 return .Unknown { arg: "bundle --name (expected value)" }
             }
             app_name = args[i + 1u64].clone()
@@ -101,7 +106,7 @@ fn parse_bundle_args(args: [str]) -> Command {
             app_version = args[i + 1u64].clone()
             i += 2u64
         } else if arg == "--out" {
-            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() {
+            if i + 1u64 >= args.len() || args[i + 1u64].is_empty() || args[i + 1u64].starts_with("-") {
                 return .Unknown { arg: "bundle --out (expected value)" }
             }
             out_dir = args[i + 1u64].clone()
@@ -116,18 +121,52 @@ fn parse_bundle_args(args: [str]) -> Command {
             return .Unknown { arg: arg.clone() }
         }
     }
-    .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu }
+    .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb }
+}
+
+fn is_unsafe_env_scalar(scalar: u32) -> bool {
+    scalar < 0x20u32 || (scalar >= 0x7fu32 && scalar <= 0x9fu32)
+        || scalar == 0x061cu32
+        || scalar == 0x200eu32 || scalar == 0x200fu32
+        || (scalar >= 0x2028u32 && scalar <= 0x202eu32)
+        || (scalar >= 0x2066u32 && scalar <= 0x2069u32)
+}
+
+fn env_hex_digit(nibble: u32) -> u8 {
+    if nibble < 10u32 { 48u8 + nibble.to_u8() } else { 87u8 + nibble.to_u8() }
+}
+
+fn escape_env_value(value: str) -> str {
+    let out = std.text.Builder.with_capacity(value.len() + 16u64)
+    for c in value.chars() {
+        let scalar: u32 = c
+        if is_unsafe_env_scalar(scalar) {
+            out.push_byte(92u8)
+            out.push_byte(117u8)
+            out.push_byte(env_hex_digit((scalar >> 12u32) & 15u32) & 127u8)
+            out.push_byte(env_hex_digit((scalar >> 8u32) & 15u32) & 127u8)
+            out.push_byte(env_hex_digit((scalar >> 4u32) & 15u32) & 127u8)
+            out.push_byte(env_hex_digit(scalar & 15u32) & 127u8)
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.finish()
+}
+
+fn format_tool_failure(tool: str, stderr: str) -> str {
+    "error: ${tool} failed:\n${escape_env_value(stderr)}"
 }
 
 fn format_env_status(name: str, val: Option<str>) -> str {
     match val {
-        .Some(v) => if v.is_empty() { "  ${name}: (empty)\n" } else { "  ${name}: ${v}\n" }
+        .Some(v) => if v.is_empty() { "  ${name}: (empty)\n" } else { "  ${name}: ${escape_env_value(v)}\n" }
         .None => "  ${name}: (not set)\n"
     }
 }
 
 fn template_workspace() -> str {
-    "Workspace {\n    toolchain: \"${auro_core.BLOOD_PIN}\"\n    members: [\"shared\", \"view\", \"host\"]\n}\n"
+    "Workspace {\n    toolchain: \"${auro_core.BLOOD_PIN}\"\n    members: [\"shared\", \"view\", \"hot\", \"host\"]\n}\n"
 }
 
 fn template_shared_pkg() -> str {
@@ -136,6 +175,113 @@ fn template_shared_pkg() -> str {
 
 fn template_shared_lib() -> str {
     "namespace shared\n\npub const SCHEMA_VERSION: u32 = 1u32\n\n@derive(std.Json, Eq)\npub struct AppState {\n    pub count: u64 = 0\n    pub label: str = \"boot\"\n}\n\n@derive(std.Json, Eq)\npub struct SnapshotEnvelope {\n    pub schema_version: u32\n    pub payload_json: str\n}\n"
+}
+
+fn template_hot_pkg() -> str {
+    "Package {\n    name: \"auro_hot\"\n    version: \"0.1.0\"\n    caps: []\n}\n"
+}
+
+fn template_hot_lib() -> str {
+    """
+namespace auro_hot
+
+/// Outcome of attempting to swap in a newly built guest dylib generation.
+@derive(Copy, Eq)
+pub enum ReloadOutcome {
+    Applied { generation: u64 },
+    AbiMismatch { generation: u64 },
+    LoadFailed,
+}
+
+/// Typed staging token returned by `GenerationTable.stage_load`.
+/// Prevents bare-`u64` parameter swaps and makes committing an unstaged handle impossible.
+@derive(Copy, Eq)
+pub struct StagedGen {
+    pub generation: u64
+    pub handle: u64
+}
+
+/// Tracks loaded guest library handles during a dev session.
+///
+/// Safety invariants (docs/architecture/hot-reload.md):
+/// 1. Prior generations stay mapped (`retained`) for the lifetime of the dev
+///    session so static `str` slices in `.rodata` stored inside host-owned state never
+///    become dangling pointers after a swap.
+/// 2. Handle staging (`stage_load`) is decoupled from promotion (`commit_active`):
+///    an incompatible generation stays retained without replacing `active_handle`.
+/// 3. Active generation only advances; exact staged tokens cannot be forged or replayed.
+pub struct GenerationTable {
+    pub active_gen: u64 = 0
+    next_gen: u64 = 0
+    active_slot: Option<u64> = .None
+    retained: Vec<StagedGen> = Vec.new<StagedGen>()
+}
+
+pub fn GenerationTable.new() -> GenerationTable {
+    GenerationTable {
+        active_gen: 0
+        next_gen: 0
+        active_slot: .None
+        retained: Vec.new<StagedGen>()
+    }
+}
+
+/// Stages a newly `dlopen`'d handle into `retained` without promoting it to active.
+/// Call `commit_active` with the returned `StagedGen` only after the ABI probe succeeds.
+pub fn GenerationTable.stage_load(mut t: GenerationTable, handle: u64) -> Result<StagedGen, ReloadOutcome> {
+    if handle == 0 {
+        return .Err(.LoadFailed)
+    }
+    t.next_gen += 1
+    let staged = StagedGen { generation: t.next_gen, handle }
+    t.retained.push(staged)
+    .Ok(staged)
+}
+
+/// Promotes a previously staged handle to active after its ABI probe succeeds.
+/// Requires the exact staged generation/handle pair and refuses zero, unstaged,
+/// forged, stale, or regressing generation tokens.
+pub fn GenerationTable.commit_active(mut t: GenerationTable, staged: StagedGen) -> ReloadOutcome {
+    if staged.handle == 0 || staged.generation == 0 || staged.generation > t.next_gen {
+        return .LoadFailed
+    }
+    if staged.generation <= t.active_gen {
+        return .LoadFailed
+    }
+    if !t.retained.contains(staged) {
+        return .LoadFailed
+    }
+    t.active_gen = staged.generation
+    t.active_slot = .Some(staged.handle)
+    .Applied { generation: staged.generation }
+}
+
+pub fn GenerationTable.active_handle(t: GenerationTable) -> Option<u64> {
+    t.active_slot
+}
+
+pub fn GenerationTable.retained_count(t: GenerationTable) -> u64 {
+    t.retained.len()
+}
+
+/// Classifies a non-trapping `std.hot.try_with_box_mut` probe result.
+pub fn classify_probe(generation: u64, probe_ok: bool) -> ReloadOutcome {
+    if probe_ok {
+        .Applied { generation }
+    } else {
+        .AbiMismatch { generation }
+    }
+}
+
+/// Returns a stable machine-readable outcome string for JSON reload traces.
+pub fn outcome_label(outcome: ReloadOutcome) -> str {
+    match outcome {
+        .Applied { .. } => "applied"
+        .AbiMismatch { .. } => "abi_mismatch"
+        .LoadFailed => "load_failed"
+    }
+}
+"""
 }
 
 fn template_view_pkg() -> str {
@@ -147,11 +293,139 @@ fn template_view_lib() -> str {
 }
 
 fn template_host_pkg() -> str {
-    "Package {\n    name: \"host\"\n    version: \"0.1.0\"\n    entry: \"host.main\"\n    deps: [Dep { name: \"shared\" }]\n    ffi: Ffi {\n        symbols: [\"dlopen\", \"dlsym\", \"@indirect\"]\n    }\n}\n"
+    "Package {\n    name: \"host\"\n    version: \"0.1.0\"\n    entry: \"host.main\"\n    deps: [Dep { name: \"shared\" }, Dep { name: \"auro_hot\" }]\n    ffi: Ffi {\n        symbols: [\"dlopen\", \"dlsym\", \"@indirect\"]\n    }\n}\n"
 }
 
 fn template_host_lib() -> str {
-    "namespace host\n\nconst SNAPSHOT_PATH: str = \".auro-dev/snapshot.json\"\n\nextern service Dl {\n    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = \"dlopen\"\n    fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = \"dlsym\"\n}\n\nextern service StepFn {\n    @indirect fn call(fp: u64, state_handle: u64) -> u64\n}\n\nfn load_initial_state() -> shared.AppState needs { std.sys.Fs, std.sys.Stdio } {\n    let has_snap = std.sys.Fs.exists(SNAPSHOT_PATH) catch { std.sys.IoError { .. } => false }\n    if !has_snap {\n        return shared.AppState {}\n    }\n    let raw = std.sys.Fs.read_text(SNAPSHOT_PATH) catch {\n        std.sys.IoError { .. } => {\n            std.sys.Stdio.write_out(\"restarted (state reset: snapshot read failed)\\n\") catch { std.sys.IoError { .. } => {} }\n            return shared.AppState {}\n        }\n        std.Malformed { .. } => {\n            std.sys.Stdio.write_out(\"restarted (state reset: snapshot decode failed)\\n\") catch { std.sys.IoError { .. } => {} }\n            return shared.AppState {}\n        }\n    }\n    let env = std.json.decode<shared.SnapshotEnvelope>(raw) catch { std.json.Bad { .. } => {\n        std.sys.Stdio.write_out(\"restarted (state reset: snapshot decode failed)\\n\") catch { std.sys.IoError { .. } => {} }\n        return shared.AppState {}\n    } }\n    if env.schema_version != shared.SCHEMA_VERSION {\n        std.sys.Stdio.write_out(\"restarted (state reset: schema version changed)\\n\") catch { std.sys.IoError { .. } => {} }\n        return shared.AppState {}\n    }\n    let restored = std.json.decode<shared.AppState>(env.payload_json) catch { std.json.Bad { .. } => {\n        std.sys.Stdio.write_out(\"restarted (state reset: snapshot decode failed)\\n\") catch { std.sys.IoError { .. } => {} }\n        return shared.AppState {}\n    } }\n    std.sys.Stdio.write_out(\"restarted (state restored)\\n\") catch { std.sys.IoError { .. } => {} }\n    restored\n}\n\nfn save_snapshot(state_handle: u64) needs { std.sys.Fs } {\n    let payload_json = std.hot.with_box<shared.AppState, str>(state_handle) { s => std.json.encode<shared.AppState>(s) }\n    let env = shared.SnapshotEnvelope { schema_version: shared.SCHEMA_VERSION, payload_json }\n    let encoded = std.json.encode<shared.SnapshotEnvelope>(env)\n    std.sys.write_text(SNAPSHOT_PATH, encoded) catch { std.sys.IoError { .. } => {} }\n}\n\n/// Runs each dylib path passed on argv in order inside the same process.\n/// Never calls `dlclose` on prior generations (keeps `.rodata` string slices valid).\n/// On ABI mismatch, persists `.auro-dev/snapshot.json` and exits 3 (host restart signal).\npub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {\n    let args = std.os.args()\n    if args.len() == 0 {\n        std.sys.Stdio.eprintln(\"usage: host <libview_gen1.so> [libview_gen2.so ...]\")\n        return 2u8\n    }\n    let initial = load_initial_state()\n    provide { std.Unsafe, Dl, StepFn } {\n        let state_handle = std.hot.box_new<shared.AppState>(move initial)\n        defer std.hot.box_drop<shared.AppState>(state_handle)\n        let retained = Vec.new<u64>()\n        let gen: u64 = 0\n        for raw_path in args {\n            gen += 1\n            provide { std.mem.Arena } {\n                let cpath = std.ffi.CStr.from_str(raw_path) catch { _ => {\n                    std.sys.Stdio.eprintln(\"error: invalid path\")\n                    return 2u8\n                } }\n                let lib = Dl.dlopen(cpath, 2i32)\n                if lib == 0 {\n                    std.sys.Stdio.eprintln(\"gen=$${gen} outcome=load_failed path=$${raw_path}\")\n                    return 1u8\n                }\n                retained.push(lib)\n                let sym = Dl.dlsym(lib, c\"step_view\")\n                if sym == 0 {\n                    std.sys.Stdio.eprintln(\"gen=$${gen} outcome=load_failed missing_symbol=step_view\")\n                    return 1u8\n                }\n                let ok = StepFn.call(sym, state_handle)\n                let count = std.hot.with_box<shared.AppState, u64>(state_handle) { s => s.count }\n                let label = std.hot.with_box<shared.AppState, str>(state_handle) { s => s.label.clone() }\n                if ok == 0 {\n                    save_snapshot(state_handle)\n                    std.sys.Stdio.write_out(\"gen=$${gen} outcome=abi_mismatch count=$${count} label=$${label}\\n\") catch { err => {\n                        std.sys.Stdio.eprintln(\"io error: $${err}\")\n                        return 1u8\n                    } }\n                    return 3u8\n                }\n                std.sys.Stdio.write_out(\"gen=$${gen} outcome=applied count=$${count} label=$${label}\\n\") catch { err => {\n                    std.sys.Stdio.eprintln(\"io error: $${err}\")\n                    return 1u8\n                } }\n            }\n        }\n        let _ = retained.len()\n    }\n    0u8\n}\n"
+    """
+namespace host
+
+const SNAPSHOT_PATH: str = ".auro-dev/snapshot.json"
+
+extern service Dl {
+    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+}
+
+extern service StepFn {
+    @indirect fn call(fp: u64, state_handle: u64) -> u64
+}
+
+fn load_initial_state() -> shared.AppState needs { std.sys.Fs, std.sys.Stdio } {
+    let has_snap = std.sys.Fs.exists(SNAPSHOT_PATH) catch { std.sys.IoError { .. } => false }
+    if !has_snap {
+        return shared.AppState {}
+    }
+    let raw = std.sys.Fs.read_text(SNAPSHOT_PATH) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.write_out("restarted (state reset: snapshot read failed)\\n") catch { std.sys.IoError { .. } => {} }
+            return shared.AppState {}
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.write_out("restarted (state reset: snapshot decode failed)\\n") catch { std.sys.IoError { .. } => {} }
+            return shared.AppState {}
+        }
+    }
+    let env = std.json.decode<shared.SnapshotEnvelope>(raw) catch { std.json.Bad { .. } => {
+        std.sys.Stdio.write_out("restarted (state reset: snapshot decode failed)\\n") catch { std.sys.IoError { .. } => {} }
+        return shared.AppState {}
+    } }
+    if env.schema_version != shared.SCHEMA_VERSION {
+        std.sys.Stdio.write_out("restarted (state reset: schema version changed)\\n") catch { std.sys.IoError { .. } => {} }
+        return shared.AppState {}
+    }
+    let restored = std.json.decode<shared.AppState>(env.payload_json) catch { std.json.Bad { .. } => {
+        std.sys.Stdio.write_out("restarted (state reset: snapshot decode failed)\\n") catch { std.sys.IoError { .. } => {} }
+        return shared.AppState {}
+    } }
+    std.sys.Stdio.write_out("restarted (state restored)\\n") catch { std.sys.IoError { .. } => {} }
+    restored
+}
+
+fn save_snapshot(state_handle: u64) needs { std.sys.Fs } {
+    let payload_json = std.hot.with_box<shared.AppState, str>(state_handle) { s => std.json.encode<shared.AppState>(s) }
+    let env = shared.SnapshotEnvelope { schema_version: shared.SCHEMA_VERSION, payload_json }
+    let encoded = std.json.encode<shared.SnapshotEnvelope>(env)
+    std.sys.write_text(SNAPSHOT_PATH, encoded) catch { std.sys.IoError { .. } => {} }
+}
+
+/// Runs each dylib path passed on argv in order inside the same process.
+/// Stages each handle in `auro_hot.GenerationTable` before the structural probe and commits only after it succeeds.
+/// Never calls `dlclose` on prior generations (keeps `.rodata` string slices valid).
+/// On ABI mismatch, persists `.auro-dev/snapshot.json` and exits 3 (host restart signal).
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        std.sys.Stdio.eprintln("usage: host <libview_gen1.so> [libview_gen2.so ...]")
+        return 2u8
+    }
+    let initial = load_initial_state()
+    provide { std.Unsafe, Dl, StepFn } {
+        let state_handle = std.hot.box_new<shared.AppState>(move initial)
+        defer std.hot.box_drop<shared.AppState>(state_handle)
+        let table = auro_hot.GenerationTable.new()
+        let attempt: u64 = 0u64
+        for raw_path in args {
+            attempt += 1u64
+            provide { std.mem.Arena } {
+                let cpath = std.ffi.CStr.from_str(raw_path) catch { _ => {
+                    std.sys.Stdio.eprintln("error: invalid path")
+                    return 2u8
+                } }
+                let lib = Dl.dlopen(cpath, 2i32)
+                if lib == 0 {
+                    std.sys.Stdio.eprintln("gen=$${attempt} outcome=load_failed path=$${raw_path}")
+                    return 1u8
+                }
+                let staged = match table.stage_load(lib) {
+                    .Ok(value) => value
+                    .Err(_) => {
+                        std.sys.Stdio.eprintln("gen=$${attempt} outcome=load_failed stage_failed")
+                        return 1u8
+                    }
+                }
+                let gen = staged.generation
+                let sym = Dl.dlsym(lib, c"step_view")
+                if sym == 0 {
+                    std.sys.Stdio.eprintln("gen=$${gen} outcome=load_failed missing_symbol=step_view")
+                    return 1u8
+                }
+                let ok = StepFn.call(sym, state_handle)
+                let count = std.hot.with_box<shared.AppState, u64>(state_handle) { s => s.count }
+                let label = std.hot.with_box<shared.AppState, str>(state_handle) { s => s.label.clone() }
+                match auro_hot.classify_probe(gen, ok != 0u64) {
+                    .Applied { .. } => {}
+                    .AbiMismatch { .. } => {
+                        save_snapshot(state_handle)
+                        std.sys.Stdio.write_out("gen=$${gen} outcome=abi_mismatch count=$${count} label=$${label}\\n") catch { err => {
+                            std.sys.Stdio.eprintln("io error: $${err}")
+                            return 1u8
+                        } }
+                        return 3u8
+                    }
+                    .LoadFailed => {
+                        std.sys.Stdio.eprintln("gen=$${gen} outcome=load_failed probe_failed")
+                        return 1u8
+                    }
+                }
+                match table.commit_active(staged) {
+                    .Applied { generation } => {
+                        std.sys.Stdio.write_out("gen=$${generation} outcome=applied count=$${count} label=$${label}\\n") catch { err => {
+                            std.sys.Stdio.eprintln("io error: $${err}")
+                            return 1u8
+                        } }
+                    }
+                    _ => {
+                        std.sys.Stdio.eprintln("gen=$${gen} outcome=load_failed commit_rejected")
+                        return 1u8
+                    }
+                }
+            }
+        }
+    }
+    0u8
+}
+"""
 }
 
 @derive(Copy, Eq)
@@ -166,18 +440,24 @@ pub fn scaffold_project(dir: str) -> Result<(), ScaffoldError> needs { std.sys.F
 
 fn scaffold_for(dir: str, platform: std.os.Os) -> Result<(), ScaffoldError> needs { std.sys.Fs } {
     let ws_path = std.path.join(dir, "workspace.blood")
-    let already_exists = std.sys.Fs.exists(ws_path) catch { std.sys.IoError { .. } => false }
-    if already_exists {
-        return .Err(.AlreadyExists)
+    let dir_exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if dir_exists {
+        let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+        if entries.len() > 0u64 {
+            return .Err(.AlreadyExists)
+        }
     }
 
     std.sys.Fs.make_dir_all(std.path.join(dir, "shared")) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     std.sys.Fs.make_dir_all(std.path.join(dir, "view")) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.Fs.make_dir_all(std.path.join(dir, "hot")) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     std.sys.Fs.make_dir_all(std.path.join(dir, "host")) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
 
     std.sys.write_text(ws_path, template_workspace()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     std.sys.write_text(std.path.join(dir, "shared/package.blood"), template_shared_pkg()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     std.sys.write_text(std.path.join(dir, "shared/lib.blood"), template_shared_lib()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.write_text(std.path.join(dir, "hot/package.blood"), template_hot_pkg()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
+    std.sys.write_text(std.path.join(dir, "hot/lib.blood"), template_hot_lib()) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     let windows = platform is .Windows
     std.sys.write_text(std.path.join(dir, "view/package.blood"), if windows { windows_view_pkg() } else { template_view_pkg() }) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
     std.sys.write_text(std.path.join(dir, "view/lib.blood"), if windows { windows_view_lib() } else { template_view_lib() }) catch { std.sys.IoError { .. } => return .Err(.IoFailed) }
@@ -202,7 +482,7 @@ fn build_host(dir: str) -> u8 needs { std.sys.Process, std.sys.Stdio } {
             return 1u8
         }
         std.sys.Nonzero { output } => {
-            std.sys.Stdio.eprintln("error: host build failed:\n${output.stderr}")
+            std.sys.Stdio.eprintln(format_tool_failure("host build", output.stderr))
             return 1u8
         }
     }
@@ -223,7 +503,7 @@ fn build_and_run_gen(dir: str, gen: u64) -> u8 needs { std.sys.Process, std.sys.
             return 1u8
         }
         std.sys.Nonzero { output } => {
-            std.sys.Stdio.eprintln("error: guest dylib build failed:\n${output.stderr}")
+            std.sys.Stdio.eprintln(format_tool_failure("guest dylib build", output.stderr))
             return 1u8
         }
     }
@@ -252,7 +532,7 @@ fn build_and_run_gen(dir: str, gen: u64) -> u8 needs { std.sys.Process, std.sys.
                 }
                 _ => {
                     outcome_str = auro_hot.outcome_label(.LoadFailed)
-                    std.sys.Stdio.eprintln("error: host failed:\n${output.stderr}")
+                    std.sys.Stdio.eprintln(format_tool_failure("host", output.stderr))
                     exit_code = 1u8
                 }
             }
@@ -278,12 +558,12 @@ fn build_and_run_gen(dir: str, gen: u64) -> u8 needs { std.sys.Process, std.sys.
     let trace_line = auro_core.format_trace_json(trace)
     if host_stdout.len() > 0 {
         std.sys.Stdio.write_out(host_stdout) catch { err => {
-            std.sys.Stdio.eprintln("error: failed to write host output: ${err}")
+            std.sys.Stdio.eprintln(escape_env_value("error: failed to write host output: ${err}"))
             return 1u8
         } }
     }
     std.sys.Stdio.write_out("${trace_line}\n") catch { err => {
-        std.sys.Stdio.eprintln("error: failed to write trace: ${err}")
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to write trace: ${err}"))
         return 1u8
     } }
     exit_code
@@ -297,12 +577,12 @@ fn run_dev_for(dir: str, platform: std.os.Os) -> u8 needs { std.sys.Fs, std.sys.
     let ws_path = std.path.join(dir, "workspace.blood")
     let exists = std.sys.Fs.exists(ws_path) catch { std.sys.IoError { .. } => false }
     if !exists {
-        std.sys.Stdio.eprintln("error: no workspace.blood found in '${dir}'")
+        std.sys.Stdio.eprintln("error: no workspace.blood found in '${escape_env_value(dir)}'")
         return 2u8
     }
     let out_dir = std.path.join(dir, ".auro-dev")
     std.sys.Fs.make_dir_all(out_dir) catch { err => {
-        std.sys.Stdio.eprintln("error: could not create ${out_dir}: ${err}")
+        std.sys.Stdio.eprintln(escape_env_value("error: could not create ${out_dir}: ${err}"))
         return 1u8
     } }
 
@@ -327,7 +607,7 @@ fn run_dev_watch(dir: str) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Fs,
     }
     let cfg = watch.Config.opencode()
     let w = watch.Watch.open(move cfg) catch { err => {
-        std.sys.Stdio.eprintln("error: failed to open file watcher: ${err}")
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to open file watcher: ${err}"))
         return 1u8
     } }
     defer watch.Watch.close(move w)
@@ -336,8 +616,8 @@ fn run_dev_watch(dir: str) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Fs,
     let shared_dir = std.path.join(dir, "shared")
     let _ = w.attach(view_dir)
     let _ = w.attach(shared_dir)
-    std.sys.Stdio.write_out("watching '${dir}/view' and '${dir}/shared' (Ctrl+C to stop)...\n") catch { err => {
-        std.sys.Stdio.eprintln("error: failed to write watcher banner: ${err}")
+    std.sys.Stdio.write_out("watching '${escape_env_value(dir)}/view' and '${escape_env_value(dir)}/shared' (Ctrl+C to stop)...\n") catch { err => {
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to write watcher banner: ${err}"))
         return 1u8
     } }
 
@@ -345,7 +625,7 @@ fn run_dev_watch(dir: str) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Fs,
     let gen: u64 = 1u64
     while true {
         let n = w.next_batch(mut batch, 250u64) catch { err => {
-            std.sys.Stdio.eprintln("error: watcher failed: ${err}")
+            std.sys.Stdio.eprintln(escape_env_value("error: watcher failed: ${err}"))
             return 1u8
         } }
         if n == 0u64 {
@@ -388,16 +668,28 @@ const WGPU_VERSION: str = "v29.0.1.1"
 const WGPU_LINUX_X64_URL: str = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip"
 const WGPU_LINUX_X64_SHA256: str = "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a"
 
-fn default_wgpu_prefix() -> Option<str> needs { std.sys.Env } {
+fn home_wgpu_prefix() -> Option<str> needs { std.sys.Env } {
     match std.sys.Env.var("HOME") {
         .Some(home) => if home.is_empty() { .None } else { .Some(std.path.join(home, ".cache/auro/wgpu-native")) }
         .None => .None
     }
 }
 
+fn default_wgpu_prefix() -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var("XDG_CACHE_HOME") {
+        .Some(xdg) => if xdg.is_empty() { home_wgpu_prefix() } else { .Some(std.path.join(xdg, "auro/wgpu-native")) }
+        .None => home_wgpu_prefix()
+    }
+}
+
 fn has_sdk_file(path: str) -> bool needs { std.sys.Fs } {
     let info = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
     info.kind is .File && info.len > 0u64
+}
+
+fn is_regular_file(path: str) -> bool needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    info.kind is .File
 }
 
 fn wgpu_library_ready(prefix: str) -> bool needs { std.sys.Fs } {
@@ -413,14 +705,22 @@ fn wgpu_system_headers_ready() -> bool needs { std.sys.Fs } {
     false
 }
 
-fn wgpu_headers_hint(prefix: str) -> str {
-    "Install the matching SDK headers from ${prefix}/include/webgpu into /usr/local/include/webgpu (or use your distro's system SDK headers). Auro does not modify system directories."
+fn wgpu_headers_hint() -> str {
+    "Install the matching SDK headers from ~/.cache/auro/wgpu-native/include/webgpu into /usr/local/include/webgpu (or use your distro's system SDK headers). Auro does not modify system directories."
 }
 
 fn run_doctor() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("Auro-Blood Doctor (v${auro_core.AURO_VERSION})\n")?
     std.sys.Stdio.write_out("  pinned Blood toolchain: ${auro_core.BLOOD_PIN}\n")?
     std.sys.Stdio.write_out(format_env_status("BLOOD_CC", std.sys.Env.var("BLOOD_CC")))?
+    match std.sys.Env.var("BLOOD_CC") {
+        .Some(value) => {
+            if !is_regular_file(value) {
+                std.sys.Stdio.write_out("  warning: BLOOD_CC path does not exist or is not a regular file\n")?
+            }
+        }
+        .None => {}
+    }
     std.sys.Stdio.write_out(format_env_status("WAYLAND_DISPLAY", std.sys.Env.var("WAYLAND_DISPLAY")))?
     std.sys.Stdio.write_out(format_env_status("DISPLAY", std.sys.Env.var("DISPLAY")))?
     match default_wgpu_prefix() {
@@ -430,12 +730,12 @@ fn run_doctor() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys
                 std.sys.Stdio.write_out("\nTip: On Linux, run `blood run auro_cli.main -- doctor --setup-gpu` to download wgpu-native ${WGPU_VERSION} and generate wgpu-clang.\n")?
             } else if !wgpu_system_headers_ready() {
                 std.sys.Stdio.write_out("  managed wgpu-native (${WGPU_VERSION}): system headers missing\n")?
-                std.sys.Stdio.write_out("\nTip: ${wgpu_headers_hint(prefix)}\n")?
+                std.sys.Stdio.write_out("\nTip: ${wgpu_headers_hint()}\n")?
             } else {
                 std.sys.Stdio.write_out("  managed wgpu-native (${WGPU_VERSION}): ready for bundling\n")?
                 let wrapper = std.path.join(prefix, "bin/wgpu-clang")
                 if has_sdk_file(wrapper) {
-                    std.sys.Stdio.write_out("\nTip: For direct Blood GPU builds, rerun `doctor --setup-gpu` if the wrapper predates this setup, then export BLOOD_CC=\"${wrapper}\"\n")?
+                    std.sys.Stdio.write_out("\nTip: For direct Blood GPU builds, rerun `doctor --setup-gpu` if the wrapper predates this setup, then export BLOOD_CC=\"$$HOME/.cache/auro/wgpu-native/bin/wgpu-clang\"\n")?
                 }
             }
         }
@@ -443,6 +743,14 @@ fn run_doctor() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys
             std.sys.Stdio.write_out("\nNote: On Linux, GPU windows require Clang 19+, Vulkan, wgpu-native v29, and a BLOOD_CC wrapper.\n")?
         }
     }
+}
+
+fn run_doctor_setup_gpu_for(platform: std.os.Os) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if platform is .Windows {
+        std.sys.Stdio.eprintln("error: doctor --setup-gpu is Linux-only")
+        return 1u8
+    }
+    run_doctor_setup_gpu()
 }
 
 fn run_doctor_setup_gpu() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
@@ -458,12 +766,12 @@ fn run_doctor_setup_gpu() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
     let wrapper = std.path.join(bin_dir, "wgpu-clang")
 
     std.sys.Fs.make_dir_all(bin_dir) catch { err => {
-        std.sys.Stdio.eprintln("error: failed to create ${bin_dir}: ${err}")
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to create ~/.cache/auro/wgpu-native/bin: ${err}"))
         return 1u8
     } }
 
-    std.sys.Stdio.write_out("Downloading wgpu-native ${WGPU_VERSION} into ${prefix}...\n") catch { err => {
-        std.sys.Stdio.eprintln("error: io failed: ${err}")
+    std.sys.Stdio.write_out("Downloading wgpu-native ${WGPU_VERSION} into ~/.cache/auro/wgpu-native...\n") catch { err => {
+        std.sys.Stdio.eprintln(escape_env_value("error: io failed: ${err}"))
         return 1u8
     } }
     let curl_cmd = std.sys.Command {
@@ -476,13 +784,13 @@ fn run_doctor_setup_gpu() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             return 1u8
         }
         std.sys.Nonzero { output } => {
-            std.sys.Stdio.eprintln("error: curl failed:\n${output.stderr}")
+            std.sys.Stdio.eprintln(format_tool_failure("curl", output.stderr))
             return 1u8
         }
     }
 
     let archive = std.sys.Fs.read(zip_path) catch { err => {
-        std.sys.Stdio.eprintln("error: could not read wgpu-native SDK for SHA-256 verification: ${err}")
+        std.sys.Stdio.eprintln(escape_env_value("error: could not read wgpu-native SDK for SHA-256 verification: ${err}"))
         return 1u8
     } }
     let digest = std.enc.hex_32(std.crypto.sha256(archive.view_of()))
@@ -501,14 +809,14 @@ fn run_doctor_setup_gpu() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             return 1u8
         }
         std.sys.Nonzero { output } => {
-            std.sys.Stdio.eprintln("error: unzip failed:\n${output.stderr}")
+            std.sys.Stdio.eprintln(format_tool_failure("unzip", output.stderr))
             return 1u8
         }
     }
 
     let wrapper_src = "#!/bin/sh\nset -eu\nprefix=\"$$(dirname \"$$(dirname \"$$(readlink -f \"$$0\")\")\")\"\nexec clang -DUI_LINUX_HAS_WGPU=1 -L\"$$prefix/lib\" -Wl,-rpath,\"$$prefix/lib\" \"$$@\"\n"
     std.sys.write_text(wrapper, wrapper_src) catch { err => {
-        std.sys.Stdio.eprintln("error: failed to write ${wrapper}: ${err}")
+        std.sys.Stdio.eprintln(escape_env_value("error: failed to write ~/.cache/auro/wgpu-native/bin/wgpu-clang: ${err}"))
         return 1u8
     } }
 
@@ -522,18 +830,18 @@ fn run_doctor_setup_gpu() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process
             return 1u8
         }
         std.sys.Nonzero { output } => {
-            std.sys.Stdio.eprintln("error: chmod failed:\n${output.stderr}")
+            std.sys.Stdio.eprintln(format_tool_failure("chmod", output.stderr))
             return 1u8
         }
     }
 
     let next = if wgpu_system_headers_ready() {
-        "For direct Blood GPU builds:\n  export BLOOD_CC=\"${wrapper}\""
+        "For direct Blood GPU builds:\n  export BLOOD_CC=\"$$HOME/.cache/auro/wgpu-native/bin/wgpu-clang\""
     } else {
-        wgpu_headers_hint(prefix)
+        wgpu_headers_hint()
     }
-    std.sys.Stdio.write_out("ok: wgpu-native ${WGPU_VERSION} downloaded to ${prefix}\n${next}\n") catch { err => {
-        std.sys.Stdio.eprintln("error: io failed: ${err}")
+    std.sys.Stdio.write_out("ok: wgpu-native ${WGPU_VERSION} downloaded to ~/.cache/auro/wgpu-native\n${next}\n") catch { err => {
+        std.sys.Stdio.eprintln(escape_env_value("error: io failed: ${err}"))
         return 1u8
     } }
     0u8
@@ -546,10 +854,61 @@ struct BundleCliRequest {
     app_version: str
     out_dir: str
     include_wgpu: bool
+    include_deb: bool
+}
+
+fn deb_target_supported(platform: std.os.Os, arch: Option<std.os.CpuArch>) -> bool {
+    (platform is .Linux) && arch is .Some(.X86_64)
+}
+
+fn bundle_error_reason(err: auro_bundle.BundleError, windows: bool) -> str {
+    match err {
+        .InvalidAppName => "invalid app name"
+        .InvalidDisplayName => "invalid display name"
+        .InvalidVersion => "invalid version"
+        .InvalidEntry => "invalid entry symbol"
+        .InvalidCategory => "invalid desktop category"
+        .UnsafePrefixPath => "unsafe wgpu prefix path"
+        .EmptyBinary => "built binary is empty"
+        .MalformedManifest => "malformed bundle manifest"
+        .BuildFailed { .. } => "release build failed"
+        .MissingWgpuSdk => if windows { "--wgpu is Linux-only; Windows builds use their native renderer" } else { "wgpu-native SDK required" }
+        .InspectFailed { .. } => "could not inspect the GPU binary; check that readelf from binutils is available"
+        .MissingWgpuLink => "binary does not link libwgpu_native.so; check the app's native UI entry and Linux window development headers"
+        .UnsupportedTarget => "unsupported bundle target"
+        .ArchiveFailed { .. } => "archive creation failed"
+        .IoFailed => "filesystem or process I/O failed"
+    }
+}
+
+fn report_bundle_detail(reason: str, detail: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error: bundle failed (${reason})")
+    if !detail.is_empty() {
+        std.sys.Stdio.eprintln(escape_env_value(detail))
+    }
+}
+
+fn report_bundle_error(err: auro_bundle.BundleError, windows: bool) needs { std.sys.Stdio } {
+    match err {
+        .BuildFailed { detail } => report_bundle_detail("release build failed", detail)
+        .InspectFailed { detail } => report_bundle_detail("could not inspect the GPU binary; check that readelf from binutils is available", detail)
+        .ArchiveFailed { detail } => report_bundle_detail("archive creation failed", detail)
+        other => std.sys.Stdio.eprintln("error: bundle failed (${bundle_error_reason(other, windows)})")
+    }
 }
 
 fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let windows = platform is .Windows
+    if req.include_deb {
+        if !(platform is .Linux) {
+            std.sys.Stdio.eprintln("error: --deb is Linux-only; build Debian packages on Linux")
+            return 1u8
+        }
+        if !deb_target_supported(platform, std.os.host_arch_raw()) {
+            std.sys.Stdio.eprintln("error: --deb requires an x86_64 host")
+            return 1u8
+        }
+    }
     if windows && !(std.os.host_arch_raw() is .Some(.X86_64)) {
         std.sys.Stdio.eprintln("error: Windows bundling supports x86_64 only")
         return 1u8
@@ -563,11 +922,11 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
             }
         }
         if !wgpu_library_ready(prefix) {
-            std.sys.Stdio.eprintln("error: wgpu-native library missing in ${prefix}/lib; run `auro doctor --setup-gpu`")
+            std.sys.Stdio.eprintln("error: wgpu-native library missing in ~/.cache/auro/wgpu-native/lib; run `auro doctor --setup-gpu`")
             return 1u8
         }
         if !wgpu_system_headers_ready() {
-            std.sys.Stdio.eprintln("error: wgpu-native system headers missing. ${wgpu_headers_hint(prefix)}")
+            std.sys.Stdio.eprintln("error: wgpu-native system headers missing. ${wgpu_headers_hint()}")
             return 1u8
         }
         .Some(prefix)
@@ -576,12 +935,42 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
     }
     let spec = auro_bundle.BundleSpec {
         display_name: req.app_name.clone()
-        app_name: req.app_name
-        version: req.app_version
-        entry: req.entry
+        app_name: req.app_name.clone()
+        version: req.app_version.clone()
+        entry: req.entry.clone()
         category: "Utility"
         include_wgpu: req.include_wgpu
     }
+    if req.include_deb {
+        match auro_bundle.validate_deb_spec(spec) {
+            .Ok(()) => {}
+            .Err(err) => {
+                report_bundle_error(err, false)
+                return 1u8
+            }
+        }
+    }
+    let deb_spec: Option<auro_bundle.BundleSpec> = if req.include_deb {
+        .Some(auro_bundle.BundleSpec {
+            display_name: req.app_name.clone()
+            app_name: req.app_name.clone()
+            version: req.app_version.clone()
+            entry: req.entry.clone()
+            category: "Utility"
+            include_wgpu: req.include_wgpu
+        })
+    } else {
+        .None
+    }
+    let dir_info = std.sys.Fs.stat(req.dir) catch { std.sys.IoError { .. } => {
+        std.sys.Stdio.eprintln(escape_env_value("error: project directory '${req.dir}' does not exist"))
+        return 1u8
+    } }
+    if !(dir_info.kind is .Dir) {
+        std.sys.Stdio.eprintln(escape_env_value("error: project directory '${req.dir}' does not exist"))
+        return 1u8
+    }
+    let deb_out_dir = req.out_dir.clone()
     let result = if windows {
         auro_bundle.build_windows_bundle(req.dir, req.out_dir, spec)
     } else {
@@ -589,48 +978,57 @@ fn run_bundle(move req: BundleCliRequest, platform: std.os.Os) -> u8 needs { std
     }
     match result {
         .Ok(out) => {
+            let deb: Option<auro_bundle.DebOutput> = match deb_spec {
+                .Some(dspec) => {
+                    match auro_bundle.build_linux_deb(deb_out_dir, out.appdir_path, dspec) {
+                        .Ok(d) => .Some(d)
+                        .Err(err) => {
+                            report_bundle_error(err, false)
+                            return 1u8
+                        }
+                    }
+                }
+                .None => .None
+            }
             std.sys.Stdio.write_out("bundled ${out.manifest.app_name} (${out.manifest.target})\n") catch { err => {
-                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                 return 1u8
             } }
             if !out.appdir_path.is_empty() {
-                std.sys.Stdio.write_out("  appdir:   ${out.appdir_path}\n") catch { err => {
-                    std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                std.sys.Stdio.write_out("  appdir:   ${escape_env_value(out.appdir_path)}\n") catch { err => {
+                    std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                     return 1u8
                 } }
             }
-            std.sys.Stdio.write_out("  archive:  ${out.archive_path}\n") catch { err => {
-                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+            std.sys.Stdio.write_out("  archive:  ${escape_env_value(out.archive_path)}\n") catch { err => {
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                 return 1u8
             } }
-            std.sys.Stdio.write_out("  checksum: ${out.checksum_path}\n") catch { err => {
-                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+            std.sys.Stdio.write_out("  checksum: ${escape_env_value(out.checksum_path)}\n") catch { err => {
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                 return 1u8
             } }
             std.sys.Stdio.write_out("  blake3:   ${out.archive_blake3}\n") catch { err => {
-                std.sys.Stdio.eprintln("error: failed to write bundle summary: ${err}")
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
                 return 1u8
             } }
+            match deb {
+                .Some(d) => {
+                    std.sys.Stdio.write_out("  deb:      ${escape_env_value(d.deb_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                    std.sys.Stdio.write_out("  deb-sum:  ${escape_env_value(d.checksum_path)}\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write bundle summary: ${err}"))
+                        return 1u8
+                    } }
+                }
+                .None => {}
+            }
             0u8
         }
         .Err(err) => {
-            let reason = match err {
-                .InvalidAppName => "invalid app name"
-                .InvalidDisplayName => "invalid display name"
-                .InvalidVersion => "invalid version"
-                .InvalidEntry => "invalid entry symbol"
-                .InvalidCategory => "invalid desktop category"
-                .UnsafePrefixPath => "unsafe wgpu prefix path"
-                .EmptyBinary => "built binary is empty"
-                .MalformedManifest => "malformed bundle manifest"
-                .BuildFailed => "release build failed"
-                .MissingWgpuSdk => if windows { "--wgpu is Linux-only; Windows builds use their native renderer" } else { "wgpu-native SDK required" }
-                .InspectFailed => "could not inspect the GPU binary; check that readelf from binutils is available"
-                .MissingWgpuLink => "binary does not link libwgpu_native.so; check the app's native UI entry and Linux window development headers"
-                .ArchiveFailed => "archive creation failed"
-                .IoFailed => "filesystem or process I/O failed"
-            }
-            std.sys.Stdio.eprintln("error: bundle failed (${reason})")
+            report_bundle_error(err, windows)
             1u8
         }
     }
@@ -641,9 +1039,9 @@ fn run_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("Usage:\n")?
     std.sys.Stdio.write_out("  blood run auro_cli.main -- <command>\n\n")?
     std.sys.Stdio.write_out("Commands:\n")?
-    std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/host)\n")?
+    std.sys.Stdio.write_out("  new <dir>              Scaffold a hot-reloadable Auro-Blood workspace (shared/view/hot/host)\n")?
     std.sys.Stdio.write_out("  dev [dir] [--watch]    Reload the native view on Linux; rebuild and restart on Windows\n")?
-    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz or Windows x86_64 .zip and .blake3 (--entry, --name, --app-version, --out, --wgpu [Linux only])\n")?
+    std.sys.Stdio.write_out("  bundle [dir] [flags]   Build Linux .tar.gz/.deb or Windows x86_64 .zip and .blake3 (--entry, --name, --app-version, --out, --wgpu, --deb [Linux only])\n")?
     std.sys.Stdio.write_out("  doctor [--setup-gpu]   Inspect environment or install Linux wgpu-native v29 + wgpu-clang\n")?
     std.sys.Stdio.write_out("  version                Print Auro-Blood and pinned Blood versions\n")?
     std.sys.Stdio.write_out("  help                   Show this help message\n")?
@@ -655,18 +1053,18 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
         .New { dir } => {
             match scaffold_project(dir) {
                 .Ok(()) => {
-                    std.sys.Stdio.write_out("created Auro-Blood workspace in '${dir}'\n") catch { err => {
-                        std.sys.Stdio.eprintln("error: failed to write output: ${err}")
+                    std.sys.Stdio.write_out("created Auro-Blood workspace in '${escape_env_value(dir)}'\n") catch { err => {
+                        std.sys.Stdio.eprintln(escape_env_value("error: failed to write output: ${err}"))
                         return 1u8
                     } }
                     0u8
                 }
                 .Err(.AlreadyExists) => {
-                    std.sys.Stdio.eprintln("error: '${dir}/workspace.blood' already exists; refusing to overwrite")
+                    std.sys.Stdio.eprintln("error: '${escape_env_value(dir)}' is not empty; refusing to overwrite")
                     1u8
                 }
                 .Err(.IoFailed) => {
-                    std.sys.Stdio.eprintln("error: failed to scaffold '${dir}'")
+                    std.sys.Stdio.eprintln("error: failed to scaffold '${escape_env_value(dir)}'")
                     1u8
                 }
             }
@@ -680,16 +1078,16 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
                 run_dev(dir)
             }
         }
-        .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu } => {
-            let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu }
+        .Bundle { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb } => {
+            let req = BundleCliRequest { dir, entry, app_name, app_version, out_dir, include_wgpu, include_deb }
             run_bundle(move req, std.os.target())
         }
         .Doctor { setup_gpu } => {
             if setup_gpu {
-                run_doctor_setup_gpu()
+                run_doctor_setup_gpu_for(std.os.target())
             } else {
                 run_doctor() catch { err => {
-                    std.sys.Stdio.eprintln("error: failed to write doctor output: ${err}")
+                    std.sys.Stdio.eprintln(escape_env_value("error: failed to write doctor output: ${err}"))
                     return 1u8
                 } }
                 0u8
@@ -697,20 +1095,20 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Proc
         }
         .Version => {
             std.sys.Stdio.write_out("auro-blood ${auro_core.AURO_VERSION} (blood ${auro_core.BLOOD_PIN})\n") catch { err => {
-                std.sys.Stdio.eprintln("error: failed to write version output: ${err}")
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write version output: ${err}"))
                 return 1u8
             } }
             0u8
         }
         .Help => {
             run_help() catch { err => {
-                std.sys.Stdio.eprintln("error: failed to write help output: ${err}")
+                std.sys.Stdio.eprintln(escape_env_value("error: failed to write help output: ${err}"))
                 return 1u8
             } }
             0u8
         }
         .Unknown { arg } => {
-            std.sys.Stdio.eprintln("error: unknown argument '${arg}'. Run with 'help' for usage.")
+            std.sys.Stdio.eprintln("error: unknown argument '${escape_env_value(arg)}'. Run with 'help' for usage.")
             2u8
         }
     }

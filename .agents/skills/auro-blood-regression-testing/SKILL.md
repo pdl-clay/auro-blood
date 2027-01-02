@@ -27,7 +27,11 @@ Use this skill whenever fixing a bug, changing `auro-core` / `auro-hot` / `auro-
 - **`.rodata` 23-byte SSO trap:** Blood `0.0.28` inlines `str` values `<= 23` bytes by value. Any test proving `.rodata` pointer survival across guest `.so` reloads **must** store a static literal **`>= 24` bytes** in `genN`, promote `genN+1` without overwriting that field, and read it back afterwards.
 - **Sanitizers:** Never combine `--guard` and `--asan` in the same `blood test` command (Blood `0.0.28` forbids it); run them as separate passes.
 
-## 4. Full 4-Tier Pre-Push Gate Sequence
+## 4. Equal Linux & Windows First-Class Priority (Hard Rule)
+
+Linux (`x86_64`) and Windows (`x86_64`) have **equal first-class priority**. Stabilizing both platforms comes FIRST, before prioritizing macOS or any other platform. Never treat Windows as a secondary or best-effort target: every feature, bugfix, CLI command, path/filesystem/process change, and release gate must be designed and tested for BOTH Linux and Windows.
+
+## 5. Full 4-Tier Pre-Push Gate Sequence & Windows Parity Gate
 
 Run every command below and confirm zero errors / zero lint findings before committing or pushing:
 
@@ -40,4 +44,16 @@ blood test --guard
 blood test --release --guard --seeds 0:64
 blood test --asan
 ./scripts/test-hot-reload.sh
+./scripts/test-bundle.sh
+```
+
+**Windows parity gate (equal priority with Linux):** on Windows (or the local WinBoat Windows 11 VM), run:
+
+```powershell
+blood check
+blood lint
+blood test --guard
+blood test --release --guard --seeds 0:64
+blood build auro_cli.main -o auro.exe
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows.ps1 -Auro .\auro.exe
 ```
